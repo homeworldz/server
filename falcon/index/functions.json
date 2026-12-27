@@ -7334,7 +7334,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataAvailable"
  },
  {
@@ -7363,7 +7363,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataCountFound"
  },
  {
@@ -7386,7 +7386,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataCountKeys"
  },
  {
@@ -7412,7 +7412,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataDelete"
  },
  {
@@ -7443,7 +7443,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataDeleteFound"
  },
  {
@@ -7474,7 +7474,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataDeleteProtected"
  },
  {
@@ -7513,7 +7513,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataFindKeys"
  },
  {
@@ -7547,7 +7547,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataListKeys"
  },
  {
@@ -7576,7 +7576,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataRead"
  },
  {
@@ -7610,7 +7610,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataReadProtected"
  },
  {
@@ -7630,7 +7630,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataReset"
  },
  {
@@ -7661,7 +7661,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataWrite"
  },
  {
@@ -7697,7 +7697,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinksetDataWriteProtected"
  },
  {
@@ -13090,7 +13090,7 @@
   "phlox_syscall": 353,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetLinkTextureAnim"
  },
  {
@@ -13897,7 +13897,7 @@
   "phlox_syscall": 211,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetTextureAnim"
  },
  {

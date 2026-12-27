@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 335 |
+| Functions Falcon runs today | 350 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -309,19 +309,19 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llLinkAdjustSoundVolume(integer link, float volume)` | sound | none | yes |
 | `void llLinkParticleSystem(integer link, list rules)` | prim | 8396 | yes |
 | `void llLinkPlaySound(integer link, string sound, float volume, integer flags)` | sound | none | yes |
-| `integer llLinksetDataAvailable()` | linkset_data | none |  |
-| `integer llLinksetDataCountFound(string pattern)` | linkset_data | none |  |
-| `integer llLinksetDataCountKeys()` | linkset_data | none |  |
-| `integer llLinksetDataDelete(string name)` | linkset_data | none |  |
-| `list llLinksetDataDeleteFound(string pattern, string pass)` | linkset_data | none |  |
-| `integer llLinksetDataDeleteProtected(string name, string pass)` | linkset_data | none |  |
-| `list llLinksetDataFindKeys(string pattern, integer start, integer count)` | linkset_data | none |  |
-| `list llLinksetDataListKeys(integer start, integer count)` | linkset_data | none |  |
-| `string llLinksetDataRead(string name)` | linkset_data | none |  |
-| `string llLinksetDataReadProtected(string name, string pass)` | linkset_data | none |  |
-| `void llLinksetDataReset()` | linkset_data | none |  |
-| `integer llLinksetDataWrite(string name, string value)` | linkset_data | none |  |
-| `integer llLinksetDataWriteProtected(string name, string value, string pass)` | linkset_data | none |  |
+| `integer llLinksetDataAvailable()` | linkset_data | none | yes |
+| `integer llLinksetDataCountFound(string pattern)` | linkset_data | none | yes |
+| `integer llLinksetDataCountKeys()` | linkset_data | none | yes |
+| `integer llLinksetDataDelete(string name)` | linkset_data | none | yes |
+| `list llLinksetDataDeleteFound(string pattern, string pass)` | linkset_data | none | yes |
+| `integer llLinksetDataDeleteProtected(string name, string pass)` | linkset_data | none | yes |
+| `list llLinksetDataFindKeys(string pattern, integer start, integer count)` | linkset_data | none | yes |
+| `list llLinksetDataListKeys(integer start, integer count)` | linkset_data | none | yes |
+| `string llLinksetDataRead(string name)` | linkset_data | none | yes |
+| `string llLinksetDataReadProtected(string name, string pass)` | linkset_data | none | yes |
+| `void llLinksetDataReset()` | linkset_data | none | yes |
+| `integer llLinksetDataWrite(string name, string value)` | linkset_data | none | yes |
+| `integer llLinksetDataWriteProtected(string name, string value, string pass)` | linkset_data | none | yes |
 | `void llLinkSetSoundQueueing(integer link, integer queue)` | sound | none | yes |
 | `void llLinkSetSoundRadius(integer link, float radius)` | sound | none | yes |
 | `void llLinkSitTarget(integer link, vector offset, rotation rot)` | avatar | 8652 | yes |
@@ -484,7 +484,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llSetLinkRenderMaterial(integer link, string material, integer face)` | prim | none |  |
 | `void llSetLinkSitFlags(integer link, integer flags)` | prim | none |  |
 | `void llSetLinkTexture(integer link, string texture, integer face)` | prim | 2124 | yes |
-| `void llSetLinkTextureAnim(integer link, integer mode, integer face, integer sizex, integer sizey, float start, float length, float rate)` | prim | 7332 |  |
+| `void llSetLinkTextureAnim(integer link, integer mode, integer face, integer sizex, integer sizey, float start, float length, float rate)` | prim | 7332 | yes |
 | `void llSetLocalRot(rotation rot)` | motion | 2471 | yes |
 | `integer llSetMemoryLimit(integer limit)` | script | 8061 | yes |
 | `void llSetObjectDesc(string description)` | prim | 10680 | yes |
@@ -510,7 +510,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llSetStatus(integer status, integer value)` | motion | 1475 | yes |
 | `void llSetText(string text, vector color, float alpha)` | prim | 5516 | yes |
 | `void llSetTexture(string texture, integer face)` | prim | 2118 | yes |
-| `void llSetTextureAnim(integer mode, integer face, integer sizex, integer sizey, float start, float length, float rate)` | prim | 7326 |  |
+| `void llSetTextureAnim(integer mode, integer face, integer sizex, integer sizey, float start, float length, float rate)` | prim | 7326 | yes |
 | `void llSetTimerEvent(float sec)` | script | 3559 | yes |
 | `void llSetTorque(vector torque, integer is_local)` | motion | 2614 |  |
 | `void llSetTouchText(string text)` | prim | 8740 |  |

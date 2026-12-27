@@ -3448,7 +3448,8 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
         name_values.reserve(line.size());
         for (const char character : line) name_values.push_back(static_cast<std::byte>(character));
     }
-    if (!append_binary(output, object.texture_entry, 2) || !append_binary(output, {}, 1) ||
+    if (!append_binary(output, object.texture_entry, 2) ||
+        !append_binary(output, object.texture_animation, 1) ||
         !append_binary(output, name_values, 2)) return {}; // texture, animation, name/value
     const std::array<std::byte, 1> prim_count{std::byte{1}};
     if (!append_binary(output, prim_count, 2)) return {}; // data

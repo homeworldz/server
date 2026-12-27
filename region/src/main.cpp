@@ -42,6 +42,7 @@
 #include "homeworldz/texture_entry.h"
 #include "homeworldz/falcon_runtime.h"
 #include "homeworldz/script/library.h"
+#include "homeworldz/linkset_data.h"
 #include "homeworldz/script_prim.h"
 #include "homeworldz/grid_client.h"
 #include "homeworldz/session_server.h"
@@ -1434,6 +1435,7 @@ std::optional<homeworldz::viewer::StaticObject> static_object_from_entity(
     object.angular_velocity = {static_cast<float>(entity.omega.x), static_cast<float>(entity.omega.y),
                                static_cast<float>(entity.omega.z)};
     object.particle_system = entity.particle_system;
+    object.texture_animation = entity.texture_animation;
     if (const auto sound = homeworldz::viewer::parse_uuid(entity.sound_id)) {
         object.sound_id = *sound;
         object.sound_gain = static_cast<float>(entity.sound_gain);
@@ -1509,6 +1511,8 @@ void apply_object_asset(
     entity.hover_color = asset.hover_color;
     entity.omega = asset.omega;
     entity.particle_system = asset.particle_system;
+    entity.texture_animation = asset.texture_animation;
+    entity.linkset_data = asset.linkset_data;
     entity.sound_id = asset.sound_id;
     entity.sound_gain = asset.sound_gain;
     entity.sound_flags = asset.sound_flags;
@@ -6873,6 +6877,38 @@ int main(int argc, char* argv[]) {
             return std::nullopt;
         }
         if (name == "llGetOmega") return vector_of(prim->omega);
+        if ((name == "llSetTextureAnim" && args.size() == 7) ||
+            (name == "llSetLinkTextureAnim" && args.size() == 8)) {
+            const std::size_t first = name == "llSetLinkTextureAnim" ? 1 : 0;
+            const auto real = [&](std::size_t at) {
+                const auto& value = args[first + at];
+                return static_cast<float>(value.type == Type::Integer ? value.integer : value.number());
+            };
+            // Mode, face, frames across and down, then where it starts, how
+            // far it runs and how fast. Without ANIM_ON there is none.
+            std::vector<std::byte> block;
+            if ((args[first].integer & 1) != 0) {
+                block = {static_cast<std::byte>(args[first].integer & 0xFF),
+                         static_cast<std::byte>(args[first + 1].integer & 0xFF),
+                         static_cast<std::byte>((std::clamp)(args[first + 2].integer, 0, 255)),
+                         static_cast<std::byte>((std::clamp)(args[first + 3].integer, 0, 255))};
+                for (const std::size_t at : {std::size_t{4}, std::size_t{5}, std::size_t{6}}) {
+                    const float value = real(at);
+                    std::uint32_t bits;
+                    std::memcpy(&bits, &value, sizeof bits);
+                    for (int byte = 0; byte < 4; ++byte)
+                        block.push_back(static_cast<std::byte>((bits >> (8 * byte)) & 0xFF));
+                }
+            }
+            homeworldz::region::PrimChanges changes;
+            for (auto* target : first == 1 ? prim_host.linked(args[0].integer) : this_prim) {
+                if (target->texture_animation == block) continue;
+                target->texture_animation = block;
+                changes[target->id] |= homeworldz::region::prim_changed;
+            }
+            prims_changed(changes);
+            return std::nullopt;
+        }
         if ((name == "llParticleSystem" && args.size() == 1) ||
             (name == "llLinkParticleSystem" && args.size() == 2)) {
             const bool by_link = name == "llLinkParticleSystem";
@@ -7818,6 +7854,75 @@ int main(int argc, char* argv[]) {
             }
             answer.push_back(Value::make_integer(static_cast<std::int32_t>(met.size())));
             return Value::make_list(std::move(answer));
+        }
+        // The named values an object's scripts keep with it. They are held
+        // on the root prim; every script in the linkset is told of a change.
+        if (name.starts_with("llLinksetData")) {
+            auto* keeper = scene.find(own_root->id);
+            if (!keeper) return std::nullopt;
+            auto& data = keeper->linkset_data;
+            const auto tell = [&](std::int32_t action, const std::string& key, const std::string& value) {
+                for (const auto link : own_links())
+                    if (const auto* part = scene.find(link))
+                        static_cast<void>(falcon.dispatch_event(part->object_id, "linkset_data",
+                            {Value::make_integer(action), Value::make_string(key), Value::make_string(value)}));
+            };
+            const auto strings = [](const std::vector<std::string>& names) {
+                std::vector<Value> list;
+                for (const auto& one : names) list.push_back(Value::make_string(one));
+                return Value::make_list(std::move(list));
+            };
+            const std::string none;
+            if ((name == "llLinksetDataWrite" && args.size() == 2) ||
+                (name == "llLinksetDataWriteProtected" && args.size() == 3)) {
+                const auto& pass = args.size() == 3 ? args[2].str : none;
+                const bool deleting = args[1].str.empty();
+                const auto result = homeworldz::region::linkset_data_write(data, args[0].str, args[1].str, pass);
+                // The value of a protected name is not told.
+                if (result == 0) tell(deleting ? 2 : 1, args[0].str, pass.empty() ? args[1].str : none);
+                return Value::make_integer(result);
+            }
+            if ((name == "llLinksetDataRead" && args.size() == 1) ||
+                (name == "llLinksetDataReadProtected" && args.size() == 2))
+                return Value::make_string(homeworldz::region::linkset_data_read(
+                    data, args[0].str, args.size() == 2 ? args[1].str : none));
+            if ((name == "llLinksetDataDelete" && args.size() == 1) ||
+                (name == "llLinksetDataDeleteProtected" && args.size() == 2)) {
+                const auto result = homeworldz::region::linkset_data_delete(
+                    data, args[0].str, args.size() == 2 ? args[1].str : none);
+                if (result == 0) tell(2, args[0].str, none);
+                return Value::make_integer(result);
+            }
+            if (name == "llLinksetDataReset") {
+                data.clear();
+                tell(0, none, none);
+                return std::nullopt;
+            }
+            if (name == "llLinksetDataAvailable")
+                return Value::make_integer(static_cast<std::int32_t>(
+                    homeworldz::region::linkset_data_capacity - homeworldz::region::linkset_data_used(data)));
+            if (name == "llLinksetDataCountKeys")
+                return Value::make_integer(static_cast<std::int32_t>(data.size()));
+            if (name == "llLinksetDataListKeys" && args.size() == 2)
+                return strings(homeworldz::region::linkset_data_keys(data, args[0].integer, args[1].integer));
+            if (name == "llLinksetDataFindKeys" && args.size() == 3)
+                return strings(homeworldz::region::linkset_data_keys(
+                    data, args[1].integer, args[2].integer, &args[0].str));
+            if (name == "llLinksetDataCountFound" && args.size() == 1)
+                return Value::make_integer(static_cast<std::int32_t>(
+                    homeworldz::region::linkset_data_keys(data, 0, 0, &args[0].str).size()));
+            if (name == "llLinksetDataDeleteFound" && args.size() == 2) {
+                std::int32_t kept = 0;
+                const auto gone = homeworldz::region::linkset_data_delete_found(
+                    data, args[0].str, args[1].str, kept);
+                if (!gone.empty()) {
+                    std::string joined;
+                    for (const auto& one : gone) joined += (joined.empty() ? "" : ",") + one;
+                    tell(3, joined, none);
+                }
+                return Value::make_list({Value::make_integer(static_cast<std::int32_t>(gone.size())),
+                                         Value::make_integer(kept)});
+            }
         }
         if (name == "llGetStartString") return Value::make_string({});
         // llMessageLinked: a link_message event for the scripts in the prims

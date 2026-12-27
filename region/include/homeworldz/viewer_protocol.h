@@ -1083,6 +1083,7 @@ struct StaticObject {
     // particle system as the viewer reads one, and its looping sound.
     std::array<float, 3> angular_velocity{};
     std::vector<std::byte> particle_system;
+    std::vector<std::byte> texture_animation;
     Uuid sound_id{};
     float sound_gain{};
     std::uint8_t sound_flags{};

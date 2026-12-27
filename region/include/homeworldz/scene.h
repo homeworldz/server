@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <array>
+#include <map>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -75,6 +76,14 @@ struct EffectivePermissions {
     std::uint32_t owner{};
     std::uint32_t next_owner{};
 };
+
+// One of the named values scripts keep with an object (llLinksetDataWrite),
+// and the password it was written with, if any.
+struct LinksetDatum {
+    std::string value;
+    std::string pass;
+};
+using LinksetData = std::map<std::string, LinksetDatum>;
 
 struct Entity {
     EntityId id{};
@@ -175,6 +184,12 @@ struct Entity {
     // and reach.
     Vector3 omega;
     std::vector<std::byte> particle_system;
+    // A texture a script has set moving over the prim's faces
+    // (llSetTextureAnim), in the 16 bytes viewers read. Empty for none.
+    std::vector<std::byte> texture_animation;
+    // The named values its scripts keep (the llLinksetData functions). On
+    // the root prim of a linkset only.
+    LinksetData linkset_data;
     std::string sound_id;
     double sound_gain{};
     std::uint8_t sound_flags{};

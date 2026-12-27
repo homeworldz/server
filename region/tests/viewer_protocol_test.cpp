@@ -1342,12 +1342,15 @@ bool render_material_extra_params() {
     StaticObject lively = plain;
     lively.angular_velocity = {0.0F, 0.0F, 2.0F};
     lively.particle_system = bytes({9, 8, 7});
+    lively.texture_animation = bytes({1, 0xFF, 4, 4});
     lively.sound_id = *homeworldz::viewer::parse_uuid("89556747-24cb-43ed-920b-47caed15465f");
     lively.sound_gain = 0.5F;
     lively.sound_flags = 1;
     lively.sound_radius = 20.0F;
     const auto alive = encode_static_object_update(0x0102030405060708ULL, lively);
-    if (alive.size() != without.size() + 3) return false;
+    if (alive.size() != without.size() + 7) return false;
+    const auto moving = bytes({4, 1, 0xFF, 4, 4});
+    if (std::search(alive.begin(), alive.end(), moving.begin(), moving.end()) == alive.end()) return false;
     const auto spin = bytes({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40});
     const auto motion = std::search(alive.begin(), alive.end(), spin.begin(), spin.end());
     const auto particles = bytes({0, 3, 9, 8, 7});

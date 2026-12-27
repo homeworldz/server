@@ -1,5 +1,7 @@
 #include "homeworldz/object_asset.h"
 
+#include "homeworldz/linkset_data.h"
+
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -378,6 +380,24 @@ std::string object_json(const scene::Entity& entity, bool child, const ScriptSta
         }
         result += '"';
     }
+    if (!entity.texture_animation.empty()) {
+        result += ",\"textureAnim\":\"";
+        for (const auto byte : entity.texture_animation) {
+            constexpr char digits[] = "0123456789abcdef";
+            result += digits[static_cast<unsigned>(byte) >> 4];
+            result += digits[static_cast<unsigned>(byte) & 0x0F];
+        }
+        result += '"';
+    }
+    if (!entity.linkset_data.empty()) {
+        result += ",\"linksetData\":\"";
+        for (const auto byte : region::pack_linkset_data(entity.linkset_data)) {
+            constexpr char digits[] = "0123456789abcdef";
+            result += digits[static_cast<unsigned>(byte) >> 4];
+            result += digits[static_cast<unsigned>(byte) & 0x0F];
+        }
+        result += '"';
+    }
     if (!entity.sound_id.empty())
         result += ",\"sound\":" + json_string(entity.sound_id) + ",\"soundGain\":" +
                   std::to_string(entity.sound_gain) + ",\"soundFlags\":" +
@@ -613,19 +633,23 @@ std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content
                               static_cast<std::uint8_t>(*color >> 8),
                               static_cast<std::uint8_t>(*color)};
     result.omega = vector_after(text, R"("omega":[)").value_or(scene::Vector3{});
-    if (const auto particles = string_after(text, R"("particles":")")) {
+    const auto bytes_after = [&](std::string_view marker) {
+        std::vector<std::byte> bytes;
+        const auto written = string_after(text, marker);
+        if (!written) return bytes;
         const auto digit = [](char c) {
             return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
         };
-        for (std::size_t at = 0; at + 1 < particles->size(); at += 2) {
-            const int high = digit((*particles)[at]), low = digit((*particles)[at + 1]);
-            if (high < 0 || low < 0) {
-                result.particle_system.clear();
-                break;
-            }
-            result.particle_system.push_back(static_cast<std::byte>(high * 16 + low));
+        for (std::size_t at = 0; at + 1 < written->size(); at += 2) {
+            const int high = digit((*written)[at]), low = digit((*written)[at + 1]);
+            if (high < 0 || low < 0) return std::vector<std::byte>{};
+            bytes.push_back(static_cast<std::byte>(high * 16 + low));
         }
-    }
+        return bytes;
+    };
+    result.particle_system = bytes_after(R"("particles":")");
+    result.texture_animation = bytes_after(R"("textureAnim":")");
+    result.linkset_data = region::unpack_linkset_data(bytes_after(R"("linksetData":")"));
     if (auto sound = string_after(text, R"("sound":")")) {
         std::size_t from = 0;
         result.sound_id = std::move(*sound);

@@ -277,6 +277,21 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llSensorRepeat",
     "llSensorRemove",
     "llCastRay",
+    "llSetTextureAnim",
+    "llSetLinkTextureAnim",
+    "llLinksetDataWrite",
+    "llLinksetDataWriteProtected",
+    "llLinksetDataRead",
+    "llLinksetDataReadProtected",
+    "llLinksetDataDelete",
+    "llLinksetDataDeleteProtected",
+    "llLinksetDataReset",
+    "llLinksetDataAvailable",
+    "llLinksetDataCountKeys",
+    "llLinksetDataListKeys",
+    "llLinksetDataFindKeys",
+    "llLinksetDataCountFound",
+    "llLinksetDataDeleteFound",
 };
 
 // The events the region raises today.

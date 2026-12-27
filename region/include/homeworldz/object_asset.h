@@ -77,6 +77,8 @@ struct ObjectAsset {
     // A script's spin, particles and looping sound on the prim.
     scene::Vector3 omega;
     std::vector<std::byte> particle_system;
+    std::vector<std::byte> texture_animation;
+    scene::LinksetData linkset_data;
     std::string sound_id;
     double sound_gain{};
     std::uint8_t sound_flags{};

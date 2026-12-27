@@ -109,6 +109,8 @@ int main() {
             // And what a script set going on it: spin, particles, a sound.
             entity->omega = {0.0, 0.0, 1.5};
             entity->particle_system = {std::byte{0x00}, std::byte{0xAB}, std::byte{0xFF}};
+            entity->texture_animation = {std::byte{0x01}, std::byte{0xFF}, std::byte{0x04}};
+            entity->linkset_data["door \"A\""] = {"open", "pw"};
             entity->sound_id = "89556747-24cb-43ed-920b-47caed15465f";
             entity->sound_gain = 0.5;
             entity->sound_flags = 1;
@@ -140,6 +142,12 @@ int main() {
                 restored_first->omega.z != 1.5 ||
                 restored_first->particle_system !=
                     std::vector<std::byte>{std::byte{0x00}, std::byte{0xAB}, std::byte{0xFF}} ||
+                restored_first->texture_animation !=
+                    std::vector<std::byte>{std::byte{0x01}, std::byte{0xFF}, std::byte{0x04}} ||
+                restored_first->linkset_data.size() != 1 ||
+                restored_first->linkset_data.begin()->first != "door \"A\"" ||
+                restored_first->linkset_data.begin()->second.value != "open" ||
+                restored_first->linkset_data.begin()->second.pass != "pw" ||
                 restored_first->sound_id != "89556747-24cb-43ed-920b-47caed15465f" ||
                 restored_first->sound_gain != 0.5 || restored_first->sound_flags != 1 ||
                 restored_first->sound_radius != 20.0 ||

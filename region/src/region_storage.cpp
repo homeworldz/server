@@ -1,6 +1,7 @@
 #include "homeworldz/region_storage.h"
 
 #include "homeworldz/api_models.h"
+#include "homeworldz/linkset_data.h"
 #include "homeworldz/physics_scene.h"
 #include "homeworldz/sha256.h"
 
@@ -555,16 +556,29 @@ private:
         expect(",");
         expect_string("particles");
         expect(":");
-        const auto particles = string();
-        const auto digit = [](char c) {
-            return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        const auto bytes = [&] {
+            const auto written = string();
+            const auto digit = [](char c) {
+                return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+            };
+            std::vector<std::byte> read;
+            if (written.size() % 2 != 0) fail("a prim's effect is not whole bytes");
+            for (std::size_t at = 0; at < written.size(); at += 2) {
+                const int high = digit(written[at]), low = digit(written[at + 1]);
+                if (high < 0 || low < 0) fail("a prim's effect is not hexadecimal");
+                read.push_back(static_cast<std::byte>(high * 16 + low));
+            }
+            return read;
         };
-        if (particles.size() % 2 != 0) fail("particle system is not whole bytes");
-        for (std::size_t at = 0; at < particles.size(); at += 2) {
-            const int high = digit(particles[at]), low = digit(particles[at + 1]);
-            if (high < 0 || low < 0) fail("particle system is not hexadecimal");
-            result.particle_system.push_back(static_cast<std::byte>(high * 16 + low));
-        }
+        result.particle_system = bytes();
+        expect(",");
+        expect_string("textureAnim");
+        expect(":");
+        result.texture_animation = bytes();
+        expect(",");
+        expect_string("linksetData");
+        expect(":");
+        result.linkset_data = region::unpack_linkset_data(bytes());
         expect(",");
         expect_string("sound");
         expect(":");
@@ -715,7 +729,8 @@ std::string snapshot_json(const scene::Scene& scene) {
         // What a script has set going: written together, and the hover text
         // before it whenever it is, since only the tail may be left off.
         const bool effects = entity->omega.x != 0.0 || entity->omega.y != 0.0 ||
-            entity->omega.z != 0.0 || !entity->particle_system.empty() || !entity->sound_id.empty();
+            entity->omega.z != 0.0 || !entity->particle_system.empty() || !entity->sound_id.empty() ||
+            !entity->texture_animation.empty() || !entity->linkset_data.empty();
         const bool hover = effects || !entity->hover_text.empty();
         const bool sit_extras = hover || !entity->sit_text.empty() || entity->click_action != 0 ||
             entity->camera_eye_offset.x != 0.0 || entity->camera_eye_offset.y != 0.0 ||
@@ -736,14 +751,19 @@ std::string snapshot_json(const scene::Scene& scene) {
                                (static_cast<std::uint32_t>(entity->hover_color[2]) << 8) |
                                entity->hover_color[3]);
         if (effects) {
-            std::string particles;
-            for (const auto byte : entity->particle_system) {
-                constexpr char digits[] = "0123456789abcdef";
-                particles += digits[static_cast<unsigned>(byte) >> 4];
-                particles += digits[static_cast<unsigned>(byte) & 0x0F];
-            }
-            json += ",\"omega\":" + vector_json(entity->omega) + ",\"particles\":\"" + particles +
-                "\",\"sound\":" + api::json_string(entity->sound_id) + ",\"soundGain\":" +
+            const auto hex = [](const std::vector<std::byte>& bytes) {
+                std::string written;
+                for (const auto byte : bytes) {
+                    constexpr char digits[] = "0123456789abcdef";
+                    written += digits[static_cast<unsigned>(byte) >> 4];
+                    written += digits[static_cast<unsigned>(byte) & 0x0F];
+                }
+                return written;
+            };
+            json += ",\"omega\":" + vector_json(entity->omega) + ",\"particles\":\"" +
+                hex(entity->particle_system) + "\",\"textureAnim\":\"" +
+                hex(entity->texture_animation) + "\",\"linksetData\":\"" +
+                hex(region::pack_linkset_data(entity->linkset_data)) + "\",\"sound\":" + api::json_string(entity->sound_id) + ",\"soundGain\":" +
                 std::to_string(entity->sound_gain) + ",\"soundFlags\":" +
                 std::to_string(entity->sound_flags) + ",\"soundRadius\":" +
                 std::to_string(entity->sound_radius);

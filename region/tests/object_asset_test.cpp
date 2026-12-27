@@ -74,6 +74,7 @@ int main() {
     child.hover_color = {10, 20, 30, 255};
     child.omega = {0.0, 0.5, -2.0};
     child.particle_system = {std::byte{0x01}, std::byte{0xFE}};
+    child.texture_animation = {std::byte{0x03}, std::byte{0xFF}};
     child.sound_id = "89556747-24cb-43ed-920b-47caed15465f";
     child.sound_gain = 0.25;
     child.sound_flags = 1;
@@ -172,6 +173,8 @@ int main() {
         linkset->children[0].hover_color != std::array<std::uint8_t, 4>{10, 20, 30, 255} ||
         linkset->children[0].omega.y != 0.5 || linkset->children[0].omega.z != -2.0 ||
         linkset->children[0].particle_system != std::vector<std::byte>{std::byte{0x01}, std::byte{0xFE}} ||
+        linkset->children[0].texture_animation != std::vector<std::byte>{std::byte{0x03}, std::byte{0xFF}} ||
+        !linkset->root.texture_animation.empty() ||
         linkset->children[0].sound_id != "89556747-24cb-43ed-920b-47caed15465f" ||
         linkset->children[0].sound_gain != 0.25 || linkset->children[0].sound_flags != 1 ||
         linkset->children[0].sound_radius != 12.0 ||
