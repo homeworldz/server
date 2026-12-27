@@ -7924,6 +7924,33 @@ int main(int argc, char* argv[]) {
                                          Value::make_integer(kept)});
             }
         }
+        // What the region can truthfully say of itself; the rest is empty.
+        if (name == "llGetEnv" && args.size() == 1) {
+            const auto& wanted = args[0].str;
+            if (wanted == "sim_channel") return Value::make_string("Homeworldz");
+            if (wanted == "sim_version") return Value::make_string(HOMEWORLDZ_VERSION);
+            if (wanted == "dynamic_pathfinding") return Value::make_string("disabled");
+            if (wanted == "region_size_x") return Value::make_string(std::to_string(region_size_x));
+            if (wanted == "region_size_y") return Value::make_string(std::to_string(region_size_y));
+            return Value::make_string({});
+        }
+        if (name == "llGetObjectLinkKey" && args.size() == 2) {
+            const auto* other = entity_keyed(args[0].str);
+            if (other && !avatar_keyed(args[0].str)) {
+                const auto* other_root = other->parent_id != 0 && other->attachment_point == 0
+                                             ? scene.find(other->parent_id) : other;
+                const auto order = other_root ? linkset_of(other_root->id)
+                                              : std::vector<homeworldz::scene::EntityId>{};
+                // A single prim is link 0; in a linkset the root is 1.
+                const auto link = args[1].integer;
+                const homeworldz::scene::Entity* part = nullptr;
+                if (order.size() < 2) part = link == 0 || link == 1 ? other_root : nullptr;
+                else if (link >= 1 && static_cast<std::size_t>(link) <= order.size())
+                    part = scene.find(order[static_cast<std::size_t>(link) - 1]);
+                if (part) return Value::make_key(part->object_id);
+            }
+            return Value::make_key("00000000-0000-0000-0000-000000000000");
+        }
         if (name == "llGetStartString") return Value::make_string({});
         // llMessageLinked: a link_message event for the scripts in the prims
         // the link number names, the sender's own prim included when it is

@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 350 |
+| Functions Falcon runs today | 352 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -163,7 +163,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer llGetDayOffset()` | environment | none | yes |
 | `string llGetDisplayName(key id)` | avatar | 14824 | yes |
 | `float llGetEnergy()` | script | 5312 | yes |
-| `string llGetEnv(string name)` | land | 15010 |  |
+| `string llGetEnv(string name)` | land | 15010 | yes |
 | `list llGetEnvironment(vector pos, list params)` | environment | none |  |
 | `list llGetExperienceDetails(key experience_id)` | experience | none |  |
 | `string llGetExperienceErrorMessage(integer error)` | experience | none |  |
@@ -215,7 +215,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llGetObjectAnimationNames()` | avatar | none |  |
 | `string llGetObjectDesc()` | prim | 10675 | yes |
 | `list llGetObjectDetails(key id, list params)` | sensor | 14237 | yes |
-| `key llGetObjectLinkKey(key object_id, integer link)` | prim | none |  |
+| `key llGetObjectLinkKey(key object_id, integer link)` | prim | none | yes |
 | `float llGetObjectMass(key id)` | motion | 12873 | yes |
 | `string llGetObjectName()` | prim | 6962 | yes |
 | `integer llGetObjectPermMask(integer group)` | prim | 12581 | yes |

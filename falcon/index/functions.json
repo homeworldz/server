@@ -3331,7 +3331,7 @@
   "phlox_syscall": 392,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetEnv"
  },
  {
@@ -4742,7 +4742,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetObjectLinkKey"
  },
  {

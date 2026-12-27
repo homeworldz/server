@@ -292,6 +292,8 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llLinksetDataFindKeys",
     "llLinksetDataCountFound",
     "llLinksetDataDeleteFound",
+    "llGetEnv",
+    "llGetObjectLinkKey",
 };
 
 // The events the region raises today.

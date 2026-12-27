@@ -76,3 +76,4 @@ Choices made while building Falcon and its region functions without the operator
 72. llSetTextureAnim is saved with the prim, as particles are; a mode without ANIM_ON clears it.
 73. Linkset data is held on the root prim and saved with the object (restart, take, rez, crossing), 131072 bytes in all, a protected value costing 32 more. It is not carried over when prims are linked or unlinked: the new root starts with what it had. Patterns are ECMAScript regular expressions; a broken pattern finds nothing. A protected name's value is not told in the linkset_data event.
 74. llHTTPRequest is not built: a script fetching any address from the region's own machine can reach the grid's internal services, so it needs an egress rule decided first (see the open questions).
+75. llGetEnv answers sim_channel ("Homeworldz"), sim_version, dynamic_pathfinding ("disabled") and region_size_x/y; every other name is an empty string rather than a made-up value.
