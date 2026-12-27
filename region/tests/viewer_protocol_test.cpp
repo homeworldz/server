@@ -1380,6 +1380,26 @@ bool render_material_extra_params() {
     if (fetched.size() != 3 + 48 || fetched[1] != std::byte{15} || fetched[2] != std::byte{1} ||
         fetched[35] != std::byte{0x89})
         return false;
+    // What an object tells one person, a page it offers, and a place on the map.
+    const auto told = homeworldz::viewer::encode_object_instant_message(
+        owner_id, object_id, lively.sound_id, {}, {1.0F, 2.0F, 3.0F}, 7, "Box", "Hello", "Nova/1/2/3");
+    const auto tail = bytes({4, 'B', 'o', 'x', 0, 6, 0, 'H', 'e', 'l', 'l', 'o', 0, 11, 0, 'N', 'o', 'v',
+                             'a', '/', '1', '/', '2', '/', '3', 0, 1, 0, 0, 0, 0});
+    if (told.size() != 4 + 32 + 1 + 16 + 4 + 16 + 12 + 2 + 16 + 4 + tail.size() ||
+        told[3] != std::byte{0xfe} || told[4] != std::byte{0x22} || told[37] != std::byte{0x11} ||
+        told[86] != std::byte{19} || told[87] != std::byte{0x89} || told[103] != std::byte{7} ||
+        !std::equal(tail.begin(), tail.end(), told.end() - static_cast<std::ptrdiff_t>(tail.size())))
+        return false;
+    const auto page = homeworldz::viewer::encode_load_url(
+        "Box", object_id, owner_id, "Read", "https://example.org/");
+    if (page.size() != 4 + 5 + 32 + 1 + 6 + 22 || page[3] != std::byte{0xc2} ||
+        page[9] != std::byte{0x11} || page[41] != std::byte{0} || page[42] != std::byte{5})
+        return false;
+    const auto place = homeworldz::viewer::encode_script_teleport_request(
+        "Box", "Nova", {128.0F, 64.0F, 30.0F}, {0.0F, 1.0F, 0.0F});
+    if (place.size() != 4 + 5 + 6 + 24 + 1 || place[3] != std::byte{0xc3} ||
+        place[9] != std::byte{5} || place[10] != std::byte{'N'} || place.back() != std::byte{0})
+        return false;
     return true;
 }
 

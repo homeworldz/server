@@ -6411,7 +6411,7 @@
   "phlox_syscall": 150,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GiveInventory"
  },
  {
@@ -6871,7 +6871,7 @@
   "phlox_syscall": 118,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.InstantMessage"
  },
  {
@@ -8703,7 +8703,7 @@
   "phlox_syscall": 294,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LoadURL"
  },
  {
@@ -9239,7 +9239,7 @@
   "phlox_syscall": 306,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.MapDestination"
  },
  {
@@ -11241,7 +11241,7 @@
   "phlox_syscall": 283,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RezAtRoot"
  },
  {
@@ -11287,7 +11287,7 @@
   "phlox_syscall": 104,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RezObject"
  },
  {

@@ -63,3 +63,9 @@ Choices made while building Falcon and its region functions without the operator
 59. A looping sound (llLoopSound and kin) belongs to the prim and is saved with it; its reach defaults to 20 m. Sounds played once are sent to every viewer in the region with no distance cut-off, and llTriggerSoundLimited ignores its box.
 60. llSetSoundQueueing does nothing: each sound starts at once.
 61. Spin, particles and sounds reach viewers only; the Homeworldz client's session protocol does not carry them yet.
+62. llInstantMessage, llLoadURL and llMapDestination reach a person only while they are in this region (nothing is stored or routed through the grid for someone elsewhere or offline). llMapDestination always goes to the object's owner, not to whoever touched it.
+63. llInstantMessage holds its script for 2 s, llLoadURL and llRezObject for 0.1 s, as Second Life does.
+64. llGiveInventory gives only what may be copied (a no-copy item is not moved out of the prim), and to another owner only what may be transferred, with the next-owner permissions applied. A person receives the item straight into the matching system folder with a message from the object saying so; there is no offer to accept or decline. Given to an object, it must be one of the same owner's in this region. llGiveInventoryList is not answered.
+65. llRezObject and llRezAtRoot both put the object's root at the position given (llRezObject does not centre the linkset), within 10 m, where the owner may build. A no-copy object leaves the contents. Failures are silent. The object is made when the tick's scripts have run, and kept by the next scene save.
+66. Scripts may rez 120 objects a minute across the region; past that, rezzes are dropped and logged once. This is the only guard against a script that rezzes copies of itself.
+67. llGetStartParameter answers the number given to llRezObject until the region restarts; it is not saved with the object.

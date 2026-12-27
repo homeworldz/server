@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 325 |
+| Functions Falcon runs today | 331 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -280,7 +280,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llGetVisualParams(key agentid, list params)` | avatar | none |  |
 | `float llGetWallclock()` | script | 2656 | yes |
 | `integer llGiveAgentInventory(key agent, string folder, list items, list options)` | inventory | none |  |
-| `void llGiveInventory(key target, string item)` | inventory | 5467 |  |
+| `void llGiveInventory(key target, string item)` | inventory | 5467 | yes |
 | `void llGiveInventoryList(key target, string folder, list items)` | inventory | 8528 |  |
 | `integer llGiveMoney(key destination, integer amount)` | money | 2978 |  |
 | `void llGodLikeRezObject(key id, vector pos)` | inventory | 4382 |  |
@@ -294,7 +294,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `key llHTTPRequest(string url, list parameters, string body)` | net | 13747 |  |
 | `void llHTTPResponse(key request_id, integer status, string body)` | net | 13918 |  |
 | `string llInsertString(string dst, integer index, string src)` | lang | 2934 | yes |
-| `void llInstantMessage(key agent, string msg)` | chat | 3926 |  |
+| `void llInstantMessage(key agent, string msg)` | chat | 3926 | yes |
 | `string llIntegerToBase64(integer number)` | lang | 12230 | yes |
 | `integer llIsFriend(key agent_id)` | avatar | none |  |
 | `integer llIsLinkGLTFMaterial(integer link, integer face)` | prim | none |  |
@@ -349,7 +349,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llListSort(list src, integer stride, integer ascending)` | lang | 6512 | yes |
 | `list llListSortStrided(list src, integer stride, integer stride_index, integer ascending)` | lang | none | yes |
 | `float llListStatistics(integer operation, list src)` | lang | 13673 | yes |
-| `void llLoadURL(key avatar, string message, string url)` | net | 12977 |  |
+| `void llLoadURL(key avatar, string message, string url)` | net | 12977 | yes |
 | `float llLog(float val)` | lang | 10594 | yes |
 | `float llLog10(float val)` | lang | 10589 | yes |
 | `void llLookAt(vector target, float strength, float damping)` | motion | 3441 |  |
@@ -362,7 +362,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llMakeSmoke(integer particles, float scale, float vel, float lifetime, float arc, string texture, vector offset)` | prim | 3114 (stub) |  |
 | `integer llManageEstateAccess(integer action, key avatar)` | land | 15168 |  |
 | `void llMapBeacon(string region_name, vector pos, list options)` | avatar | none |  |
-| `void llMapDestination(string simname, vector pos, vector look_at)` | chat | 13483 |  |
+| `void llMapDestination(string simname, vector pos, vector look_at)` | chat | 13483 | yes |
 | `string llMD5String(string src, integer nonce)` | lang | 9043 | yes |
 | `void llMessageLinked(integer link, integer num, string str, key id)` | link | 5862 | yes |
 | `void llMinEventDelay(float delay)` | script | 4036 | yes |
@@ -428,8 +428,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llResetTime()` | script | 2695 | yes |
 | `integer llReturnObjectsByID(list objects)` | land | 18441 |  |
 | `integer llReturnObjectsByOwner(key owner, integer scope)` | land | 18351 |  |
-| `void llRezAtRoot(string item, vector pos, vector vel, rotation rot, integer start_param)` | inventory | 3276 |  |
-| `void llRezObject(string item, vector pos, vector vel, rotation rot, integer start_param)` | inventory | 3305 |  |
+| `void llRezAtRoot(string item, vector pos, vector vel, rotation rot, integer start_param)` | inventory | 3276 | yes |
+| `void llRezObject(string item, vector pos, vector vel, rotation rot, integer start_param)` | inventory | 3305 | yes |
 | `key llRezObjectWithParams(string item, list options)` | inventory | none |  |
 | `float llRot2Angle(rotation q)` | lang | 6246 | yes |
 | `vector llRot2Axis(rotation q)` | lang | 6206 | yes |

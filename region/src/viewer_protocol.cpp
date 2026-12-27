@@ -1589,6 +1589,62 @@ std::optional<ObjectGrab> decode_object_degrab(std::span<const std::byte> payloa
     return result;
 }
 
+std::vector<std::byte> encode_object_instant_message(const Uuid& owner_id, const Uuid& to_agent,
+                                                     const Uuid& object_id, const Uuid& region_id,
+                                                     const std::array<float, 3>& position,
+                                                     std::uint32_t timestamp,
+                                                     std::string_view object_name,
+                                                     std::string_view message, std::string_view where) {
+    // ImprovedInstantMessage (Low 254).
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                  std::byte{0xfe}};
+    append_uuid(output, owner_id);
+    append_uuid(output, Uuid{}); // session
+    output.push_back(std::byte{0}); // not from a group
+    append_uuid(output, to_agent);
+    append_le_u32(output, 1); // parent estate
+    append_uuid(output, region_id);
+    for (const auto value : position) append_f32(output, value);
+    output.push_back(std::byte{0}); // not kept for later
+    output.push_back(std::byte{19}); // from an object
+    append_uuid(output, object_id); // the conversation is the object's
+    append_le_u32(output, timestamp);
+    if (!append_variable1(output, object_name) || !append_variable2(output, message) ||
+        !append_variable2(output, where))
+        return {};
+    append_le_u32(output, 1); // estate
+    output.push_back(std::byte{0}); // no metadata
+    return output;
+}
+
+std::vector<std::byte> encode_load_url(std::string_view object_name, const Uuid& object_id,
+                                       const Uuid& owner_id, std::string_view message,
+                                       std::string_view url) {
+    // LoadURL (Low 194).
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                  std::byte{0xc2}};
+    if (!append_variable1(output, object_name)) return {};
+    append_uuid(output, object_id);
+    append_uuid(output, owner_id);
+    output.push_back(std::byte{0}); // the owner is a person
+    if (!append_variable1(output, message) || !append_variable1(output, url)) return {};
+    return output;
+}
+
+std::vector<std::byte> encode_script_teleport_request(std::string_view object_name,
+                                                      std::string_view region_name,
+                                                      const std::array<float, 3>& position,
+                                                      const std::array<float, 3>& look_at) {
+    // ScriptTeleportRequest (Low 195).
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                  std::byte{0xc3}};
+    if (!append_variable1(output, object_name) || !append_variable1(output, region_name)) return {};
+    for (const auto value : position) append_f32(output, value);
+    for (const auto value : look_at) append_f32(output, value);
+    output.push_back(std::byte{0}); // no options
+    return output;
+}
+
 std::vector<std::byte> encode_attached_sound(const Uuid& sound_id, const Uuid& object_id,
                                              const Uuid& owner_id, float gain, std::uint8_t flags) {
     std::vector<std::byte> output{std::byte{0xff}, std::byte{13}}; // AttachedSound (Medium 13)

@@ -1221,6 +1221,25 @@ std::optional<ObjectGrab> decode_object_degrab(std::span<const std::byte> payloa
 // A script's dialog (ScriptDialog): the object asking, its name and its
 // owner, the message, the channel an answer is said on, and the buttons.
 // Empty when a part is too long to send.
+// A message from an object to one person (llInstantMessage, and what an
+// object says when it gives something): ImprovedInstantMessage with the
+// dialog a viewer shows as coming from an object. `where` is the region and
+// place, as "name/x/y/z", which the viewer links to.
+std::vector<std::byte> encode_object_instant_message(const Uuid& owner_id, const Uuid& to_agent,
+                                                     const Uuid& object_id, const Uuid& region_id,
+                                                     const std::array<float, 3>& position,
+                                                     std::uint32_t timestamp,
+                                                     std::string_view object_name,
+                                                     std::string_view message, std::string_view where);
+// llLoadURL: the viewer asks its user whether to open the page.
+std::vector<std::byte> encode_load_url(std::string_view object_name, const Uuid& object_id,
+                                       const Uuid& owner_id, std::string_view message,
+                                       std::string_view url);
+// llMapDestination: the viewer opens its map on the place.
+std::vector<std::byte> encode_script_teleport_request(std::string_view object_name,
+                                                      std::string_view region_name,
+                                                      const std::array<float, 3>& position,
+                                                      const std::array<float, 3>& look_at);
 // A sound played from an object once (llPlaySound): AttachedSound.
 std::vector<std::byte> encode_attached_sound(const Uuid& sound_id, const Uuid& object_id,
                                              const Uuid& owner_id, float gain, std::uint8_t flags);

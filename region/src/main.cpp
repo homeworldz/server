@@ -3783,6 +3783,10 @@ int main(int argc, char* argv[]) {
     std::function<std::optional<homeworldz::script::Value>(
         const homeworldz::script::Identity&, const std::string&,
         const std::vector<homeworldz::script::Value>&)> script_region_call;
+    // The seconds the function now being answered holds its script for
+    // afterwards (Second Life's forced delays); the answer says so by
+    // setting it.
+    double script_forced_delay = 0.0;
     // Where a prim is for the purposes of chat: where it sits, or for one
     // that is worn, where its wearer stands.
     const auto script_place_of = [&](const homeworldz::scene::Entity& prim) {
@@ -3920,8 +3924,13 @@ int main(int argc, char* argv[]) {
     // assigned there.
     [&](const homeworldz::script::Identity& caller, const std::string& name,
         const std::vector<homeworldz::script::Value>& args)
-        -> std::optional<homeworldz::script::Value> {
-        return script_region_call ? script_region_call(caller, name, args) : std::nullopt;
+        -> homeworldz::script::HostResult {
+        if (!script_region_call) return std::nullopt;
+        script_forced_delay = 0.0;
+        auto answer = script_region_call(caller, name, args);
+        if (script_forced_delay > 0.0)
+            return homeworldz::script::HostResult::sleep(std::move(answer), script_forced_delay);
+        return answer;
     });
     const auto rez_task_script = [&](const homeworldz::scene::Entity& entity,
                                      const homeworldz::scene::TaskInventoryItem& item,
@@ -5962,6 +5971,12 @@ int main(int argc, char* argv[]) {
     };
     // Notecards scripts have read, by asset: each line of their text.
     std::unordered_map<std::string, std::vector<std::string>> script_notecards;
+    // The number each script-rezzed prim was rezzed with (llGetStartParameter),
+    // and how many objects scripts have rezzed in the minute now running: a
+    // script that rezzes copies of itself is stopped by the count.
+    std::unordered_map<std::string, std::int32_t> script_start_parameters;
+    std::chrono::steady_clock::time_point script_rez_minute{};
+    int script_rezzes_this_minute = 0;
     // What a script asked for that cannot be done while it is running: taking
     // itself out of its prim, or its whole object out of the world. Done when
     // the tick's scripts have all had their turn.
@@ -7301,6 +7316,278 @@ int main(int argc, char* argv[]) {
         }
         // Groups are not kept here, so nothing is in the same one.
         if (name == "llSameGroup" && args.size() == 1) return Value::make_integer(0);
+        // What an object sends one person: a message, a page to open, a
+        // place on the map. Each reaches them only while they are in this
+        // region.
+        const auto send_to_agent = [&](const std::string& agent, const std::vector<std::byte>& payload) {
+            if (payload.empty()) return;
+            for (const auto& [recipient_endpoint, recipient] : avatars) {
+                if (recipient.user_id != agent) continue;
+                if (const auto outgoing = circuits.send(recipient_endpoint, payload, true, now_point))
+                    static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
+            }
+        };
+        const std::string shown_name = prim->name.empty() ? std::string("Object") : prim->name;
+        const auto instant_message = [&](const std::string& agent, std::string message) {
+            const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
+            const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
+            const auto to_uuid = homeworldz::viewer::parse_uuid(agent);
+            if (!owner_uuid || !object_uuid || !to_uuid || message.empty()) return;
+            std::size_t limit = 1023;
+            if (message.size() > limit) {
+                while (limit > 0 && (static_cast<unsigned char>(message[limit]) & 0xC0) == 0x80) --limit;
+                message.resize(limit);
+            }
+            send_to_agent(agent, homeworldz::viewer::encode_object_instant_message(
+                *owner_uuid, *to_uuid, *object_uuid,
+                homeworldz::viewer::parse_uuid(provisioned_region_id).value_or(homeworldz::viewer::Uuid{}),
+                {static_cast<float>(here.x), static_cast<float>(here.y), static_cast<float>(here.z)},
+                static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count()),
+                shown_name, message,
+                region_name + '/' + std::to_string(std::lround(here.x)) + '/' +
+                    std::to_string(std::lround(here.y)) + '/' + std::to_string(std::lround(here.z))));
+        };
+        if (name == "llInstantMessage" && args.size() == 2) {
+            instant_message(args[0].str, args[1].str);
+            script_forced_delay = 2.0;
+            return std::nullopt;
+        }
+        if (name == "llLoadURL" && args.size() == 3) {
+            const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
+            const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
+            if (owner_uuid && object_uuid)
+                send_to_agent(args[0].str, homeworldz::viewer::encode_load_url(
+                    shown_name, *object_uuid, *owner_uuid, args[1].str.substr(0, 254), args[2].str));
+            script_forced_delay = 0.1;
+            return std::nullopt;
+        }
+        if (name == "llMapDestination" && args.size() == 3) {
+            send_to_agent(prim->owner_id, homeworldz::viewer::encode_script_teleport_request(
+                shown_name, args[0].str,
+                {static_cast<float>(args[1].components[0]), static_cast<float>(args[1].components[1]),
+                 static_cast<float>(args[1].components[2])},
+                {static_cast<float>(args[2].components[0]), static_cast<float>(args[2].components[1]),
+                 static_cast<float>(args[2].components[2])}));
+            return std::nullopt;
+        }
+        // llGiveInventory: a copy of something in the prim's contents, to a
+        // person's inventory or to another of the owner's objects here. Only
+        // what may be copied is given, and to someone else only what may be
+        // passed on.
+        if (name == "llGiveInventory" && args.size() == 2) {
+            const homeworldz::scene::TaskInventoryItem* given = nullptr;
+            for (const auto& item : prim->task_inventory)
+                if (item.name == args[1].str) given = &item;
+            if (!given || (given->current_permissions & homeworldz::scene::permission_copy) == 0)
+                return std::nullopt;
+            const std::string destination = args[0].str;
+            const bool other_owner = [&] {
+                if (avatar_keyed(destination)) return destination != prim->owner_id;
+                if (const auto* target = entity_keyed(destination)) return target->owner_id != prim->owner_id;
+                return destination != prim->owner_id;
+            }();
+            if (other_owner && (given->current_permissions & homeworldz::scene::permission_transfer) == 0)
+                return std::nullopt;
+            auto copy = *given;
+            copy.item_id = homeworldz::viewer::random_uuid();
+            copy.script_state.clear();
+            if (other_owner) {
+                copy.base_permissions &= copy.next_permissions;
+                copy.current_permissions &= copy.next_permissions;
+                copy.everyone_permissions &= copy.next_permissions;
+            }
+            if (const auto* target = avatar_keyed(destination) ? nullptr : entity_keyed(destination)) {
+                if (other_owner) return std::nullopt;
+                auto* into = scene.find(target->id);
+                if (!into || into->id == prim_id) return std::nullopt;
+                copy.owner_id = into->owner_id;
+                into->task_inventory.push_back(std::move(copy));
+                ++into->task_inventory_serial;
+                static_cast<void>(falcon.dispatch_event(into->object_id, "changed", {Value::make_integer(1)}));
+                return std::nullopt;
+            }
+            if (!homeworldz::viewer::parse_uuid(destination) || !viewer_grid) return std::nullopt;
+            try {
+                const auto folder = viewer_grid->find_system_inventory_folder(destination, given->asset_type);
+                if (!folder) return std::nullopt;
+                const homeworldz::grid::InventoryItem personal{
+                    copy.item_id, copy.creator_id, destination, *folder, copy.asset_id, copy.asset_type,
+                    copy.inventory_type, copy.name, copy.description, copy.flags, copy.base_permissions,
+                    copy.current_permissions, copy.everyone_permissions, copy.next_permissions,
+                    copy.sale_type, copy.sale_price};
+                if (!viewer_grid->create_inventory_item(destination, personal)) return std::nullopt;
+                // Their viewer is shown the item if they are here, and told
+                // where it came from.
+                const auto item_id = homeworldz::viewer::parse_uuid(copy.item_id);
+                const auto creator_id = homeworldz::viewer::parse_uuid(copy.creator_id);
+                const auto owner_id = homeworldz::viewer::parse_uuid(destination);
+                const auto folder_id = homeworldz::viewer::parse_uuid(*folder);
+                const auto asset_id = homeworldz::viewer::parse_uuid(copy.asset_id);
+                if (item_id && owner_id && folder_id && asset_id) {
+                    homeworldz::viewer::InventoryItem shown;
+                    shown.item_id = *item_id;
+                    shown.creator_id = creator_id.value_or(homeworldz::viewer::Uuid{});
+                    shown.owner_id = *owner_id;
+                    shown.folder_id = *folder_id;
+                    shown.asset_id = *asset_id;
+                    shown.asset_type = copy.asset_type;
+                    shown.inventory_type = copy.inventory_type;
+                    shown.name = copy.name;
+                    shown.description = copy.description;
+                    shown.flags = copy.flags;
+                    shown.base_permissions = copy.base_permissions;
+                    shown.current_permissions = copy.current_permissions;
+                    shown.everyone_permissions = copy.everyone_permissions;
+                    shown.next_permissions = copy.next_permissions;
+                    shown.sale_type = copy.sale_type;
+                    shown.sale_price = copy.sale_price;
+                    shown.creation_date = static_cast<std::int32_t>(
+                        std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch()).count());
+                    for (const auto& [recipient_endpoint, recipient] : avatars) {
+                        if (recipient.user_id != destination) continue;
+                        const auto identity = circuits.identity(recipient_endpoint);
+                        if (!identity) continue;
+                        const homeworldz::viewer::AgentMessage reply{identity->agent_id, identity->session_id};
+                        if (const auto outgoing = circuits.send(
+                                recipient_endpoint,
+                                homeworldz::viewer::encode_update_create_inventory_item(reply, 0, shown),
+                                true, now_point, true))
+                            static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
+                    }
+                }
+                instant_message(destination, shown_name + " gave you '" + copy.name + "'.");
+            } catch (const std::exception& error) {
+                std::cout << "{\"level\":\"error\",\"message\":\"script inventory give failed\",\"error\":"
+                          << homeworldz::api::json_string(error.what()) << "}" << std::endl;
+            }
+            return std::nullopt;
+        }
+        // llRezObject and llRezAtRoot: an object from the prim's contents,
+        // put within ten metres where its owner may build. It is made when
+        // the tick's scripts have run.
+        if ((name == "llRezObject" || name == "llRezAtRoot") && args.size() == 5) {
+            const homeworldz::scene::TaskInventoryItem* found = nullptr;
+            for (const auto& item : prim->task_inventory)
+                if (item.asset_type == 6 && item.name == args[0].str) found = &item;
+            const auto at = as_vector(args[1]);
+            const double away = std::sqrt((at.x - here.x) * (at.x - here.x) +
+                (at.y - here.y) * (at.y - here.y) + (at.z - here.z) * (at.z - here.z));
+            if (!found || away > 10.0 || at.x < 0.0 || at.x > region_size_x || at.y < 0.0 ||
+                at.y > region_size_y || at.z < -64.0 || at.z > 4096.0)
+                return std::nullopt;
+            if (const auto* parcel = parcel_under(at.x, at.y);
+                parcel && !homeworldz::parcel::can_build(*parcel, prim->owner_id, region_owner_id))
+                return std::nullopt;
+            if (now_point - script_rez_minute > std::chrono::minutes(1)) {
+                script_rez_minute = now_point;
+                script_rezzes_this_minute = 0;
+            }
+            if (++script_rezzes_this_minute > 120) {
+                if (script_rezzes_this_minute == 121)
+                    std::cout << "{\"level\":\"warn\",\"message\":\"script rezzes over the minute's limit are dropped\",\"objectId\":"
+                              << homeworldz::api::json_string(prim->object_id) << "}" << std::endl;
+                return std::nullopt;
+            }
+            script_after_tick.push_back([&, item = *found, at, velocity = as_vector(args[2]),
+                                         rotation = as_rotation(args[3]), parameter = args[4].integer,
+                                         rezzer = prim_id] {
+                std::vector<homeworldz::scene::EntityId> made;
+                try {
+                    const auto content = read_federated_asset(item.asset_id);
+                    const auto linkset = homeworldz::asset::parse_linkset_asset(content);
+                    const auto* source = scene.find(rezzer);
+                    if (!linkset || !source) return;
+                    const std::string owner = source->owner_id;
+                    const std::string rezzer_key = source->object_id;
+                    const auto root_id = scene.create(item.name, at);
+                    made.push_back(root_id);
+                    auto* entity = scene.find(root_id);
+                    if (!entity) throw std::runtime_error("create rezzed root");
+                    const std::string made_key = homeworldz::viewer::random_uuid();
+                    entity->object_id = made_key;
+                    entity->owner_id = owner;
+                    entity->creator_id = item.creator_id;
+                    apply_object_asset(*entity, linkset->root);
+                    entity->rotation = rotation;
+                    if (entity->physical) entity->velocity = velocity;
+                    entity->description = item.description.empty() ? linkset->root.description
+                                                                   : item.description;
+                    entity->base_permissions = item.base_permissions;
+                    entity->owner_permissions = item.current_permissions;
+                    entity->everyone_permissions = item.everyone_permissions;
+                    entity->next_owner_permissions = item.next_permissions;
+                    entity->creation_date = static_cast<std::uint64_t>(
+                        std::chrono::duration_cast<std::chrono::seconds>(
+                            std::chrono::system_clock::now().time_since_epoch()).count());
+                    const auto created_at = entity->creation_date;
+                    for (const auto& child_asset : linkset->children) {
+                        const auto child_id = scene.create(
+                            child_asset.name.empty() ? "Primitive" : child_asset.name);
+                        made.push_back(child_id);
+                        auto* child = scene.find(child_id);
+                        auto* root = scene.find(root_id);
+                        if (!child || !root) throw std::runtime_error("create rezzed child");
+                        child->object_id = homeworldz::viewer::random_uuid();
+                        child->owner_id = owner;
+                        child->creator_id = child_asset.creator_id.empty() ? item.creator_id
+                                                                           : child_asset.creator_id;
+                        apply_object_asset(*child, child_asset);
+                        child->description = child_asset.description;
+                        child->base_permissions = child_asset.base_permissions & item.base_permissions;
+                        child->owner_permissions = child_asset.owner_permissions & item.current_permissions;
+                        child->group_permissions = child_asset.group_permissions;
+                        child->everyone_permissions =
+                            child_asset.everyone_permissions & item.everyone_permissions;
+                        child->next_owner_permissions =
+                            child_asset.next_owner_permissions & item.next_permissions;
+                        child->creation_date = created_at;
+                        child->parent_id = root_id;
+                        child->local_position = child_asset.local_position;
+                        child->local_rotation = child_asset.local_rotation;
+                        homeworldz::scene::update_linked_world_transform(*child, *root);
+                    }
+                    // What may not be copied leaves the contents it came from.
+                    if ((item.current_permissions & homeworldz::scene::permission_copy) == 0) {
+                        if (auto* from = scene.find(rezzer)) {
+                            std::erase_if(from->task_inventory,
+                                          [&](const auto& held) { return held.item_id == item.item_id; });
+                            ++from->task_inventory_serial;
+                        }
+                    }
+                    const auto when = std::chrono::steady_clock::now();
+                    for (const auto made_id : made) {
+                        const auto* rezzed = scene.find(made_id);
+                        if (!rezzed) continue;
+                        script_start_parameters.insert_or_assign(rezzed->object_id, parameter);
+                        if (start_object_scripts(made_id, "script rez"))
+                            static_cast<void>(falcon.dispatch_event(
+                                rezzed->object_id, "on_rez", {Value::make_integer(parameter)}));
+                    }
+                    for (const auto made_id : made) {
+                        const auto* rezzed = scene.find(made_id);
+                        if (!rezzed) continue;
+                        synchronize_physics_object(*rezzed);
+                        send_entity_update(*rezzed, when);
+                        if (session_object_visible(*rezzed))
+                            deliver_to_embodied(session_object_envelope(*rezzed));
+                    }
+                    static_cast<void>(falcon.dispatch_event(rezzer_key, "object_rez",
+                                                            {Value::make_key(made_key)}));
+                } catch (const std::exception& error) {
+                    for (auto entity = made.rbegin(); entity != made.rend(); ++entity) scene.remove(*entity);
+                    std::cout << "{\"level\":\"error\",\"message\":\"script rez failed\",\"error\":"
+                              << homeworldz::api::json_string(error.what()) << "}" << std::endl;
+                }
+            });
+            script_forced_delay = 0.1;
+            return std::nullopt;
+        }
+        if (name == "llGetStartParameter") {
+            const auto parameter = script_start_parameters.find(prim->object_id);
+            return Value::make_integer(parameter == script_start_parameters.end() ? 0 : parameter->second);
+        }
         if (name == "llGetStartString") return Value::make_string({});
         // llMessageLinked: a link_message event for the scripts in the prims
         // the link number names, the sender's own prim included when it is
