@@ -13,16 +13,16 @@ client.
 <p>
 <label class="roadmap-overall-progress">
  <span>Legacy (Firestorm-compatible) services:</span>
-  <progress data-color="primary" max="100" value="46">46%</progress>
- <strong>46%</strong>
+  <progress data-color="primary" max="100" value="48">48%</progress>
+ <strong>48%</strong>
 </label>
 </p>
 
 <p>
 <label class="roadmap-overall-progress">
  <span>Modern Homeworldz client + back-end:</span>
-  <progress data-color="primary" max="100" value="39">39%</progress>
- <strong>39%</strong>
+  <progress data-color="primary" max="100" value="40">40%</progress>
+ <strong>40%</strong>
 </label>
 </p>
 
@@ -33,7 +33,7 @@ client.
 | 3. Interactive Physical World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 3 progress: 50%">50%</progress> | 50% |
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
 | 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="6" aria-label="Phase 5 progress: 6%">6%</progress> | 6% |
-| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="27" aria-label="Phase 6 progress: 27%">27%</progress> | 27% |
+| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="40" aria-label="Phase 6 progress: 40%">40%</progress> | 40% |
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
 | 9. Modernized Communications Transport | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="70" aria-label="Phase 9 progress: 70%">70%</progress> | 70% |
@@ -254,8 +254,9 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Build the Falcon lexer, parser, semantic analyzer, bytecode format, and compiler for an initial LSL subset.
 - [x] Report compile results and errors to Firestorm.
 - [x] Inventory the full Second Life LSL surface plus Halcyon/InWorldz extensions.
-- [ ] Compile that full language.
-- [ ] Make `float`, `vector`, and `rotation` first-class types.
+- [x] Compile that full language, including states, `jump`, and global initializers.
+- [x] Make `float`, `vector`, and `rotation` first-class types.
+- [x] Implement the string, list, math, JSON, Base64, and hash library functions.
 - [x] Store LSL source in personal and task inventory, editable from Firestorm.
 - [ ] Cache compiled bytecode by source hash, compiler version, and runtime ABI.
 - [x] Build LSL compatibility tests.
@@ -265,7 +266,8 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Run the Falcon VM on the region thread with no native thread per script.
 - [x] Slice script execution per tick, so an infinite loop yields instead of blocking the world.
 - [ ] Schedule scripts fairly across scripts, objects, owners, and parcels.
-- [ ] Enforce memory, stack, event-queue, and payload limits.
+- [x] Enforce memory, stack, event-queue, and payload limits.
+- [x] Tell a script's owner when it stops on a runtime error.
 - [ ] Make slow host operations asynchronous.
 - [ ] Add operator metrics, throttling, diagnostics, and controls for faulty scripts.
 
@@ -279,6 +281,9 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Implement `changed` and `run_time_permissions`.
 - [x] Grant animation permission to a seated avatar and play animations with `llStartAnimation` and `llStopAnimation`.
 - [x] Implement `llSleep`, `llSetTimerEvent`, and the `timer` event.
+- [x] Implement whisper, shout, and region chat, `llListen`, and the `listen` event.
+- [x] Implement `llMessageLinked`, `llDialog`, `llSetText`, and the object query functions.
+- [x] Report who touched and where with the `llDetected` functions, and raise `touch_end`.
 - [ ] Implement the remaining LSL events.
 - [ ] Implement the LSL host functions.
 - [ ] Preserve Second Life event ordering and delays where they are observable.
