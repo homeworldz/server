@@ -89,6 +89,20 @@ public:
 
     void set_host(HostFunction host) { host_ = std::move(host); }
 
+    // The clocks the VM answers the time functions from: the time in seconds
+    // since 1970 UTC, and a count of seconds that only goes forward, which
+    // llGetTime measures the script's own time by. Without this they are the
+    // machine's.
+    void set_time_source(std::function<double()> unix_time, std::function<double()> seconds);
+
+    // Starts the script from nothing: its globals as written, the default
+    // state, the initializers that need code and then state_entry, all run by
+    // run(). llResetScript does the same from inside: the host is called
+    // with that name first, to let go of what it holds for the script, and
+    // resets() counts them.
+    void start();
+    std::uint64_t resets() const { return resets_; }
+
     // Positions the VM at the current state's handler for an event and seeds
     // its parameters. Throws ScriptError if that state has no such handler or
     // the argument count/types do not match it. Globals are preserved; locals and the operand stack are
@@ -150,8 +164,30 @@ private:
     // change it asked for goes on.
     void end_event();
 
+    // The functions the VM answers itself rather than passing to the host.
+    enum class HostKind : std::uint8_t {
+        Region,
+        UnixTime,
+        Timestamp,
+        Date,
+        GmtClock,
+        Wallclock,
+        GetTime,
+        ResetTime,
+        GetAndResetTime,
+        ResetScript,
+    };
+
     const Program& program_;
     HostFunction host_;
+    std::vector<HostKind> host_kinds_; // one for each of the program's host names
+    std::function<double()> unix_time_;
+    std::function<double()> seconds_;
+    // What seconds_ read when the script's own time was last zero.
+    double time_origin_ = 0.0;
+    // The global initializers are running; state_entry follows them.
+    bool starting_ = false;
+    std::uint64_t resets_ = 0;
 
     std::size_t ip_ = 0;
     std::vector<Value> stack_;

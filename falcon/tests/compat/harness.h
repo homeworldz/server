@@ -96,7 +96,13 @@ inline CompileResult compile(const std::string& source) {
     return result;
 }
 
-inline bool compiles(const std::string& source) { return compile(source).ok; }
+inline bool compiles(const std::string& source, std::string* why = nullptr) {
+    const CompileResult result = compile(source);
+    if (why != nullptr && !result.diagnostics.empty()) {
+        *why = "line " + std::to_string(result.diagnostics[0].line) + ": " + result.diagnostics[0].message;
+    }
+    return result.ok;
+}
 
 // ---------------------------------------------------------------------------
 // the host
@@ -152,7 +158,8 @@ class Script {
             if (name == "llSleep" && args.size() == 1) return HostResult::sleep(std::nullopt, args[0].number());
             return HostResult::fail(name + " is not available on this region");
         });
-        if (program_->find_event("state_entry")) vm_.dispatch("state_entry", {});
+        vm_.set_time_source([this] { return host_.wall; }, [this] { return host_.clock; });
+        vm_.start();
     }
 
     // Queues an event. False (with why) when the arguments do not match the
@@ -200,6 +207,11 @@ class Script {
             state_ = vm_.state_name();
             queue_.clear();
         }
+        // So does llResetScript.
+        if (vm_.resets() != resets_) {
+            resets_ = vm_.resets();
+            queue_.clear();
+        }
         switch (status) {
         case falcon::RunStatus::Yielded: return {RunStatus::Busy, 0.0};
         case falcon::RunStatus::Sleeping:
@@ -235,6 +247,7 @@ class Script {
     falcon::VM vm_;
     std::deque<Event> queue_;
     std::string state_ = "default";
+    std::uint64_t resets_ = 0;
     bool asleep_ = false;
     double wake_time_ = 0.0;
 };

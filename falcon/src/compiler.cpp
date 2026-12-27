@@ -71,6 +71,16 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llGetInventoryName",
     "llSleep",
     "llSetTimerEvent",
+    // Answered by the VM itself.
+    "llGetUnixTime",
+    "llGetTimestamp",
+    "llGetDate",
+    "llGetGMTclock",
+    "llGetWallclock",
+    "llGetTime",
+    "llResetTime",
+    "llGetAndResetTime",
+    "llResetScript",
 };
 
 // The events the region raises today.
@@ -119,7 +129,6 @@ const HostSignature* lookup_host(const std::string& name) {
     static const auto table = [] {
         std::unordered_map<std::string, HostSignature> built;
         for (const auto& function : index_functions) {
-            if (!implemented_functions.contains(function.name) && find_builtin(function.name) < 0) continue;
             const auto result = falcon_type(function.result);
             auto params = falcon_types(function.params);
             if (result && params) built.emplace(function.name, HostSignature{std::move(*params), *result});
@@ -134,7 +143,6 @@ const std::vector<Type>* lookup_event(const std::string& name) {
     static const auto table = [] {
         std::unordered_map<std::string, std::vector<Type>> built;
         for (const auto& event : index_events) {
-            if (!implemented_events.contains(event.name)) continue;
             if (auto params = falcon_types(event.params)) built.emplace(event.name, std::move(*params));
         }
         return built;
@@ -202,6 +210,7 @@ public:
                 states_.emplace(state.name, static_cast<std::int32_t>(program_.state_names.size()));
                 program_.state_names.push_back(state.name);
             }
+            compile_global_initializers();
             for (std::size_t i = 0; i < script.functions.size(); ++i) {
                 compile_function(script.functions[i], i);
             }
@@ -266,9 +275,20 @@ private:
         }
         const std::int32_t slot = static_cast<std::int32_t>(program_.global_defaults.size());
         Value initial = default_value(global.type);
-        if (global.init) {
-            Type folded_type = Type::Void;
-            initial = fold_constant(*global.init, folded_type);
+        Type folded_type = Type::Void;
+        bool folded = false;
+        // Once one global waits for code to run, every later one waits too,
+        // so that each still gets its value in the order they are written.
+        if (global.init && deferred_globals_.empty()) {
+            try {
+                initial = fold_constant(*global.init, folded_type);
+                folded = true;
+            } catch (const NotConstant&) {
+                initial = default_value(global.type);
+            }
+        }
+        if (global.init && !folded) deferred_globals_.push_back(&global);
+        if (folded) {
             if (!assignable(global.type, folded_type)) {
                 throw ScriptError("cannot initialize " + std::string(type_name(global.type)) +
                                   " global '" + global.name + "' with " + type_name(folded_type));
@@ -282,8 +302,35 @@ private:
         globals_.emplace(global.name, Symbol{Scope::Global, slot, global.type});
     }
 
-    // A global initializer evaluated at compile time. LSL allows only constant
-    // initializers, so anything that would need code to run is refused.
+    // The code that gives each global with an initializer that is not a
+    // constant its value, in the order they are written. Second Life allows
+    // only constants there; InWorldz ran any expression, once, before
+    // state_entry, and a global read before its own turn holds its default.
+    void compile_global_initializers() {
+        if (deferred_globals_.empty()) return;
+        scopes_.assign(1, {});
+        local_count_ = 0;
+        labels_.clear();
+        jumps_.clear();
+        in_function_ = false;
+        program_.init_ip = here();
+        for (const ast::GlobalVar* global : deferred_globals_) {
+            const Here position(*this, *global);
+            const Type value_type = compile_expression(*global->init);
+            if (!convert(global->type, value_type)) {
+                throw ScriptError("cannot initialize " + std::string(type_name(global->type)) + " global '" +
+                                  global->name + "' with " + type_name(value_type));
+            }
+            emit_store(globals_.at(global->name));
+        }
+        emit(Op::Halt);
+        program_.init_local_count = local_count_;
+    }
+
+    // Thrown by fold_constant for an initializer that needs code to run.
+    struct NotConstant {};
+
+    // A global initializer evaluated at compile time, where it can be.
     Value fold_constant(const ast::Expr& expr, Type& type) {
         if (const auto* lit = dynamic_cast<const ast::IntLiteral*>(&expr)) {
             type = Type::Integer;
@@ -348,7 +395,7 @@ private:
                 }
             }
         }
-        throw ScriptError("a global initializer must be a constant");
+        throw NotConstant{};
     }
 
     static Value default_value(Type type) {
@@ -388,7 +435,7 @@ private:
 
     void compile_function(const ast::Function& function, std::size_t index) {
         const Here position(*this, function);
-        locals_.clear();
+        scopes_.assign(1, {});
         local_count_ = 0;
         labels_.clear();
         jumps_.clear();
@@ -396,10 +443,10 @@ private:
         result_ = function.result;
         const std::int32_t entry_ip = here();
         for (const ast::Param& param : function.params) {
-            if (locals_.count(param.name) != 0) {
+            if (scopes_.back().count(param.name) != 0) {
                 throw ScriptError("parameter '" + param.name + "' named twice");
             }
-            locals_.emplace(param.name, Symbol{Scope::Local, local_count_++, param.type});
+            scopes_.back().emplace(param.name, Symbol{Scope::Local, local_count_++, param.type});
         }
         compile_block(*function.body);
         if (function.result == Type::Void) {
@@ -456,7 +503,7 @@ private:
         const Here position(*this, handler);
         const std::vector<Type>* signature = lookup_event(handler.name);
         if (signature == nullptr) {
-            throw ScriptError("unsupported event '" + handler.name + "' in this PoC");
+            throw ScriptError("unknown event '" + handler.name + "'");
         }
         if (program_.find_event(handler.name, state) != nullptr) {
             throw ScriptError("duplicate event handler '" + handler.name + "'");
@@ -465,7 +512,7 @@ private:
             throw ScriptError("event '" + handler.name + "' has the wrong parameter count");
         }
 
-        locals_.clear();
+        scopes_.assign(1, {});
         local_count_ = 0;
         labels_.clear();
         jumps_.clear();
@@ -475,12 +522,15 @@ private:
         entry.entry_ip = here();
         for (std::size_t i = 0; i < handler.params.size(); ++i) {
             const ast::Param& param = handler.params[i];
-            if (param.type != (*signature)[i]) {
+            // InWorldz let a handler take as a string what the event passes
+            // as a key; the value is the same text.
+            const bool key_as_string = param.type == Type::String && (*signature)[i] == Type::Key;
+            if (param.type != (*signature)[i] && !key_as_string) {
                 throw ScriptError("parameter " + std::to_string(i + 1) + " of '" +
                                   handler.name + "' must be " + type_name((*signature)[i]));
             }
             const std::int32_t slot = local_count_++;
-            locals_.emplace(param.name, Symbol{Scope::Local, slot, param.type});
+            scopes_.back().emplace(param.name, Symbol{Scope::Local, slot, param.type});
             entry.param_types.push_back(param.type);
         }
         compile_block(*handler.body);
@@ -522,21 +572,27 @@ private:
         return static_cast<std::int32_t>(program_.constants.size()) - 1;
     }
 
-    std::int32_t add_host(const std::string& name) {
+    std::int32_t add_host(const std::string& name, Type result) {
         for (std::size_t i = 0; i < program_.host_names.size(); ++i) {
             if (program_.host_names[i] == name) {
                 return static_cast<std::int32_t>(i);
             }
         }
         program_.host_names.push_back(name);
+        program_.host_results.push_back(result);
         return static_cast<std::int32_t>(program_.host_names.size()) - 1;
     }
 
-    Symbol resolve(const std::string& name) {
-        const auto local = locals_.find(name);
-        if (local != locals_.end()) {
-            return local->second;
+    // The local of this name that is in scope, the innermost first.
+    const Symbol* find_local(const std::string& name) const {
+        for (auto scope = scopes_.rbegin(); scope != scopes_.rend(); ++scope) {
+            if (const auto local = scope->find(name); local != scope->end()) return &local->second;
         }
+        return nullptr;
+    }
+
+    Symbol resolve(const std::string& name) {
+        if (const Symbol* local = find_local(name)) return *local;
         const auto global = globals_.find(name);
         if (global != globals_.end()) {
             return global->second;
@@ -553,9 +609,13 @@ private:
     }
 
     void compile_block(const ast::Block& block) {
+        block_path_.push_back(next_block_++);
+        scopes_.emplace_back();
         for (const auto& stmt : block.statements) {
             compile_statement(*stmt);
         }
+        scopes_.pop_back();
+        block_path_.pop_back();
     }
 
     void compile_statement(const ast::Stmt& stmt) {
@@ -577,11 +637,9 @@ private:
         } else if (const auto* ret = dynamic_cast<const ast::Return*>(&stmt)) {
             compile_return(*ret);
         } else if (const auto* label = dynamic_cast<const ast::Label*>(&stmt)) {
-            if (!labels_.emplace(label->name, here()).second) {
-                throw ScriptError("label '" + label->name + "' already defined");
-            }
+            labels_.push_back({label->name, here(), block_path_});
         } else if (const auto* jump = dynamic_cast<const ast::Jump*>(&stmt)) {
-            jumps_.push_back({jump->name, emit(Op::Jump, 0), line_, column_});
+            jumps_.push_back({jump->name, emit(Op::Jump, 0), line_, column_, block_path_});
         } else if (const auto* change = dynamic_cast<const ast::StateChange*>(&stmt)) {
             const auto found = states_.find(change->name);
             if (found == states_.end()) throw ScriptError("no state named '" + change->name + "'");
@@ -592,21 +650,35 @@ private:
     }
 
     // Points each `jump` of the function or handler just compiled at its
-    // label. A label is known anywhere in the body it is written in.
+    // label. A name may be used for a label in more than one block: a jump
+    // goes to the one in the innermost block round it, and where no block
+    // round it has one, to the last one written with that name.
     void resolve_jumps() {
         for (const PendingJump& jump : jumps_) {
-            const auto label = labels_.find(jump.name);
-            if (label == labels_.end()) {
+            const LabelDef* chosen = nullptr;
+            bool chosen_encloses = false;
+            for (const LabelDef& label : labels_) {
+                if (label.name != jump.name) continue;
+                const bool encloses = label.path.size() <= jump.path.size() &&
+                                      std::equal(label.path.begin(), label.path.end(), jump.path.begin());
+                if (chosen == nullptr || (encloses && (!chosen_encloses || label.path.size() >= chosen->path.size())) ||
+                    (!encloses && !chosen_encloses)) {
+                    chosen = &label;
+                    chosen_encloses = encloses;
+                }
+            }
+            if (chosen == nullptr) {
                 throw ScriptError("no label named '" + jump.name + "'", jump.line, jump.column);
             }
-            patch_target(jump.at, label->second);
+            patch_target(jump.at, chosen->at);
         }
         jumps_.clear();
         labels_.clear();
     }
 
     void compile_var_decl(const ast::VarDecl& decl) {
-        if (locals_.count(decl.name) != 0) {
+        // A name may be declared again in a block inside the one that has it.
+        if (scopes_.back().count(decl.name) != 0) {
             throw ScriptError("variable '" + decl.name + "' already declared");
         }
         const std::int32_t slot = local_count_++;
@@ -620,7 +692,7 @@ private:
             emit(Op::PushConst, default_constant(decl.type));
         }
         emit(Op::StoreLocal, slot);
-        locals_.emplace(decl.name, Symbol{Scope::Local, slot, decl.type});
+        scopes_.back().emplace(decl.name, Symbol{Scope::Local, slot, decl.type});
     }
 
     // An expression run for what it does, its value unwanted. An assignment
@@ -695,6 +767,19 @@ private:
     // ++x and x++ and their opposites, on an integer or a float.
     Type compile_inc_dec(const ast::IncDec& step, bool keep) {
         const Symbol symbol = resolve(step.name);
+        if (step.member >= 0) {
+            require_member(symbol, step.name, step.member);
+            emit_load(symbol);
+            emit(Op::LoadMember, step.member);
+            if (keep && !step.prefix) emit(Op::Dup);
+            emit(Op::PushConst, add_constant(Value::make_integer(1)));
+            emit(step.increment ? Op::AddFloat : Op::SubFloat);
+            if (keep && step.prefix) emit(Op::Dup);
+            emit_load(symbol);
+            emit(Op::StoreMember, step.member);
+            emit_store(symbol);
+            return Type::Float;
+        }
         if (!is_numeric(symbol.type)) {
             throw ScriptError(std::string(step.increment ? "++" : "--") + " needs an integer or a float, and '" +
                               step.name + "' is a " + type_name(symbol.type));
@@ -838,7 +923,7 @@ private:
             return Type::List;
         }
         if (const auto* ref = dynamic_cast<const ast::VarRef*>(&expr)) {
-            if (locals_.count(ref->name) == 0 && globals_.count(ref->name) == 0) {
+            if (find_local(ref->name) == nullptr && globals_.count(ref->name) == 0) {
                 if (const Value* constant = lookup_constant(ref->name)) {
                     emit(Op::PushConst, add_constant(*constant));
                     return constant->type;
@@ -1152,6 +1237,11 @@ private:
     }
 
     Type compile_call(const ast::Call& call) {
+        // print(x) evaluates x and shows it nowhere, as on Second Life's Mono.
+        if (call.callee == "print" && call.args.size() == 1 && functions_.count("print") == 0) {
+            if (compile_expression(*call.args[0]) != Type::Void) emit(Op::Pop);
+            return Type::Void;
+        }
         if (const auto found = functions_.find(call.callee); found != functions_.end()) {
             const FunctionSignature& function = found->second;
             if (call.args.size() != function.params.size()) {
@@ -1187,7 +1277,7 @@ private:
         if (const int builtin = find_builtin(call.callee); builtin >= 0) {
             emit(Op::CallBuiltin, builtin, argc);
         } else {
-            emit(Op::CallHost, add_host(call.callee), argc);
+            emit(Op::CallHost, add_host(call.callee, signature->result), argc);
             // A region answers a key as text; here it becomes a key.
             if (signature->result == Type::Key) emit(Op::ToKey);
         }
@@ -1218,16 +1308,27 @@ private:
         std::int32_t at;
         int line;
         int column;
+        std::vector<int> path; // the blocks round it, the outermost first
+    };
+    struct LabelDef {
+        std::string name;
+        std::int32_t at;
+        std::vector<int> path;
     };
 
     Program program_;
     std::unordered_map<std::string, std::int32_t> states_;
-    std::unordered_map<std::string, std::int32_t> labels_;
+    std::vector<LabelDef> labels_;
     std::vector<PendingJump> jumps_;
+    std::vector<int> block_path_;
+    int next_block_ = 0;
+    std::vector<const ast::GlobalVar*> deferred_globals_;
     std::unordered_map<std::string, Symbol> globals_;
     // Functions have a namespace of their own: one may share a global's name.
     std::unordered_map<std::string, FunctionSignature> functions_;
-    std::unordered_map<std::string, Symbol> locals_;
+    // The locals in scope, one map for each block being compiled and the
+    // outermost first. Every local still has a slot of its own.
+    std::vector<std::unordered_map<std::string, Symbol>> scopes_{1};
     std::int32_t local_count_ = 0;
     bool in_function_ = false; // compiling a function's body, not an event's
     Type result_ = Type::Void; // what that function returns
@@ -1238,6 +1339,10 @@ private:
 Program compile(const ast::Script& script) {
     Compiler compiler;
     return compiler.compile(script);
+}
+
+bool function_is_implemented(std::string_view name) {
+    return implemented_functions.contains(name) || find_builtin(name) >= 0;
 }
 
 Program compile_source(const std::string& source) {

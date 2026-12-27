@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 99 |
+| Functions Falcon runs today | 108 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -142,7 +142,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llGetAgentList(integer scope, list options)` | sensor | 14463 |  |
 | `vector llGetAgentSize(key avatar)` | avatar | 7903 |  |
 | `float llGetAlpha(integer face)` | prim | 1904 |  |
-| `float llGetAndResetTime()` | script | 2700 |  |
+| `float llGetAndResetTime()` | script | 2700 | yes |
 | `string llGetAnimation(key avatar)` | avatar | 5838 |  |
 | `list llGetAnimationList(key avatar)` | avatar | 10599 |  |
 | `string llGetAnimationOverride(string anim_state)` | avatar | 18526 (stub) |  |
@@ -158,7 +158,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llGetClosestNavPoint(vector point, list options)` | pathfinding | none |  |
 | `vector llGetColor(integer face)` | prim | 2075 |  |
 | `key llGetCreator()` | prim | 10685 |  |
-| `string llGetDate()` | script | 6984 |  |
+| `string llGetDate()` | script | 6984 | yes |
 | `integer llGetDayLength()` | environment | none |  |
 | `integer llGetDayOffset()` | environment | none |  |
 | `string llGetDisplayName(key id)` | avatar | 14824 |  |
@@ -175,7 +175,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llGetGameControlModeAxes(key id)` | avatar | none |  |
 | `integer llGetGameControlModeButtons(key id)` | avatar | none |  |
 | `vector llGetGeometricCenter()` | motion | 10792 |  |
-| `float llGetGMTclock()` | script | 12350 |  |
+| `float llGetGMTclock()` | script | 12350 | yes |
 | `float llGetHealth(key id)` | combat | none |  |
 | `string llGetHTTPHeader(key request_id, string header)` | net | 12355 |  |
 | `string llGetInventoryAcquireTime(string item)` | inventory | none |  |
@@ -269,16 +269,16 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `vector llGetTextureOffset(integer face)` | prim | 6406 |  |
 | `float llGetTextureRot(integer face)` | prim | 6446 |  |
 | `vector llGetTextureScale(integer face)` | prim | 6432 |  |
-| `float llGetTime()` | script | 2690 |  |
+| `float llGetTime()` | script | 2690 | yes |
 | `float llGetTimeOfDay()` | environment | 2651 |  |
-| `string llGetTimestamp()` | script | 10691 |  |
+| `string llGetTimestamp()` | script | 10691 | yes |
 | `vector llGetTorque()` | motion | 2620 |  |
-| `integer llGetUnixTime()` | script | 2661 |  |
+| `integer llGetUnixTime()` | script | 2661 | yes |
 | `integer llGetUsedMemory()` | script | 8050 |  |
 | `string llGetUsername(key id)` | avatar | 14843 |  |
 | `vector llGetVel()` | motion | 2631 |  |
 | `list llGetVisualParams(key agentid, list params)` | avatar | none |  |
-| `float llGetWallclock()` | script | 2656 |  |
+| `float llGetWallclock()` | script | 2656 | yes |
 | `integer llGiveAgentInventory(key agent, string folder, list items, list options)` | inventory | none |  |
 | `void llGiveInventory(key target, string item)` | inventory | 5467 |  |
 | `void llGiveInventoryList(key target, string folder, list items)` | inventory | 8528 |  |
@@ -424,8 +424,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llResetLandBanList()` | land | 13927 |  |
 | `void llResetLandPassList()` | land | 13945 |  |
 | `void llResetOtherScript(string script)` | inventory | 508 |  |
-| `void llResetScript()` | script | 502 |  |
-| `void llResetTime()` | script | 2695 |  |
+| `void llResetScript()` | script | 502 | yes |
+| `void llResetTime()` | script | 2695 | yes |
 | `integer llReturnObjectsByID(list objects)` | land | 18441 |  |
 | `integer llReturnObjectsByOwner(key owner, integer scope)` | land | 18351 |  |
 | `void llRezAtRoot(string item, vector pos, vector vel, rotation rot, integer start_param)` | inventory | 3276 |  |

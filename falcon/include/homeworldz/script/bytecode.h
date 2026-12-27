@@ -206,10 +206,16 @@ struct Program {
     std::vector<std::int32_t> lines; // the source line of each instruction, from 1
     std::vector<Value> constants;
     std::vector<std::string> host_names;
+    std::vector<Type> host_results; // what each returns; Void for nothing
     std::vector<Value> global_defaults; // initial value per global slot
     std::vector<EventEntry> events;
     std::vector<FunctionEntry> functions;
     std::vector<std::string> state_names; // "default" first
+    // Where the code that gives the globals their starting values begins, for
+    // those whose initializer is not a constant; -1 when every one is. It
+    // runs once, before the default state's state_entry (VM::start()).
+    std::int32_t init_ip = -1;
+    std::int32_t init_local_count = 0;
     std::uint32_t compiler_version = kCompilerVersion;
     std::uint32_t abi_version = kBytecodeAbiVersion;
 

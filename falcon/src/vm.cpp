@@ -5,6 +5,7 @@
 
 #include <array>
 #include <cctype>
+#include <chrono>
 #include <cstring>
 #include <algorithm>
 #include <stdexcept>
@@ -22,7 +23,8 @@ struct VmFault : std::runtime_error {
 
 // v3 records vectors and rotations as themselves; v2 wrote them as integers.
 // v4 adds floats, the sleep left, and the host call in progress.
-// v5 adds keys and lists. v6 adds call frames. v7 adds the state.
+// v5 adds keys and lists. v6 adds call frames. v7 adds the state, whether the
+// script is still starting, and its own time.
 constexpr std::uint16_t kSnapshotVersion = 7;
 // How deep calls may nest. Recursion with no end stops here, with the error
 // Second Life gives a script that runs out of memory that way.
@@ -204,7 +206,56 @@ private:
 
 } // namespace
 
-VM::VM(const Program& program) : program_(program), globals_(program.global_defaults) {}
+VM::VM(const Program& program) : program_(program), globals_(program.global_defaults) {
+    for (const std::string& name : program_.host_names) {
+        host_kinds_.push_back(name == "llGetUnixTime"       ? HostKind::UnixTime
+                              : name == "llGetTimestamp"    ? HostKind::Timestamp
+                              : name == "llGetDate"         ? HostKind::Date
+                              : name == "llGetGMTclock"     ? HostKind::GmtClock
+                              : name == "llGetWallclock"    ? HostKind::Wallclock
+                              : name == "llGetTime"         ? HostKind::GetTime
+                              : name == "llResetTime"       ? HostKind::ResetTime
+                              : name == "llGetAndResetTime" ? HostKind::GetAndResetTime
+                              : name == "llResetScript"     ? HostKind::ResetScript
+                                                            : HostKind::Region);
+    }
+    unix_time_ = [] {
+        return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    };
+    seconds_ = [] {
+        return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    };
+    time_origin_ = seconds_();
+}
+
+void VM::set_time_source(std::function<double()> unix_time, std::function<double()> seconds) {
+    const double elapsed = seconds_() - time_origin_;
+    unix_time_ = std::move(unix_time);
+    seconds_ = std::move(seconds);
+    time_origin_ = seconds_() - elapsed;
+}
+
+void VM::start() {
+    globals_ = program_.global_defaults;
+    state_ = 0;
+    pending_state_ = -1;
+    stack_.clear();
+    frames_.clear();
+    locals_.clear();
+    base_ = 0;
+    sleep_seconds_ = 0.0;
+    waiting_ = false;
+    error_.clear();
+    time_origin_ = seconds_();
+    starting_ = program_.init_ip >= 0;
+    if (starting_) {
+        locals_.assign(static_cast<std::size_t>(program_.init_local_count), Value::make_integer(0));
+        ip_ = static_cast<std::size_t>(program_.init_ip);
+        finished_ = false;
+    } else if (!begin("state_entry")) {
+        finished_ = true;
+    }
+}
 
 const std::string& VM::state_name() const {
     static const std::string unnamed = "default";
@@ -226,6 +277,11 @@ bool VM::begin(const char* event) {
 
 void VM::end_event() {
     frames_.clear();
+    if (starting_) {
+        starting_ = false;
+        if (!begin("state_entry")) finished_ = true;
+        return;
+    }
     if (pending_state_ < 0) {
         finished_ = true;
         return;
@@ -245,7 +301,9 @@ void VM::dispatch(const std::string& event, const std::vector<Value>& args) {
                           std::to_string(entry->param_types.size()) + " argument(s)");
     }
     for (std::size_t i = 0; i < args.size(); ++i) {
-        if (args[i].type != entry->param_types[i]) {
+        // A key and a string are the same text; the handler says which it wants.
+        if (args[i].type != entry->param_types[i] &&
+            !(args[i].is_text() && (entry->param_types[i] == Type::String || entry->param_types[i] == Type::Key))) {
             throw ScriptError("argument " + std::to_string(i + 1) + " to event '" + event +
                               "' has the wrong type");
         }
@@ -253,6 +311,7 @@ void VM::dispatch(const std::string& event, const std::vector<Value>& args) {
     locals_.assign(static_cast<std::size_t>(entry->local_count), Value::make_integer(0));
     for (std::size_t i = 0; i < args.size(); ++i) {
         locals_[i] = args[i];
+        locals_[i].type = entry->param_types[i];
     }
     stack_.clear();
     frames_.clear();
@@ -277,6 +336,7 @@ RunStatus VM::run(std::uint64_t instruction_budget) {
         // step() has moved past the instruction that faulted.
         error_line_ = ip_ > 0 && ip_ - 1 < program_.lines.size() ? program_.lines[ip_ - 1] : 0;
         finished_ = true;
+        starting_ = false;
         // A fault in state_exit does not undo the change that was under way.
         if (pending_state_ >= 0) {
             state_ = pending_state_;
@@ -460,6 +520,45 @@ void VM::step() {
         for (std::int32_t i = argc - 1; i >= 0; --i) {
             args[static_cast<std::size_t>(i)] = pop();
         }
+        const HostKind kind = host_kinds_[static_cast<std::size_t>(instr.a)];
+        if (kind == HostKind::ResetScript) {
+            // The host hears of it first, so that what it holds for the
+            // script (a timer, queued events) goes before the new state_entry
+            // runs and may ask for them again. Its answer is not wanted.
+            ++resets_;
+            if (host_) static_cast<void>(host_(program_.host_names[static_cast<std::size_t>(instr.a)], args));
+            start();
+            break;
+        }
+        if (kind != HostKind::Region) {
+            const double now = unix_time_();
+            const double elapsed = seconds_() - time_origin_;
+            if (kind == HostKind::ResetTime || kind == HostKind::GetAndResetTime) time_origin_ = seconds_();
+            switch (kind) {
+            case HostKind::UnixTime:
+                stack_.push_back(Value::make_integer(static_cast<std::int32_t>(static_cast<std::int64_t>(now))));
+                break;
+            case HostKind::Timestamp:
+                stack_.push_back(Value::make_string(timestamp_text(now)));
+                break;
+            case HostKind::Date:
+                stack_.push_back(Value::make_string(date_text(now)));
+                break;
+            case HostKind::GmtClock:
+                stack_.push_back(Value::make_float(gmt_clock(now)));
+                break;
+            case HostKind::Wallclock:
+                stack_.push_back(Value::make_float(wall_clock(now)));
+                break;
+            case HostKind::GetTime:
+            case HostKind::GetAndResetTime:
+                stack_.push_back(Value::make_float(elapsed));
+                break;
+            default:
+                break;
+            }
+            break;
+        }
         if (!host_) {
             throw VmFault("no host function boundary is installed");
         }
@@ -476,6 +575,34 @@ void VM::step() {
         }
         if (result.value) {
             stack_.push_back(std::move(*result.value));
+        } else if (static_cast<std::size_t>(instr.a) < program_.host_results.size()) {
+            // A host that has no answer for a function that returns a value:
+            // the script goes on with that type's empty value.
+            switch (program_.host_results[static_cast<std::size_t>(instr.a)]) {
+            case Type::Void:
+                break;
+            case Type::Integer:
+                stack_.push_back(Value::make_integer(0));
+                break;
+            case Type::Float:
+                stack_.push_back(Value::make_float(0.0));
+                break;
+            case Type::String:
+                stack_.push_back(Value::make_string(""));
+                break;
+            case Type::Key:
+                stack_.push_back(Value::make_string("00000000-0000-0000-0000-000000000000"));
+                break;
+            case Type::Vector:
+                stack_.push_back(Value::make_vector(0.0, 0.0, 0.0));
+                break;
+            case Type::Rotation:
+                stack_.push_back(Value::make_rotation(0.0, 0.0, 0.0, 1.0));
+                break;
+            case Type::List:
+                stack_.push_back(Value::make_list({}));
+                break;
+            }
         }
         if (result.kind == HostResult::Kind::Sleep && result.sleep_seconds > 0.0) {
             sleep_seconds_ = result.sleep_seconds;
@@ -891,6 +1018,8 @@ std::vector<std::uint8_t> VM::snapshot() const {
     }
     w.u32(static_cast<std::uint32_t>(state_));
     w.u32(static_cast<std::uint32_t>(pending_state_));
+    w.u8(starting_ ? 1 : 0);
+    w.f64(seconds_() - time_origin_);
     return w.take();
 }
 
@@ -945,6 +1074,8 @@ void VM::restore(const std::vector<std::uint8_t>& bytes) {
     if (state_ < 0 || state_ >= states || pending_state_ < -1 || pending_state_ >= states) {
         throw ScriptError("snapshot state is not one this program has");
     }
+    starting_ = r.u8() != 0;
+    time_origin_ = seconds_() - r.f64();
 }
 
 } // namespace homeworldz::script

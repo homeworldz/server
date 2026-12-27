@@ -671,6 +671,89 @@ Value llFrand(Args args) {
 
 } // namespace
 
+// ---------------------------------------------------------------------------
+// Clocks. The calendar arithmetic is Howard Hinnant's days_from_civil and
+// civil_from_days.
+
+namespace {
+
+struct Date {
+    std::int64_t year;
+    int month;
+    int day;
+};
+
+Date civil_from_days(std::int64_t days) {
+    days += 719468;
+    const std::int64_t era = (days >= 0 ? days : days - 146096) / 146097;
+    const std::int64_t doe = days - era * 146097;
+    const std::int64_t yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    const std::int64_t doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    const std::int64_t mp = (5 * doy + 2) / 153;
+    const int day = static_cast<int>(doy - (153 * mp + 2) / 5 + 1);
+    const int month = static_cast<int>(mp < 10 ? mp + 3 : mp - 9);
+    return {yoe + era * 400 + (month <= 2 ? 1 : 0), month, day};
+}
+
+std::int64_t days_from_civil(std::int64_t year, int month, int day) {
+    year -= month <= 2 ? 1 : 0;
+    const std::int64_t era = (year >= 0 ? year : year - 399) / 400;
+    const std::int64_t yoe = year - era * 400;
+    const std::int64_t doy = (153 * (month > 2 ? month - 3 : month + 9) + 2) / 5 + day - 1;
+    return era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
+}
+
+std::int64_t floor_div(std::int64_t a, std::int64_t b) { return a / b - ((a % b != 0 && (a < 0) != (b < 0)) ? 1 : 0); }
+
+// The nth Sunday of a month, as days since 1970.
+std::int64_t nth_sunday(std::int64_t year, int month, int n) {
+    const std::int64_t first = days_from_civil(year, month, 1);
+    const std::int64_t weekday = ((first % 7) + 11) % 7; // 0 is Sunday: 1970-01-01 was a Thursday
+    return first + (7 - weekday) % 7 + 7 * (n - 1);
+}
+
+// Pacific time's offset from UTC: daylight time runs from 02:00 standard on
+// the second Sunday of March to 02:00 daylight on the first Sunday of November.
+std::int64_t pacific_offset(std::int64_t unix_seconds) {
+    const std::int64_t year = civil_from_days(floor_div(unix_seconds, 86400)).year;
+    const std::int64_t begins = nth_sunday(year, 3, 2) * 86400 + 10 * 3600;
+    const std::int64_t ends = nth_sunday(year, 11, 1) * 86400 + 9 * 3600;
+    return unix_seconds >= begins && unix_seconds < ends ? -7 * 3600 : -8 * 3600;
+}
+
+std::string padded_number(std::int64_t value, int width) {
+    std::string digits = std::to_string(value);
+    while (static_cast<int>(digits.size()) < width) digits.insert(digits.begin(), '0');
+    return digits;
+}
+
+} // namespace
+
+std::string date_text(double unix_time) {
+    const Date date = civil_from_days(floor_div(static_cast<std::int64_t>(std::floor(unix_time)), 86400));
+    return padded_number(date.year, 4) + "-" + padded_number(date.month, 2) + "-" + padded_number(date.day, 2);
+}
+
+std::string timestamp_text(double unix_time) {
+    const auto whole = static_cast<std::int64_t>(std::floor(unix_time));
+    auto micros = static_cast<std::int64_t>((unix_time - static_cast<double>(whole)) * 1e6);
+    micros = std::clamp<std::int64_t>(micros, 0, 999999);
+    const std::int64_t seconds = whole - floor_div(whole, 86400) * 86400;
+    return date_text(unix_time) + "T" + padded_number(seconds / 3600, 2) + ":" + padded_number((seconds / 60) % 60, 2) +
+           ":" + padded_number(seconds % 60, 2) + "." + padded_number(micros, 6) + "Z";
+}
+
+double gmt_clock(double unix_time) {
+    const auto whole = static_cast<std::int64_t>(std::floor(unix_time));
+    return static_cast<double>(whole - floor_div(whole, 86400) * 86400);
+}
+
+double wall_clock(double unix_time) {
+    const auto whole = static_cast<std::int64_t>(std::floor(unix_time));
+    const std::int64_t local = whole + pacific_offset(whole);
+    return static_cast<double>(local - floor_div(local, 86400) * 86400);
+}
+
 // Add at the end: compiled bytecode holds these indexes, after library.cpp's.
 const Builtin more_builtins[] = {
     {"llStringLength", llStringLength},

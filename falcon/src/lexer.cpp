@@ -215,9 +215,10 @@ std::vector<Token> tokenize(const std::string& source) {
                     text.push_back(ch);
                     continue;
                 }
+                // A string may run over several lines; the line ends are in it.
                 if (ch == '\n') {
-                    throw located(
-                        "unterminated string literal", string_line, string_column);
+                    ++line;
+                    line_start = i + 1;
                 }
                 text.push_back(ch);
                 ++i;

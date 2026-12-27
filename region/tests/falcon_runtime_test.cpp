@@ -617,5 +617,38 @@ int main() {
         for (int tick = 0; tick < 3; ++tick) elsewhere.run_tick();
         assert((said == Texts{"touched", "exit", "entry"}));
     }
+    // A script starts by giving its globals their values, a function nothing
+    // answers yet is named to the owner once and gives an empty value, and
+    // llResetScript starts the script again and stops its timer.
+    {
+        using Texts = std::vector<std::string>;
+        Texts said;
+        const auto sink = [&said](homeworldz::script::FalconHostMessage message) {
+            said.push_back(message.text);
+        };
+        double now = 0.0;
+        FalconRuntime runtime(sink);
+        runtime.set_clock([&now] { return now; });
+        const std::string source =
+            "integer base = 40;\ninteger answer = base + 2;\n"
+            "default { state_entry() { llSetText(\"a\", <1,1,1>, 1.0); llSetText(\"b\", <1,1,1>, 1.0);\n"
+            "  llOwnerSay((string)answer + (string)llGetPos()); llSetTimerEvent(1.0); }\n"
+            " timer() { llOwnerSay(\"tick\"); }\n"
+            " touch_start(integer n) { answer = 0; llResetScript(); } }\n";
+        assert(runtime.rez({"asset", "item", "object", "owner"}, source, true, {}).compiled);
+        for (int tick = 0; tick < 3; ++tick) runtime.run_tick();
+        assert((said == Texts{"llSetText is not available on this grid yet; the script goes on without it.",
+                              "llGetPos is not available on this grid yet; the script goes on without it.",
+                              "42<0.00000, 0.00000, 0.00000>"}));
+        said.clear();
+        assert(runtime.dispatch_event("object", "touch_start",
+                                      {homeworldz::script::Value::make_integer(1)}) == 1);
+        for (int tick = 0; tick < 3; ++tick) runtime.run_tick();
+        assert((said == Texts{"42<0.00000, 0.00000, 0.00000>"}));
+        // The reset stopped the first timer; the new state_entry set one again.
+        now = 1.5;
+        for (int tick = 0; tick < 3; ++tick) runtime.run_tick();
+        assert((said == Texts{"42<0.00000, 0.00000, 0.00000>", "tick"}));
+    }
     return 0;
 }

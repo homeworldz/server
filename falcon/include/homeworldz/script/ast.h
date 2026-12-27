@@ -102,6 +102,7 @@ struct Assign : Expr {
 // old one.
 struct IncDec : Expr {
     std::string name;
+    int member = -1; // as VarRef's: `v.x++` steps one member
     bool increment = true;
     bool prefix = true;
 };

@@ -49,6 +49,16 @@ Value string_to_rotation(const std::string& text);
 Value rotate_vector(const Value& vector, const Value& rotation);
 Value multiply_rotations(const Value& a, const Value& b);
 Value conjugate(const Value& rotation);
+// The clock functions, from a time in seconds since 1970 UTC.
+// llGetTimestamp: "2023-11-14T22:13:20.000000Z".
+std::string timestamp_text(double unix_time);
+// llGetDate: "2023-11-14".
+std::string date_text(double unix_time);
+// llGetGMTclock: the seconds since midnight UTC.
+double gmt_clock(double unix_time);
+// llGetWallclock: the seconds since midnight in US Pacific time, which is
+// Second Life's own time, with its daylight saving.
+double wall_clock(double unix_time);
 // A value as it is written inside (string) of a list, which is also what
 // llList2String and llDumpList2String give: an integer in decimal, a float
 // with six decimals, a vector or rotation with five, text as it is.

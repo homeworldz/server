@@ -12,6 +12,7 @@
 #include <set>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace homeworldz::script {
@@ -181,6 +182,9 @@ struct FalconRuntime::Impl {
         std::deque<PendingEvent> pending;
         // The state the VM was in when last looked at.
         std::int32_t state_seen{};
+        std::uint64_t resets_seen{};
+        // The functions the script has been told are not implemented.
+        std::unordered_set<std::string> warned;
 
         // Whether the script has changed state since it was last asked. The
         // events queued for the state it left are dropped, as LSL drops them;
@@ -190,6 +194,13 @@ struct FalconRuntime::Impl {
             state_seen = vm.state();
             pending.clear();
             timer_pending = false;
+            return true;
+        }
+
+        // Whether the script has reset itself since it was last asked.
+        bool was_reset() {
+            if (vm.resets() == resets_seen) return false;
+            resets_seen = vm.resets();
             return true;
         }
 
@@ -223,8 +234,23 @@ struct FalconRuntime::Impl {
                             -> HostResult {
                 if (name == "llSleep" && args.size() == 1)
                     return HostResult::sleep(std::nullopt, seconds_of(args[0]));
+                if (name == "llResetScript") {
+                    runtime.set_timer(*this, 0.0);
+                    pending.clear();
+                    timer_pending = false;
+                    return std::nullopt;
+                }
                 if (name == "llSetTimerEvent" && args.size() == 1) {
                     runtime.set_timer(*this, seconds_of(args[0]));
+                    return std::nullopt;
+                }
+                // A function Falcon compiles and nothing answers yet: the
+                // owner is told once, and the script goes on with an empty
+                // answer rather than stopping.
+                if (!function_is_implemented(name)) {
+                    if (sink && warned.insert(name).second)
+                        sink({host_identity, true, 0,
+                              name + " is not available on this grid yet; the script goes on without it."});
                     return std::nullopt;
                 }
                 if (name != "llSitTarget" && name != "llOwnerSay" && name != "llSay") {
@@ -254,8 +280,7 @@ struct FalconRuntime::Impl {
                 }
                 return std::nullopt;
             });
-            if (fresh && enabled && program->find_event("state_entry"))
-                vm.dispatch("state_entry", {});
+            if (fresh && enabled) vm.start();
         }
     };
 
@@ -597,6 +622,7 @@ std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::stri
         script->vm.dispatch(event, args);
         const auto status = script->vm.run(budget);
         static_cast<void>(script->state_changed());
+        static_cast<void>(script->was_reset());
         if (status == RunStatus::Error) {
             script->trapped = true;
         } else if (status == RunStatus::Sleeping) {
@@ -649,7 +675,8 @@ FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,
         const auto before = script->vm.total_instructions();
         const auto status = script->vm.run(slice);
         const auto consumed = script->vm.total_instructions() - before;
-        if (script->state_changed()) result.state_changed.push_back(script->identity.object_id);
+        const bool reset = script->was_reset();
+        if (script->state_changed() || reset) result.state_changed.push_back(script->identity.object_id);
         result.instructions += consumed;
         remaining -= (std::min)(remaining, consumed);
         if (status == RunStatus::Error) {

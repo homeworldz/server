@@ -2771,7 +2771,7 @@
   "phlox_syscall": 84,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAndResetTime"
  },
  {
@@ -3211,7 +3211,7 @@
   "phlox_syscall": 204,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetDate"
  },
  {
@@ -3647,7 +3647,7 @@
   "phlox_syscall": 279,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetGMTclock"
  },
  {
@@ -6124,7 +6124,7 @@
   "phlox_syscall": 82,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetTime"
  },
  {
@@ -6168,7 +6168,7 @@
   "phlox_syscall": 270,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetTimestamp"
  },
  {
@@ -6213,7 +6213,7 @@
   "phlox_syscall": 313,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetUnixTime"
  },
  {
@@ -6340,7 +6340,7 @@
   "phlox_syscall": 81,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetWallclock"
  },
  {
@@ -11109,7 +11109,7 @@
   "phlox_syscall": 163,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ResetScript"
  },
  {
@@ -11128,7 +11128,7 @@
   "phlox_syscall": 83,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ResetTime"
  },
  {

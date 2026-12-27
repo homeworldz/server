@@ -349,6 +349,12 @@ private:
         // An expression statement: an assignment, a call, an increment.
         auto stmt = make<ast::ExprStmt>(peek());
         stmt->expr = parse_expression(0);
+        // Halcyon's compiler passes over one ')' too many between an
+        // assignment and its ';', and scripts written for it rely on that.
+        if (dynamic_cast<const ast::Assign*>(stmt->expr.get()) != nullptr && check(TokenKind::RParen) &&
+            peek(1).kind == TokenKind::Semicolon) {
+            advance();
+        }
         expect(TokenKind::Semicolon, "expected ';' after expression");
         return stmt;
     }
@@ -410,24 +416,9 @@ private:
 
     ast::ExprPtr parse_expression(int min_precedence) {
         ast::ExprPtr left = parse_unary();
-        // An assignment binds loosest and to the right: a = b = c. It is taken
-        // only where a whole expression is being read, so a + b = c is refused.
-        if (min_precedence == 0 && is_assignment(peek().kind)) {
-            const auto* target = dynamic_cast<const ast::VarRef*>(left.get());
-            if (target == nullptr) fail("only a variable can be assigned to");
-            const Nest nest(*this);
-            auto assign = std::make_unique<ast::Assign>();
-            assign->line = target->line;
-            assign->column = target->column;
-            assign->name = target->name;
-            assign->member = target->member;
-            const TokenKind op = advance().kind;
-            assign->compound = op != TokenKind::Assign;
-            assign->op = assignment_op(op);
-            assign->value = parse_expression(0);
-            holds(*assign, *assign->value);
-            return assign;
-        }
+        // An assignment is read where its variable is (parse_primary), so
+        // one found here follows something that is not a variable.
+        if (is_assignment(peek().kind)) fail("only a variable can be assigned to");
         for (;;) {
             const int prec = binary_precedence(peek().kind);
             if (prec < 0 || prec < min_precedence) {
@@ -467,6 +458,7 @@ private:
             auto node = make<ast::IncDec>(peek());
             node->increment = advance().kind == TokenKind::PlusPlus;
             node->name = expect(TokenKind::Identifier, "expected a variable after ++ or --").text;
+            if (match(TokenKind::Dot)) node->member = parse_member(*node);
             return node;
         }
         if (check(TokenKind::Minus) || check(TokenKind::Bang) || check(TokenKind::Tilde)) {
@@ -482,11 +474,24 @@ private:
         return parse_primary();
     }
 
-    // One component of a vector or rotation literal: an expression read above
-    // the comparisons (see ast::VectorLiteral), with a leading '+' allowed.
-    ast::ExprPtr parse_vector_component() {
+    // One component of a vector or rotation literal, with a leading '+'
+    // allowed. The first two are whole expressions. From the third on, the
+    // next '>' may be the one that closes the literal, so a component is read
+    // above the comparisons and the shifts (see ast::VectorLiteral).
+    ast::ExprPtr parse_vector_component(bool may_close) {
         static_cast<void>(match(TokenKind::Plus));
-        return parse_expression(kAdditive);
+        return parse_expression(may_close ? kAdditive : 0);
+    }
+
+    // The x, y, z or s after a '.', as VarRef::member numbers them.
+    int parse_member(const ast::Expr& of) {
+        const std::string member = expect(TokenKind::Identifier, "expected x, y, z or s after '.'").text;
+        const int index = member == "x" ? 0 : member == "y" ? 1 : member == "z" ? 2 : member == "s" ? 3 : -1;
+        if (index < 0) {
+            throw ScriptError("'" + member + "' is not a member: a vector has x, y and z, and a rotation s as well",
+                              of.line, of.column);
+        }
+        return index;
     }
 
     ast::ExprPtr parse_primary() {
@@ -496,9 +501,9 @@ private:
         // recognized here rather than anywhere an operator could appear.
         if (check(TokenKind::Less)) {
             auto node = make<ast::VectorLiteral>(advance());
-            node->components.push_back(parse_vector_component());
+            node->components.push_back(parse_vector_component(false));
             while (match(TokenKind::Comma))
-                node->components.push_back(parse_vector_component());
+                node->components.push_back(parse_vector_component(node->components.size() >= 2));
             expect(TokenKind::Greater, "expected '>' to close a vector or rotation literal");
             if (node->components.size() != 3 && node->components.size() != 4)
                 throw ScriptError("a vector takes 3 components and a rotation 4", node->line,
@@ -533,9 +538,10 @@ private:
             node->value = advance().text;
             return node;
         }
-        if (check(TokenKind::Identifier)) {
+        // `print` is a word of the grammar: it is called, and names nothing else.
+        if (check(TokenKind::Identifier) || (check(TokenKind::KwPrint) && peek(1).kind == TokenKind::LParen)) {
             const Token& identifier = advance();
-            std::string name = identifier.text;
+            std::string name = identifier.kind == TokenKind::KwPrint ? "print" : identifier.text;
             if (match(TokenKind::LParen)) {
                 auto call = make<ast::Call>(identifier);
                 call->callee = std::move(name);
@@ -549,22 +555,32 @@ private:
                 for (const auto& arg : call->args) holds(*call, *arg);
                 return call;
             }
+            auto ref = make<ast::VarRef>(identifier);
+            ref->name = std::move(name);
+            if (match(TokenKind::Dot)) ref->member = parse_member(*ref);
             if (check(TokenKind::PlusPlus) || check(TokenKind::MinusMinus)) {
                 auto node = make<ast::IncDec>(identifier);
-                node->name = std::move(name);
+                node->name = std::move(ref->name);
+                node->member = ref->member;
                 node->increment = advance().kind == TokenKind::PlusPlus;
                 node->prefix = false;
                 return node;
             }
-            auto ref = make<ast::VarRef>(identifier);
-            ref->name = std::move(name);
-            if (match(TokenKind::Dot)) {
-                const std::string member = expect(TokenKind::Identifier, "expected x, y, z or s after '.'").text;
-                ref->member = member == "x" ? 0 : member == "y" ? 1 : member == "z" ? 2 : member == "s" ? 3 : -1;
-                if (ref->member < 0) {
-                    throw ScriptError("'" + member + "' is not a member: a vector has x, y and z, and a rotation s as well",
-                                      ref->line, ref->column);
-                }
+            // An assignment binds loosest and to the right, and takes
+            // everything after it: a = b = c, and a + b = c is a + (b = c).
+            if (is_assignment(peek().kind)) {
+                const Nest nest(*this);
+                auto assign = std::make_unique<ast::Assign>();
+                assign->line = ref->line;
+                assign->column = ref->column;
+                assign->name = std::move(ref->name);
+                assign->member = ref->member;
+                const TokenKind op = advance().kind;
+                assign->compound = op != TokenKind::Assign;
+                assign->op = assignment_op(op);
+                assign->value = parse_expression(0);
+                holds(*assign, *assign->value);
+                return assign;
             }
             return ref;
         }

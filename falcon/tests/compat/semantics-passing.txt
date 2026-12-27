@@ -2,25 +2,36 @@ Base64 (Python base64)
 Halcyon: `state x;` in a function ends the event, then exit and entry
 Halcyon: a cast takes a prefix operator or another cast
 Halcyon: a function, a global and a state may share a name
+Halcyon: a global read before its declaration holds its default value
 Halcyon: a runtime error in a moved function names its own line
 Halcyon: an error in a function that shares a global's name names it
 Halcyon: an error in a moved function is reported on its own line
+Halcyon: an extra `)` before `;` in an assignment is ignored
+Halcyon: an extra `)` is still refused in calls, declarations, and twice
 Halcyon: functions and globals after the states are visible everywhere
+Halcyon: iw* signatures are its compiler's (iwDeliverInventory returns an integer)
 Halcyon: the constants only its compiler defines
 INT_MIN / -1 is INT_MIN, INT_MIN % -1 is 0
+InWorldz iw* functions are known to the compiler
+InWorldz: a handler may declare string where the event passes a key
+InWorldz: non-constant globals run once, in order, before state_entry, with their side effects
 `state x;` ends the handler; events queued before the change are dropped
 a backward jump over a declaration runs the declaration again
 a function with 160 locals (spilled to a table) still runs
+a host function returns a key; a forced delay puts the script to sleep
 a runaway loop is time-sliced: run() returns Busy every slice and keeps control
 a state change inside a user function ends the event
 a type error is reported with its LSL line
+after the delay the call returns its value; llSleep sleeps again
 binary operands right to left, arguments and list elements left to right (Mono)
 break-like and continue-like jumps
 changing to the current state acts as return
+clock functions read the host's clock (1700000000 = 2023-11-14 22:13:20 UTC, PST)
 comparisons and logic give 1 and 0, && and || without short circuit
 compound assignments, including integer *= float
 decimal literals up to 4294967295 wrap, as in Second Life
 digests match Python hashlib (llMD5String hashes src + ":" + nonce)
+events carry typed arguments; wrong arguments are refused
 float / 0.0 and integer % 0 raise Math Error (lines 10, 14); the script keeps running
 float casts: six decimals, Infinity, NaN
 float functions: llPow, llSqrt (negative is NaN), llLog (negative is 0.0)
@@ -36,12 +47,14 @@ jump backward makes a loop
 jump forward skips code
 jumps between nested loops and out of a function
 key and string convert both ways; key truthiness needs a valid non-null UUID
+key/string handler parameters: any other mismatch is still refused
 list == compares lengths, != gives the length difference
 list to string concatenates each element's cast
 lists have value semantics
 llDeleteSubString, llInsertString, llSubStringIndex
 llDumpList2String, llList2CSV and llCSV2List
 llGetListEntryType keeps every element's type, key included
+llGetTime counts script time; a suspended host call waits
 llHMAC (Python hmac), including a key longer than the block
 llList2* conversions
 llList2List and llDeleteSubList, with negative and inverted ranges
@@ -51,9 +64,11 @@ llListSort ascending, descending and strided
 llListStatistics
 llParseString2List, llParseStringKeepNulls, spacers
 llReplaceSubString, llChar, llOrd
+llResetScript restores globals and re-enters default
 llStringLength and llGetSubString count code points
 llToUpper, llToLower (Unicode), llStringTrim
 recursion, globals with initializers
+resume() hands the result to the waiting script
 rotation library functions
 rotations: v * r turns +X to +Y for 90 degrees about Z; composition, division
 shifts mask the count and keep the sign

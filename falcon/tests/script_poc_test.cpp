@@ -25,6 +25,7 @@
 #include <vector>
 
 using homeworldz::script::compile_source;
+using homeworldz::script::function_is_implemented;
 using homeworldz::script::HostFunction;
 using homeworldz::script::Program;
 using homeworldz::script::RunStatus;
@@ -415,13 +416,26 @@ int main() {
             refused = true;
         }
         require(refused, "a key global refuses an integer initializer");
-        refused = false;
-        try {
-            compile_source(R"(integer i = llGetPermissions(); default { state_entry() { } })");
-        } catch (const ScriptError&) {
-            refused = true;
-        }
-        require(refused, "a global initializer must be a constant");
+        // An initializer that needs code runs once when the script starts,
+        // in the order written, before state_entry; llResetScript runs it again.
+        const Program program = compile_source(
+            "string log;\n"
+            "integer f(integer x) { log += (string)x; return x; }\n"
+            "integer a = f(1);\n"
+            "integer b = a + f(2);\n"
+            "integer c = 7;\n"
+            "default { state_entry() { llOwnerSay(log + \" \" + (string)b + \" \" + (string)c); }\n"
+            " touch_start(integer n) { b = 99; llResetScript(); } }\n");
+        std::vector<std::string> out;
+        VM vm(program);
+        vm.set_host(make_host(out));
+        vm.start();
+        require(vm.run(1000) == RunStatus::Finished && out == std::vector<std::string>{"12 3 7"},
+                "a global initializer that needs code runs before state_entry");
+        vm.dispatch("touch_start", {Value::make_integer(1)});
+        require(vm.run(1000) == RunStatus::Finished && vm.resets() == 1 &&
+                    out == std::vector<std::string>{"12 3 7", "12 3 7"},
+                "llResetScript starts the script again from its globals as written");
     }
 
     // 11. The generated index supplies signatures and constants, and decides
@@ -435,11 +449,21 @@ int main() {
             }
             return std::string();
         };
-        // llGetPos is in the index with a signature Falcon could express, and
-        // the region does not answer it.
-        require(diagnostic_of("default { state_entry() { vector v = llGetPos(); } }")
-                        .find("unknown function 'llGetPos'") != std::string::npos,
-                "a function the index knows but the region does not answer is refused");
+        // llGetPos is in the index, and nothing answers it yet: it compiles,
+        // is known as not implemented, and gives its type's empty value.
+        {
+            const Program unanswered = compile_source(
+                "default { state_entry() { vector v = llGetPos(); llOwnerSay((string)v + (string)llGetOwner()); } }");
+            std::vector<std::string> out;
+            VM vm(unanswered);
+            vm.set_host(make_host(out));
+            vm.start();
+            require(vm.run(1000) == RunStatus::Finished && !function_is_implemented("llGetPos") &&
+                        function_is_implemented("llOwnerSay") && function_is_implemented("llListSort") &&
+                        out == std::vector<std::string>{
+                                   "<0.00000, 0.00000, 0.00000>00000000-0000-0000-0000-000000000000"},
+                    "a function the index knows and nothing answers gives its type's empty value");
+        }
         require(diagnostic_of("default { state_entry() { llSetLinkSitTarget(2, ZERO_VECTOR, ZERO_ROTATION); } }")
                         .find("unknown function 'llSetLinkSitTarget'") != std::string::npos,
                 "llSetLinkSitTarget, which no grid has, is refused");
@@ -449,9 +473,10 @@ int main() {
         require(diagnostic_of("default { state_entry() { llLinkSitTarget(ZERO_VECTOR, ZERO_ROTATION); } }")
                         .find("expects 3 argument(s)") != std::string::npos,
                 "an implemented function's argument count comes from the index");
-        require(diagnostic_of("default { money(key id, integer amount) { } }")
-                        .find("unsupported event 'money'") != std::string::npos,
-                "an event the index knows but the region does not raise is refused");
+        require(diagnostic_of("default { money(key id, integer amount) { } }").empty() &&
+                    diagnostic_of("default { payday(key id) { } }").find("unknown event 'payday'") !=
+                        std::string::npos,
+                "an event of the index compiles whether or not a region raises it yet");
 
         // A constant the hand-kept table never had, with Second Life's value.
         const Program program = compile_source(

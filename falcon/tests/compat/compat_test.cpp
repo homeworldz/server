@@ -145,13 +145,16 @@ int main(int argc, char** argv) {
     std::set<std::string> corpus_passing;
     std::size_t accepted = 0;
     std::vector<std::string> wrongly_accepted;
+    std::vector<std::string> refusals;
     for (const auto& path : files) {
         const std::string relative = fs::relative(path, corpus_root).generic_string();
         const std::string source = read_file(path);
-        const bool compiled = compat::compiles(source);
+        std::string why;
+        const bool compiled = compat::compiles(source, &why);
         if (tailslide_accepts(relative, source)) {
             ++accepted;
             if (compiled) corpus_passing.insert(relative);
+            else refusals.push_back(relative + ": " + why);
         } else if (compiled) {
             wrongly_accepted.push_back(relative);
         }
@@ -161,6 +164,9 @@ int main(int argc, char** argv) {
     std::cout << "  " << files.size() - accepted << " scripts Tailslide refuses; Falcon compiles "
               << wrongly_accepted.size() << " of them\n";
     for (const auto& name : wrongly_accepted) std::cout << "    compiles but should not: " << name << "\n";
+    if (details) {
+        for (const auto& refusal : refusals) std::cout << "    refused: " << refusal << "\n";
+    }
 
     if (differences != 0)
         std::cout << differences << " difference(s) from the record. A regression needs fixing; "
