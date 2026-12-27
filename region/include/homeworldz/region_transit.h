@@ -92,14 +92,20 @@ std::vector<std::uint32_t> child_circuit_farewell_ids(
 
 // What the scripts in a wearer's attachments were doing as it left, sent with
 // the arrival preparation so they go on from there at the destination. A worn
-// object has the same object id wherever it is worn, so that and the script's
-// item name the script on both sides.
+// object has the same object id wherever it is worn, but its task items get new
+// ids each time it is built, so a script is named by that object and the asset
+// it runs: `item_id` here holds the script's asset id.
 struct ArrivalScripts {
     // "crossing" or "teleport": what the scripts are told has changed.
     std::string kind;
     std::vector<scene::ScriptState> scripts;
     bool operator==(const ArrivalScripts&) const = default;
 };
+// The state carried for a script running `asset_id` in `object_id`, taken out
+// of the set so two copies of one script in a prim each get their own, in
+// order. Empty when none was carried.
+std::string take_arrival_state(ArrivalScripts& arrival, std::string_view object_id,
+                               std::string_view asset_id);
 std::string encode_arrival_scripts(const ArrivalScripts& arrival);
 // Nothing for a document that is not one, which includes the empty body a
 // source that carries no scripts sends. Never a partial set.

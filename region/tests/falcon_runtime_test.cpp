@@ -565,6 +565,17 @@ int main() {
         there_now = 106.0;
         for (int tick = 0; tick < 4; ++tick) there.run_tick();
         assert((said == Texts{"off 2", "touched", "off 1", "off 2"}));
+        // Put on from inventory: a script going on from its saved state hears
+        // on_rez and then attach, in that order.
+        said.clear();
+        FalconRuntime wearing(sink);
+        assert(wearing.rez({"asset", "idle", "worn", "owner"}, source, true, idle).restored);
+        assert(wearing.dispatch_event("worn", "on_rez",
+                                      {homeworldz::script::Value::make_integer(0)}) == 1);
+        assert(wearing.dispatch_event("worn", "attach",
+                                      {homeworldz::script::Value::make_key("wearer")}) == 1);
+        for (int tick = 0; tick < 4; ++tick) wearing.run_tick();
+        assert((said == Texts{"rezzed 0", "off 1"}));
     }
     return 0;
 }

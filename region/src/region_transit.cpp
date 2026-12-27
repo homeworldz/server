@@ -577,7 +577,7 @@ std::string encode_arrival_scripts(const ArrivalScripts& arrival) {
         const auto& script = arrival.scripts[index];
         if (index != 0) document.push_back(',');
         document += "{\"objectId\":" + quoted_string(script.object_id) +
-                    ",\"itemId\":" + quoted_string(script.item_id) + ",\"state\":\"";
+                    ",\"assetId\":" + quoted_string(script.item_id) + ",\"state\":\"";
         for (const auto character : script.state) {
             const auto byte = static_cast<unsigned char>(character);
             document.push_back(digits[byte >> 4]);
@@ -610,7 +610,7 @@ std::optional<ArrivalScripts> parse_arrival_scripts(std::string_view document) {
         if (close == std::string_view::npos) return std::nullopt;
         const auto element = rest.substr(0, close);
         const auto object_id = json_string_field(element, "objectId");
-        const auto item_id = json_string_field(element, "itemId");
+        const auto item_id = json_string_field(element, "assetId");
         const auto hex = json_string_field(element, "state");
         if (object_id.empty() || item_id.empty() || hex.empty() || hex.size() % 2 != 0)
             return std::nullopt;
@@ -627,6 +627,17 @@ std::optional<ArrivalScripts> parse_arrival_scripts(std::string_view document) {
     // The array has to have closed: one cut short is a set with scripts missing.
     if (rest.empty()) return std::nullopt;
     return arrival;
+}
+
+std::string take_arrival_state(ArrivalScripts& arrival, std::string_view object_id,
+                               std::string_view asset_id) {
+    for (auto script = arrival.scripts.begin(); script != arrival.scripts.end(); ++script) {
+        if (script->object_id != object_id || script->item_id != asset_id) continue;
+        auto state = std::move(script->state);
+        arrival.scripts.erase(script);
+        return state;
+    }
+    return {};
 }
 
 std::string encode_child_agent_request(const ChildAgent& agent) {

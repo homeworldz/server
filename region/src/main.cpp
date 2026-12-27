@@ -4208,7 +4208,7 @@ int main(int argc, char* argv[]) {
                 auto state = falcon.capture(entity.object_id, item.item_id);
                 if (state.empty() || carried + state.size() > carried_limit) continue;
                 carried += state.size();
-                arrival.scripts.push_back({entity.object_id, item.item_id, std::move(state)});
+                arrival.scripts.push_back({entity.object_id, item.asset_id, std::move(state)});
             }
             for (auto& item_id : falcon.suspend_object(entity.object_id))
                 held.scripts.emplace_back(entity.object_id, std::move(item_id));
@@ -5040,7 +5040,7 @@ int main(int argc, char* argv[]) {
                                          placement = std::nullopt,
                                      // What the wearer's scripts were doing in
                                      // the region it has just come from.
-                                     const homeworldz::region::ArrivalScripts*
+                                     homeworldz::region::ArrivalScripts*
                                          arrival = nullptr) -> WearOutcome {
         // indra's ATTACHMENT_RIGHT_HAND: where an item with no remembered point
         // goes, matching what a viewer expects from a plain Wear.
@@ -5266,11 +5266,13 @@ int main(int argc, char* argv[]) {
                         auto* part = scene.find(part_id);
                         if (!part) continue;
                         if (arrival)
-                            for (auto& script : part->task_inventory)
-                                for (const auto& carried : arrival->scripts)
-                                    if (carried.object_id == part->object_id &&
-                                        carried.item_id == script.item_id)
-                                        script.script_state = carried.state;
+                            for (auto& script : part->task_inventory) {
+                                if (script.asset_type != 10) continue; // LSL script asset type
+                                if (auto carried = homeworldz::region::take_arrival_state(
+                                        *arrival, part->object_id, script.asset_id);
+                                    !carried.empty())
+                                    script.script_state = std::move(carried);
+                            }
                         if (!start_object_scripts(part_id, arrival
                                 ? std::string_view(arrival->kind) : std::string_view("attach")))
                             continue;

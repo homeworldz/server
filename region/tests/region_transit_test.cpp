@@ -833,10 +833,22 @@ int main() {
                 "{\"kind\":\"login\",\"scripts\":[]}")) return 93;
         if (homeworldz::region::parse_arrival_scripts(
                 "{\"kind\":\"crossing\",\"scripts\":[{\"objectId\":\"o\","
-                "\"itemId\":\"i\",\"state\":\"0g\"}]}")) return 94;
+                "\"assetId\":\"i\",\"state\":\"0g\"}]}")) return 94;
         for (std::size_t length = 0; length + 1 < document.size(); ++length)
             if (homeworldz::region::parse_arrival_scripts(document.substr(0, length)))
                 return 95;
+        // The destination finds a state by the object and the asset the
+        // script runs, once each: two copies of one script keep their order.
+        homeworldz::region::ArrivalScripts arriving{
+            "crossing", {{"o", "a", "first"}, {"o", "b", "other"}, {"o", "a", "second"}}};
+        if (!homeworldz::region::take_arrival_state(arriving, "p", "a").empty() ||
+            !homeworldz::region::take_arrival_state(arriving, "o", "c").empty() ||
+            homeworldz::region::take_arrival_state(arriving, "o", "a") != "first" ||
+            homeworldz::region::take_arrival_state(arriving, "o", "a") != "second" ||
+            !homeworldz::region::take_arrival_state(arriving, "o", "a").empty() ||
+            homeworldz::region::take_arrival_state(arriving, "o", "b") != "other" ||
+            !arriving.scripts.empty())
+            return 96;
     }
     return 0;
 }
