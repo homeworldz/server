@@ -202,6 +202,9 @@ void rays() {
     const auto top = region::ray_hits_box({0, 0, 5}, {0, 0, -5}, {0, 0, 0}, {1, 1, 1}, {});
     check(top && near_to(top->fraction, 0.45) && near_to(top->point.z, 0.5) && near_to(top->normal.z, 1.0),
           "a ray from above meets the top face");
+    const auto under = region::ray_hits_box({0, 0, -5}, {0, 0, 5}, {0, 0, 0}, {1, 1, 1}, {});
+    check(under && near_to(under->point.z, -0.5) && near_to(under->normal.z, -1.0),
+          "a ray from below meets the bottom face, which looks down");
     check(!region::ray_hits_box({2, 0, 5}, {2, 0, -5}, {0, 0, 0}, {1, 1, 1}, {}), "one to the side misses");
     check(!region::ray_hits_box({0, 0, 5}, {0, 0, 1}, {0, 0, 0}, {1, 1, 1}, {}), "one that stops short misses");
     check(!region::ray_hits_box({0, 0, 0}, {0, 0, 5}, {0, 0, 0}, {1, 1, 1}, {}), "one from inside does not hit its own box");
