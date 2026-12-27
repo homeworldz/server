@@ -42,6 +42,7 @@
 #include "homeworldz/texture_entry.h"
 #include "homeworldz/falcon_runtime.h"
 #include "homeworldz/script/library.h"
+#include "homeworldz/script_prim.h"
 #include "homeworldz/grid_client.h"
 #include "homeworldz/session_server.h"
 #include "homeworldz/terrain_layers.h"
@@ -6495,6 +6496,231 @@ int main(int argc, char* argv[]) {
             falcon.dispatch_to_script(caller.object_id, caller.inventory_item_id, "dataserver",
                                       {Value::make_key(query), Value::make_string(std::move(answer))});
             return Value::make_key(query);
+        }
+        // What a script changes of its prims. The change is made on the
+        // entity, and viewers, physics and the Homeworldz client are told
+        // here; the scene's next save keeps it.
+        homeworldz::region::PrimHost prim_host;
+        prim_host.linked = [&](std::int32_t link) {
+            std::vector<homeworldz::scene::Entity*> named;
+            for (const auto id : homeworldz::region::resolve_link(link, prim_id, own_links()))
+                if (auto* target = scene.find(id)) named.push_back(target);
+            return named;
+        };
+        prim_host.root = [&](const homeworldz::scene::Entity& part) -> const homeworldz::scene::Entity* {
+            if (part.attachment_point != 0 || part.parent_id == 0) return nullptr;
+            return scene.find(part.parent_id);
+        };
+        prim_host.texture = [&](const std::string& wanted) -> std::string {
+            for (const auto& item : prim->task_inventory)
+                if (item.asset_type == 0 && item.name == wanted) return item.asset_id;
+            return homeworldz::viewer::parse_uuid(wanted) ? wanted : std::string{};
+        };
+        prim_host.region_size_x = region_size_x;
+        prim_host.region_size_y = region_size_y;
+        const auto prims_changed = [&](const homeworldz::region::PrimChanges& changes) {
+            std::unordered_set<homeworldz::scene::EntityId> resync;
+            for (const auto& [id, what] : changes) {
+                auto* changed = scene.find(id);
+                if (!changed) continue;
+                if ((what & homeworldz::region::prim_reframed) != 0)
+                    for (const auto part_id : linkset_of(id)) {
+                        auto* part = scene.find(part_id);
+                        if (!part || part_id == id) continue;
+                        homeworldz::scene::update_linked_world_transform(*part, *changed);
+                        // A viewer places a child by its root and needs no
+                        // word of it; the Homeworldz client is told where
+                        // each prim is.
+                        if (!changes.contains(part_id) && session_object_visible(*part))
+                            deliver_to_embodied(session_object_envelope(*part));
+                    }
+                const auto* its_root = changed->parent_id == 0 || changed->attachment_point != 0
+                                           ? changed : scene.find(changed->parent_id);
+                if ((what & homeworldz::region::prim_reshaped) != 0 && its_root &&
+                    its_root->attachment_point == 0)
+                    resync.insert(its_root->id);
+                if (changed->parent_id == 0 && changed->attachment_point == 0) {
+                    if (changed->temporary)
+                        temporary_expirations.try_emplace(id, now_point + std::chrono::seconds(60));
+                    else
+                        temporary_expirations.erase(id);
+                }
+            }
+            for (const auto root : resync)
+                if (const auto* body = scene.find(root)) synchronize_physics_object(*body);
+            for (const auto& [id, what] : changes) {
+                static_cast<void>(what);
+                if (const auto* changed = scene.find(id)) broadcast_object_update(*changed, now_point);
+            }
+        };
+        const std::vector<homeworldz::scene::Entity*> this_prim{prim};
+        const auto apply_rules = [&](std::vector<homeworldz::scene::Entity*> targets,
+                                     const std::vector<Value>& rules) {
+            prims_changed(homeworldz::region::set_prim_params(std::move(targets), rules, prim_host));
+        };
+        if (name == "llGetNumberOfSides")
+            return Value::make_integer(homeworldz::region::prim_face_count(*prim));
+        if (name == "llGetLinkNumberOfSides" && args.size() == 1) {
+            const auto* link = linked(args[0].integer);
+            return Value::make_integer(link ? homeworldz::region::prim_face_count(*link) : 0);
+        }
+        {
+            const bool colour = name == "llSetColor" || name == "llSetLinkColor";
+            const bool alpha = name == "llSetAlpha" || name == "llSetLinkAlpha";
+            const bool texture = name == "llSetTexture" || name == "llSetLinkTexture";
+            const bool by_link = name.find("Link") != std::string::npos;
+            if ((colour || alpha || texture) && args.size() == (by_link ? 3u : 2u)) {
+                const auto& value = args[by_link ? 1 : 0];
+                const auto face = args[by_link ? 2 : 1].integer;
+                const auto texture_id = texture ? prim_host.texture(value.str) : std::string{};
+                homeworldz::region::PrimChanges changes;
+                for (auto* target : by_link ? prim_host.linked(args[0].integer) : this_prim) {
+                    const bool changed =
+                        colour ? homeworldz::region::set_face_color(*target, face,
+                                     std::array<double, 3>{value.components[0], value.components[1],
+                                                           value.components[2]}, std::nullopt)
+                        : alpha ? homeworldz::region::set_face_color(*target, face, std::nullopt,
+                                      value.type == Type::Integer ? value.integer : value.number())
+                        : !texture_id.empty() &&
+                              homeworldz::region::set_face_texture(*target, face, texture_id);
+                    if (changed) changes[target->id] |= homeworldz::region::prim_changed;
+                }
+                prims_changed(changes);
+                return std::nullopt;
+            }
+        }
+        if (name == "llGetColor" && args.size() == 1) {
+            const auto colour = homeworldz::region::face_color(*prim, args[0].integer);
+            return Value::make_vector(colour.red, colour.green, colour.blue);
+        }
+        if (name == "llGetAlpha" && args.size() == 1)
+            return Value::make_float(homeworldz::region::face_color(*prim, args[0].integer).alpha);
+        if (name == "llGetTexture" && args.size() == 1) {
+            // A texture in the prim's contents answers by its name.
+            const auto id = homeworldz::region::face_texture(*prim, args[0].integer);
+            for (const auto& item : prim->task_inventory)
+                if (item.asset_type == 0 && item.asset_id == id) return Value::make_string(item.name);
+            return Value::make_string(id);
+        }
+        if ((name == "llScaleTexture" || name == "llOffsetTexture") && args.size() == 3) {
+            const std::array<double, 2> pair{args[0].number(), args[1].number()};
+            const bool scaled = name == "llScaleTexture";
+            if (homeworldz::region::set_face_mapping(*prim, args[2].integer,
+                    scaled ? std::optional{pair} : std::nullopt,
+                    scaled ? std::nullopt : std::optional{pair}, std::nullopt))
+                prims_changed({{prim_id, homeworldz::region::prim_changed}});
+            return std::nullopt;
+        }
+        if (name == "llRotateTexture" && args.size() == 2) {
+            if (homeworldz::region::set_face_mapping(*prim, args[1].integer, std::nullopt, std::nullopt,
+                                                     args[0].number()))
+                prims_changed({{prim_id, homeworldz::region::prim_changed}});
+            return std::nullopt;
+        }
+        if ((name == "llGetTextureScale" || name == "llGetTextureOffset" ||
+             name == "llGetTextureRot") && args.size() == 1) {
+            const auto mapping = homeworldz::region::face_mapping(*prim, args[0].integer);
+            if (name == "llGetTextureRot") return Value::make_float(mapping.rotation);
+            return name == "llGetTextureScale"
+                ? Value::make_vector(mapping.scale_s, mapping.scale_t, 0.0)
+                : Value::make_vector(mapping.offset_s, mapping.offset_t, 0.0);
+        }
+        // Moving, turning and sizing are rules of llSetPrimitiveParams by
+        // another name.
+        if (name == "llSetPos" && args.size() == 1) {
+            apply_rules(this_prim, {Value::make_integer(6), args[0]});
+            return std::nullopt;
+        }
+        if (name == "llSetRegionPos" && args.size() == 1) {
+            auto* whole = scene.find(own_root->id);
+            if (!whole || whole->physical || whole->attachment_point != 0) return Value::make_integer(0);
+            apply_rules({whole}, {Value::make_integer(6), args[0]});
+            return Value::make_integer(1);
+        }
+        if ((name == "llSetRot" || name == "llSetLocalRot") && args.size() == 1) {
+            apply_rules(this_prim, {Value::make_integer(name == "llSetRot" ? 8 : 29), args[0]});
+            return std::nullopt;
+        }
+        if (name == "llSetScale" && args.size() == 1) {
+            apply_rules(this_prim, {Value::make_integer(7), args[0]});
+            return std::nullopt;
+        }
+        if (name == "llSetPrimitiveParams" && args.size() == 1) {
+            apply_rules(this_prim, args[0].items());
+            return std::nullopt;
+        }
+        if ((name == "llSetLinkPrimitiveParams" || name == "llSetLinkPrimitiveParamsFast") &&
+            args.size() == 2) {
+            apply_rules(prim_host.linked(args[0].integer), args[1].items());
+            return std::nullopt;
+        }
+        if (name == "llGetPrimitiveParams" && args.size() == 1)
+            return Value::make_list(
+                homeworldz::region::get_prim_params(this_prim, args[0].items(), prim_host));
+        if (name == "llGetLinkPrimitiveParams" && args.size() == 2)
+            return Value::make_list(homeworldz::region::get_prim_params(
+                prim_host.linked(args[0].integer), args[1].items(), prim_host));
+        if (name == "llSetStatus" && args.size() == 2) {
+            // Physical and phantom are the object's; the other statuses lock
+            // axes and the like, which nothing here does.
+            std::vector<Value> rules;
+            for (const auto& [bit, rule] : {std::pair{1, 3}, std::pair{16, 5}})
+                if ((args[0].integer & bit) != 0) {
+                    rules.push_back(Value::make_integer(rule));
+                    rules.push_back(Value::make_integer(args[1].integer != 0 ? 1 : 0));
+                }
+            if (auto* whole = scene.find(own_root->id); whole && !rules.empty())
+                apply_rules({whole}, rules);
+            return std::nullopt;
+        }
+        // The whole object larger or smaller, as far as every prim's size and
+        // the reach of the links allow.
+        const auto scale_limits = [&] {
+            double least = 0.0, most = 1e300;
+            for (const auto id : own_links())
+                if (const auto* part = scene.find(id))
+                    for (const double side : {part->scale.x, part->scale.y, part->scale.z}) {
+                        least = (std::max)(least, 0.01 / side);
+                        most = (std::min)(most, 64.0 / side);
+                    }
+            return std::pair{least, most};
+        };
+        if (name == "llGetMinScaleFactor") return Value::make_float(scale_limits().first);
+        if (name == "llGetMaxScaleFactor") return Value::make_float(scale_limits().second);
+        if (name == "llScaleByFactor" && args.size() == 1) {
+            const double factor = args[0].number();
+            const auto limits = scale_limits();
+            if (!(factor > 0.0) || factor < limits.first || factor > limits.second || own_root->physical)
+                return Value::make_integer(0);
+            homeworldz::region::PrimChanges changes;
+            for (const auto id : own_links())
+                if (auto* part = scene.find(id)) {
+                    if (id == own_root->id)
+                        part->scale = {part->scale.x * factor, part->scale.y * factor, part->scale.z * factor};
+                    else
+                        homeworldz::scene::scale_linked_child(*part, {factor, factor, factor});
+                    changes[id] |= homeworldz::region::prim_changed | homeworldz::region::prim_reshaped;
+                }
+            changes[own_root->id] |= homeworldz::region::prim_reframed;
+            prims_changed(changes);
+            return Value::make_integer(1);
+        }
+        // llDie: the object leaves the world when this tick's scripts are
+        // done. Anyone sitting on it is stood up first. Something worn is not
+        // an object in the world and stays.
+        if (name == "llDie") {
+            if (own_root->attachment_point != 0) return std::nullopt;
+            const auto dying = own_root->id;
+            script_after_tick.push_back([&, dying] {
+                auto* whole = scene.find(dying);
+                if (!whole) return;
+                const auto when = std::chrono::steady_clock::now();
+                stand_everyone_on(dying, when);
+                // It goes the way a temporary object does when its time is up.
+                whole->temporary = true;
+                temporary_expirations.insert_or_assign(dying, when);
+            });
+            return std::nullopt;
         }
         // The land. A point is given as an offset from where the prim is.
         const auto here = wearer ? wearer->position : prim->position;

@@ -49,3 +49,12 @@ Choices made while building Falcon and its region functions without the operator
 45. llGetMass is each prim's box volume times its density over 100 (a metre cube weighs 10); an avatar weighs 1.9. Bounding boxes treat every prim as its box.
 46. llSameGroup is always 0 (the region keeps no groups).
 47. llSetScriptState, llResetOtherScript and llRemoveInventory of a script take effect when the tick's scripts have run, not mid-event.
+48. Script-driven movement (llSetPos, llSetRot, llSetScale, llSetPrimitiveParams and kin) is kept by the 30 s scene save, not at once, and has no distance limit: llSetPos is not capped at 10 m and behaves as llSetRegionPos. A root is kept inside the region (a script cannot push its object over a border).
+49. A physical object is not moved or turned by llSetPos/llSetRot (the call is ignored).
+50. llSetRot and PRIM_ROTATION on a child prim reproduce Second Life's old fault (the root's rotation is applied to the value), since scripts are written around it; llSetLocalRot and PRIM_ROT_LOCAL are exact.
+51. llSetPrimitiveParams understands material, physics, phantom, temp-on-rez, position, size, rotation, type, texture, colour, bump/shiny, fullbright, texgen, glow, text, name, description, local position/rotation, physics shape type, slice, click action, sit target and link target. Flexible, light, omega, specular, normal, alpha mode, projector, reflection probe and the sit flags are read past without effect; any other rule ends the list. A sculpt PRIM_TYPE is read and not applied.
+52. A mesh prim reports 8 faces (the region does not read the count from the mesh asset).
+53. Changing a prim from a script does not raise the changed event (CHANGED_COLOR, CHANGED_SCALE and so on).
+54. llDie removes the object at the end of the tick, the way a temporary object expires; anyone seated is stood up first; a worn object ignores it.
+55. llSetStatus honours STATUS_PHYSICS and STATUS_PHANTOM only.
+56. llGetTexture answers the name of a texture in the prim's contents, and the key otherwise whatever its permissions.

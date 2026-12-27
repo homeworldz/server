@@ -1,0 +1,92 @@
+#pragma once
+
+// What a script reads and changes of a prim: the colour, texture and mapping
+// of its faces, and the rules of llSetPrimitiveParams and its getter.
+//
+// Everything here works on scene entities alone. Telling viewers, physics and
+// storage what changed is the region's part; each setter reports what kind of
+// change it made so the region knows whom to tell.
+
+#include "homeworldz/scene.h"
+#include "homeworldz/script/bytecode.h"
+
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace homeworldz::region {
+
+// ALL_SIDES.
+inline constexpr std::int32_t all_sides = -1;
+
+// How many faces a prim has, as llGetNumberOfSides counts them: from its
+// shape, its cuts and its hollow. A mesh says how many it has only in its
+// asset, which is not read here, so a mesh answers the most a prim can have.
+std::int32_t prim_face_count(const scene::Entity& prim);
+
+struct FaceColor {
+    double red{1.0}, green{1.0}, blue{1.0}, alpha{1.0};
+};
+// One face's colour, or with ALL_SIDES the average over the prim's faces.
+FaceColor face_color(const scene::Entity& prim, std::int32_t face);
+// A face out of range changes nothing and answers false.
+bool set_face_color(scene::Entity& prim, std::int32_t face,
+                    const std::optional<std::array<double, 3>>& rgb,
+                    const std::optional<double>& alpha);
+
+// The texture asset on a face; with ALL_SIDES, on the first.
+std::string face_texture(const scene::Entity& prim, std::int32_t face);
+bool set_face_texture(scene::Entity& prim, std::int32_t face, std::string_view texture_id);
+
+struct FaceMapping {
+    double scale_s{1.0}, scale_t{1.0};
+    double offset_s{}, offset_t{};
+    double rotation{};
+};
+FaceMapping face_mapping(const scene::Entity& prim, std::int32_t face);
+bool set_face_mapping(scene::Entity& prim, std::int32_t face,
+                      const std::optional<std::array<double, 2>>& scale,
+                      const std::optional<std::array<double, 2>>& offset,
+                      const std::optional<double>& rotation);
+
+// What a change calls for.
+enum PrimChange : unsigned {
+    prim_changed = 1,      // viewers must be told
+    prim_reshaped = 2,     // its physics body must be rebuilt
+    prim_reframed = 4,     // a root moved or turned: its children follow
+    prim_text_changed = 8, // hover text only
+};
+using PrimChanges = std::map<scene::EntityId, unsigned>;
+
+// What the rules need of the region.
+struct PrimHost {
+    // The prims a link number names, as seen from the calling prim.
+    std::function<std::vector<scene::Entity*>(std::int32_t link)> linked;
+    // The root of the object a prim is linked into; nothing for a prim that
+    // is a root itself.
+    std::function<const scene::Entity*(const scene::Entity& prim)> root;
+    // The asset a texture name or key stands for; empty when it is neither a
+    // texture in the calling prim nor a key.
+    std::function<std::string(const std::string& name)> texture;
+    // The edges of the region a root may be put within.
+    double region_size_x{256.0};
+    double region_size_y{256.0};
+};
+
+// llSetPrimitiveParams and its kin. Rules are applied in order to `targets`
+// (PRIM_LINK_TARGET names others) and stop at the first that is unknown or
+// malformed, as Second Life stops.
+PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
+                            const std::vector<script::Value>& rules, const PrimHost& host);
+
+// llGetPrimitiveParams and its kin: the answers in order, with nothing for a
+// rule the region keeps no answer to.
+std::vector<script::Value> get_prim_params(std::vector<scene::Entity*> targets,
+                                           const std::vector<script::Value>& rules,
+                                           const PrimHost& host);
+
+} // namespace homeworldz::region
