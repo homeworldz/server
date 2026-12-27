@@ -669,6 +669,18 @@ void inworldz() {
                  "(string)iwVerifyType(\"1.5\", 0) + (string)iwVerifyType(\"<1,2,3>\", 0) + (string)iwVerifyType(\"x\", 0));",
                  "llOwnerSay((string)iwMatchString(\"hello world\", \"h.*d\", 2) + (string)iwMatchString(\"aXbXc\", \"X\", 3));"}),
            {"cba 65 B a+b+c 2", "3412 112 110", "Bob has 3 1253", "12"});
+    expect("llHash, llList2ListSlice, llGenerateKey and the memory functions",
+           says("",
+                {"llOwnerSay((string)llHash(\"\") + \" \" + (string)llHash(\"a\") + \" \" + (string)llHash(\"ab\"));",
+                 "list l = [\"a0\", \"b0\", \"c0\", \"a1\", \"b1\", \"c1\"];",
+                 "llOwnerSay(llDumpList2String(llList2ListSlice(l, 0, -1, 3, 1), \",\") + \" \" + "
+                 "llDumpList2String(llList2ListSlice(l, 0, -1, 3, -1), \",\") + \" \" + "
+                 "llDumpList2String(llList2ListSlice(l, 1, 4, 2, 0), \",\") + \" \" + "
+                 "(string)llGetListLength(llList2ListSlice(l, 0, -1, 3, 3)));",
+                 "key k = llGenerateKey();",
+                 "llOwnerSay((string)llStringLength((string)k) + llGetSubString((string)k, 14, 14) + "
+                 "(string)(k != llGenerateKey()) + (string)(llGetFreeMemory() + llGetUsedMemory() == llGetMemoryLimit()));"}),
+           {"0 97 6363201", "b0,b1 c0,c1 b0,a1 0", "36411"});
 }
 
 // What a Session said, or why it could not run.

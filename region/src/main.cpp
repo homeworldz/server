@@ -6319,6 +6319,126 @@ int main(int argc, char* argv[]) {
                 }
             return name == "llGetInventoryType" ? Value::make_integer(-1) : null_key;
         }
+        // Who is here. Only avatars in this region are known to it; anyone
+        // else answers as nobody.
+        if (name == "llGetAgentSize" && args.size() == 1) {
+            const auto* body = avatar_keyed(args[0].str);
+            return body ? vector_of(body->scale) : Value::make_vector(0, 0, 0);
+        }
+        if (name == "llGetDisplayName" && args.size() == 1) {
+            const auto* body = avatar_keyed(args[0].str);
+            return Value::make_string(body ? body->name : std::string{});
+        }
+        if (name == "llGetUsername" && args.size() == 1) {
+            const auto* body = avatar_keyed(args[0].str);
+            std::string username = body ? body->name : std::string{};
+            for (auto& character : username)
+                character = character == ' ' ? '.'
+                    : static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+            return Value::make_string(std::move(username));
+        }
+        if (name == "llName2Key" && args.size() == 1) {
+            const auto same = [](const std::string& a, const std::string& b) {
+                return a.size() == b.size() &&
+                       std::equal(a.begin(), a.end(), b.begin(), [](char x, char y) {
+                           return std::tolower(static_cast<unsigned char>(x)) ==
+                                  std::tolower(static_cast<unsigned char>(y));
+                       });
+            };
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                const auto* body = scene.find(live.entity_id);
+                if (body && same(body->name, args[0].str)) return Value::make_key(live.user_id);
+            }
+            return null_key;
+        }
+        if (name == "llGetRegionAgentCount")
+            return Value::make_integer(static_cast<std::int32_t>(avatars.size()));
+        // The region is one scope here: the parcel scopes answer with
+        // everyone in the region too.
+        if (name == "llGetAgentList" && args.size() == 2) {
+            std::vector<Value> keys;
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                keys.push_back(Value::make_key(live.user_id));
+            }
+            return Value::make_list(std::move(keys));
+        }
+        if (name == "llGetObjectPrimCount" && args.size() == 1) {
+            const auto* other = entity_keyed(args[0].str);
+            if (!other || avatar_keyed(args[0].str)) return Value::make_integer(0);
+            const auto* other_root = other->attachment_point != 0 || other->parent_id == 0
+                                         ? other : scene.find(other->parent_id);
+            return Value::make_integer(
+                static_cast<std::int32_t>(linkset_of(other_root ? other_root->id : other->id).size()));
+        }
+        // llGetObjectDetails, for a prim or an avatar in this region. A detail
+        // the region does not keep answers OBJECT_UNKNOWN_DETAIL, as an
+        // unknown one does.
+        if (name == "llGetObjectDetails" && args.size() == 2) {
+            const auto* body = avatar_keyed(args[0].str);
+            const auto* other = body ? body : entity_keyed(args[0].str);
+            std::vector<Value> details;
+            if (!other) return Value::make_list({});
+            const auto* other_root = body || other->attachment_point != 0 || other->parent_id == 0
+                                         ? other : scene.find(other->parent_id);
+            if (!other_root) other_root = other;
+            const auto* other_wearer =
+                !body && other_root->attachment_point != 0 ? scene.find(other_root->parent_id) : nullptr;
+            for (const auto& wanted : args[1].items()) {
+                switch (wanted.type == Type::Integer ? wanted.integer : -1) {
+                case 1: details.push_back(Value::make_string(other->name)); break;
+                case 2: details.push_back(Value::make_string(body ? std::string{} : other->description)); break;
+                case 3: details.push_back(vector_of(other_wearer ? other_wearer->position : other->position)); break;
+                case 4: details.push_back(rotation_of(other_wearer ? other_wearer->rotation : other->rotation)); break;
+                case 5: details.push_back(vector_of(other_wearer ? other_wearer->velocity : other_root->velocity)); break;
+                case 6: details.push_back(Value::make_key(body ? args[0].str : other->owner_id)); break;
+                case 7: details.push_back(null_key); break;
+                case 8: details.push_back(body ? null_key : Value::make_key(other->creator_id)); break;
+                case 18: details.push_back(Value::make_key(body ? args[0].str : other_root->object_id)); break;
+                case 19: details.push_back(Value::make_integer(body ? 0 : other_root->attachment_point)); break;
+                case 21: details.push_back(Value::make_integer(!body && other_root->physical ? 1 : 0)); break;
+                case 22: details.push_back(Value::make_integer(!body && other_root->phantom ? 1 : 0)); break;
+                case 23: details.push_back(Value::make_integer(!body && other_root->temporary ? 1 : 0)); break;
+                case 28: details.push_back(Value::make_integer(body ? 0 : other->click_action)); break;
+                case 30: details.push_back(Value::make_integer(body ? 0
+                             : static_cast<std::int32_t>(linkset_of(other_root->id).size()))); break;
+                case 44: details.push_back(Value::make_string(body ? std::string{} : other->hover_text)); break;
+                case 47: details.push_back(vector_of(other->scale)); break;
+                case 48: details.push_back(Value::make_vector(other->hover_color[0] / 255.0,
+                             other->hover_color[1] / 255.0, other->hover_color[2] / 255.0)); break;
+                case 49: details.push_back(Value::make_float(other->hover_color[3] / 255.0)); break;
+                default: details.push_back(Value::make_integer(-1)); break;
+                }
+            }
+            return Value::make_list(std::move(details));
+        }
+        if ((name == "llGetInventoryCreator" || name == "llGetInventoryDesc") && args.size() == 1) {
+            for (const auto& item : prim->task_inventory)
+                if (item.name == args[0].str)
+                    return name == "llGetInventoryDesc" ? Value::make_string(item.description)
+                                                        : Value::make_key(item.creator_id);
+            return name == "llGetInventoryDesc" ? Value::make_string({}) : null_key;
+        }
+        if (name == "llGetInventoryPermMask" && args.size() == 2) {
+            for (const auto& item : prim->task_inventory)
+                if (item.name == args[0].str) {
+                    const auto mask = args[1].integer == 0 ? item.base_permissions
+                        : args[1].integer == 1 ? item.current_permissions
+                        : args[1].integer == 2 ? item.group_permissions
+                        : args[1].integer == 3 ? item.everyone_permissions
+                        : args[1].integer == 4 ? item.next_permissions : 0u;
+                    return Value::make_integer(static_cast<std::int32_t>(mask));
+                }
+            return Value::make_integer(0);
+        }
+        // What the region keeps of an object's status: whether it is physical
+        // or phantom. Nothing here locks an axis, so those three are free.
+        if (name == "llGetStatus" && args.size() == 1) {
+            const auto status = args[0].integer;
+            return Value::make_integer(status == 1 ? own_root->physical : status == 16 ? own_root->phantom
+                                       : status == 2 || status == 4 || status == 8 ? 1 : 0);
+        }
         // llMessageLinked: a link_message event for the scripts in the prims
         // the link number names, the sender's own prim included when it is
         // one of them.

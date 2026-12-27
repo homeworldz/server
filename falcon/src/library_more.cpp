@@ -1005,6 +1005,48 @@ Value iwMatchString(Args args) {
     }
 }
 
+// A key nothing else has: a random UUID, version 4.
+Value llGenerateKey(Args) {
+    static const char digits[] = "0123456789abcdef";
+    std::string out;
+    for (int index = 0; index < 32; ++index) {
+        auto nibble = static_cast<unsigned>(random_whole(0, 15));
+        if (index == 12) nibble = 4;
+        if (index == 16) nibble = 8 | (nibble & 3);
+        if (index == 8 || index == 12 || index == 16 || index == 20) out.push_back('-');
+        out.push_back(digits[nibble]);
+    }
+    return Value::make_key(std::move(out));
+}
+
+// Second Life's llHash: the SDBM hash of the string's characters.
+Value llHash(Args args) {
+    std::uint32_t hash = 0;
+    for (const char32_t point : text::decode(args[0].str))
+        hash = static_cast<std::uint32_t>(point) + (hash << 6) + (hash << 16) - hash;
+    return Value::make_integer(static_cast<std::int32_t>(hash));
+}
+
+// One element out of every `stride` between start and end: the one at
+// slice_index within each. The strides are counted from start.
+Value llList2ListSlice(Args args) {
+    const auto& items = args[0].items();
+    const auto size = static_cast<std::int64_t>(items.size());
+    std::int64_t start = args[1].integer, end = args[2].integer;
+    const std::int64_t stride = args[3].integer < 1 ? 1 : args[3].integer;
+    std::int64_t slice = args[4].integer;
+    if (start < 0) start += size;
+    if (end < 0) end += size;
+    if (slice < 0) slice += stride;
+    std::vector<Value> out;
+    if (start < 0) start = 0;
+    if (end >= size) end = size - 1;
+    if (slice < 0 || slice >= stride) return Value::make_list({});
+    for (std::int64_t at = start; at + slice <= end; at += stride)
+        out.push_back(items[static_cast<std::size_t>(at + slice)]);
+    return Value::make_list(std::move(out));
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -1169,6 +1211,12 @@ const Builtin more_builtins[] = {
     {"iwVerifyType", iwVerifyType},
     {"iwMatchString", iwMatchString},
     {"iwSHA256String", llSHA256String},
+    {"llGenerateKey", llGenerateKey},
+    {"llHash", llHash},
+    {"llList2ListSlice", llList2ListSlice},
+    // The old name's own faults are not reproduced: it answers as the
+    // corrected function does.
+    {"llXorBase64Strings", llXorBase64StringsCorrect},
 };
 
 const std::size_t more_builtin_count = sizeof(more_builtins) / sizeof(more_builtins[0]);

@@ -2582,7 +2582,7 @@
   "phlox_syscall": 387,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GenerateKey"
  },
  {
@@ -2695,7 +2695,7 @@
   "phlox_syscall": 399,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAgentList"
  },
  {
@@ -2723,7 +2723,7 @@
   "phlox_syscall": 218,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAgentSize"
  },
  {
@@ -3281,7 +3281,7 @@
   "phlox_syscall": 357,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetDisplayName"
  },
  {
@@ -3762,7 +3762,7 @@
   "phlox_syscall": 288,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetInventoryCreator"
  },
  {
@@ -3789,7 +3789,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetInventoryDesc"
  },
  {
@@ -3912,7 +3912,7 @@
   "phlox_syscall": 286,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetInventoryPermMask"
  },
  {
@@ -4709,7 +4709,7 @@
   "phlox_syscall": 329,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetObjectDetails"
  },
  {
@@ -4851,7 +4851,7 @@
   "phlox_syscall": 320,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetObjectPrimCount"
  },
  {
@@ -5285,7 +5285,7 @@
   "phlox_syscall": 331,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionAgentCount"
  },
  {
@@ -5810,7 +5810,7 @@
   "phlox_syscall": 134,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetStartParameter"
  },
  {
@@ -5903,7 +5903,7 @@
   "phlox_syscall": 46,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetStatus"
  },
  {
@@ -6263,7 +6263,7 @@
   "phlox_syscall": 355,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetUsername"
  },
  {
@@ -6692,7 +6692,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Hash"
  },
  {
@@ -8070,7 +8070,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2ListSlice"
  },
  {
@@ -9337,7 +9337,7 @@
   "phlox_syscall": 125,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.MinEventDelay"
  },
  {
@@ -9463,7 +9463,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Name2Key"
  },
  {
@@ -11869,7 +11869,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ScriptProfiler"
  },
  {
@@ -15969,7 +15969,7 @@
   "phlox_syscall": 260,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.XorBase64Strings"
  },
  {

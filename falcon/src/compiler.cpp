@@ -140,6 +140,21 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llSetText",
     "llDialog",
     "llTextBox",
+    "llGetStartParameter",
+    "llMinEventDelay",
+    "llScriptProfiler",
+    "llGetAgentSize",
+    "llGetDisplayName",
+    "llGetUsername",
+    "llName2Key",
+    "llGetRegionAgentCount",
+    "llGetAgentList",
+    "llGetObjectDetails",
+    "llGetInventoryCreator",
+    "llGetInventoryDesc",
+    "llGetInventoryPermMask",
+    "llGetStatus",
+    "llGetObjectPrimCount",
 };
 
 // The events the region raises today.

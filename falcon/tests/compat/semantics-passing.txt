@@ -59,6 +59,7 @@ llDumpList2String, llList2CSV and llCSV2List
 llGetListEntryType keeps every element's type, key included
 llGetTime counts script time; a suspended host call waits
 llHMAC (Python hmac), including a key longer than the block
+llHash, llList2ListSlice, llGenerateKey and the memory functions
 llList2* conversions
 llList2List and llDeleteSubList, with negative and inverted ranges
 llListFindList: types must match, an empty test is found at 0
