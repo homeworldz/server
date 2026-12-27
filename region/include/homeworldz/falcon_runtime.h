@@ -174,7 +174,8 @@ public:
     // Queues an event for one script, as run_time_permissions answers only the
     // script that asked.
     bool dispatch_to_script(std::string_view object_id, std::string_view inventory_item_id,
-                            const std::string& event, const std::vector<Value>& args);
+                            const std::string& event, const std::vector<Value>& args,
+                            const std::vector<Value>& detected = {});
     // Runs the scripts that have work, in the order they came to have it, one
     // slice each, until the tick's budget is spent. Scripts the budget did not
     // reach are first in line on the next tick; one that still has work after

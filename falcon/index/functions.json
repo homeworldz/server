@@ -11957,7 +11957,7 @@
   "phlox_syscall": 28,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Sensor"
  },
  {
@@ -11976,7 +11976,7 @@
   "phlox_syscall": 30,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SensorRemove"
  },
  {
@@ -12026,7 +12026,7 @@
   "phlox_syscall": 29,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SensorRepeat"
  },
  {

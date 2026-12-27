@@ -5981,6 +5981,114 @@ int main(int argc, char* argv[]) {
     // itself out of its prim, or its whole object out of the world. Done when
     // the tick's scripts have all had their turn.
     std::vector<std::function<void()>> script_after_tick;
+    // A script's look about itself (llSensor, llSensorRepeat): what it looks
+    // for, how far and how wide, and for a repeating one how often and when
+    // next. Repeating ones are kept by script; none outlives a restart.
+    struct ScriptSensor {
+        std::string object_id;
+        std::string item_id;
+        std::string name;
+        std::string key;
+        std::int32_t type{};
+        double range{};
+        double arc{};
+        double rate{};
+        std::chrono::steady_clock::time_point due{};
+    };
+    std::unordered_map<std::string, ScriptSensor> script_sensors;
+    // One look. False when the script that asked is no longer there to tell.
+    const auto run_script_sensor = [&](const ScriptSensor& sensor) {
+        using homeworldz::script::Value;
+        const homeworldz::scene::Entity* prim = nullptr;
+        std::unordered_set<homeworldz::scene::EntityId> scripted;
+        for (const auto& [entity_id, candidate] : scene.entities()) {
+            static_cast<void>(entity_id);
+            if (candidate.object_id == sensor.object_id) prim = &candidate;
+            if (candidate.attachment_point == 0 &&
+                std::any_of(candidate.task_inventory.begin(), candidate.task_inventory.end(),
+                            [](const auto& item) { return item.asset_type == 10; }))
+                scripted.insert(candidate.parent_id != 0 ? candidate.parent_id : candidate.id);
+        }
+        if (!prim || std::none_of(prim->task_inventory.begin(), prim->task_inventory.end(),
+                                  [&](const auto& item) { return item.item_id == sensor.item_id; }))
+            return false;
+        if (!falcon.running(sensor.object_id, sensor.item_id)) return true;
+        const auto* root = prim;
+        if (prim->parent_id != 0 && prim->attachment_point == 0)
+            if (const auto* parent = scene.find(prim->parent_id)) root = parent;
+        const auto* wearer = root->attachment_point != 0 ? scene.find(root->parent_id) : nullptr;
+        const auto origin = wearer ? wearer->position : prim->position;
+        const auto turn = wearer ? wearer->rotation : prim->rotation;
+        const double turn_w = std::sqrt((std::max)(0.0, 1.0 - (turn.x * turn.x + turn.y * turn.y + turn.z * turn.z)));
+        // The way the prim faces: its own x axis.
+        const homeworldz::scene::Vector3 forward{
+            1.0 - 2.0 * (turn.y * turn.y + turn.z * turn.z),
+            2.0 * (turn.x * turn.y + turn_w * turn.z), 2.0 * (turn.x * turn.z - turn_w * turn.y)};
+        const double range = (std::clamp)(sensor.range, 0.0, 96.0);
+        constexpr double pi = 3.14159265358979323846;
+        struct Seen { double distance; Value detected; };
+        std::vector<Seen> seen;
+        std::unordered_set<homeworldz::scene::EntityId> bodies;
+        const auto consider = [&](const homeworldz::scene::Entity& other, const std::string& key,
+                                  const std::string& owner, std::int32_t type) {
+            if (!sensor.name.empty() && other.name != sensor.name) return;
+            if (!sensor.key.empty() && sensor.key != "00000000-0000-0000-0000-000000000000" &&
+                key != sensor.key)
+                return;
+            const homeworldz::scene::Vector3 to{other.position.x - origin.x, other.position.y - origin.y,
+                                                other.position.z - origin.z};
+            const double distance = std::sqrt(to.x * to.x + to.y * to.y + to.z * to.z);
+            if (distance > range) return;
+            if (sensor.arc < pi && distance > 0.0) {
+                const double along = (to.x * forward.x + to.y * forward.y + to.z * forward.z) / distance;
+                if (std::acos((std::clamp)(along, -1.0, 1.0)) > sensor.arc) return;
+            }
+            const double w = std::sqrt((std::max)(0.0, 1.0 - (other.rotation.x * other.rotation.x +
+                other.rotation.y * other.rotation.y + other.rotation.z * other.rotation.z)));
+            seen.push_back({distance, homeworldz::script::FalconRuntime::detected(
+                key, other.name, owner, {other.position.x, other.position.y, other.position.z},
+                {other.rotation.x, other.rotation.y, other.rotation.z, w},
+                {other.velocity.x, other.velocity.y, other.velocity.z}, type, 0)});
+        };
+        for (const auto& [live_endpoint, live] : avatars) {
+            static_cast<void>(live_endpoint);
+            bodies.insert(live.entity_id);
+            if ((sensor.type & 0x11) == 0) continue;
+            const auto* body = scene.find(live.entity_id);
+            // What is worn does not sense its wearer.
+            if (!body || body == wearer) continue;
+            consider(*body, live.user_id, live.user_id, 1);
+        }
+        if ((sensor.type & 0x0E) != 0) {
+            for (const auto& [entity_id, other] : scene.entities()) {
+                if (other.parent_id != 0 || other.attachment_point != 0 || entity_id == root->id ||
+                    bodies.contains(entity_id) || other.object_id.empty())
+                    continue;
+                // Active is what moves or thinks: physical or scripted.
+                // Passive is the rest.
+                const bool has_script = scripted.contains(entity_id);
+                const bool active = other.physical || has_script;
+                if (!(((sensor.type & 2) != 0 && active) || ((sensor.type & 4) != 0 && !active) ||
+                      ((sensor.type & 8) != 0 && has_script)))
+                    continue;
+                consider(other, other.object_id, other.owner_id,
+                         (active ? 2 : 4) | (has_script ? 8 : 0));
+            }
+        }
+        std::sort(seen.begin(), seen.end(),
+                  [](const Seen& a, const Seen& b) { return a.distance < b.distance; });
+        if (seen.size() > 16) seen.resize(16);
+        if (seen.empty()) {
+            falcon.dispatch_to_script(sensor.object_id, sensor.item_id, "no_sensor", {});
+            return true;
+        }
+        std::vector<Value> detected;
+        for (auto& one : seen) detected.push_back(std::move(one.detected));
+        falcon.dispatch_to_script(sensor.object_id, sensor.item_id, "sensor",
+                                  {Value::make_integer(static_cast<std::int32_t>(detected.size()))},
+                                  detected);
+        return true;
+    };
     script_chat_heard = [&](const homeworldz::script::FalconHostMessage& message,
                             const std::string& name, const homeworldz::scene::Vector3& origin) {
         falcon.hear(message.channel, name, message.identity.object_id, message.text,
@@ -7587,6 +7695,29 @@ int main(int argc, char* argv[]) {
         if (name == "llGetStartParameter") {
             const auto parameter = script_start_parameters.find(prim->object_id);
             return Value::make_integer(parameter == script_start_parameters.end() ? 0 : parameter->second);
+        }
+        // Sensors. One look is taken when the tick's scripts have run; a
+        // repeating one first looks after its interval.
+        if ((name == "llSensor" && args.size() == 5) || (name == "llSensorRepeat" && args.size() == 6)) {
+            const auto real = [](const Value& value) {
+                return value.type == Type::Integer ? static_cast<double>(value.integer) : value.number();
+            };
+            ScriptSensor sensor{caller.object_id, caller.inventory_item_id, args[0].str, args[1].str,
+                                args[2].integer, real(args[3]), real(args[4])};
+            if (name == "llSensor") {
+                script_after_tick.push_back([&, sensor] { run_script_sensor(sensor); });
+                return std::nullopt;
+            }
+            sensor.rate = (std::max)(0.2, real(args[5]));
+            sensor.due = now_point + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(sensor.rate));
+            script_sensors.insert_or_assign(caller.object_id + '|' + caller.inventory_item_id,
+                                            std::move(sensor));
+            return std::nullopt;
+        }
+        if (name == "llSensorRemove") {
+            script_sensors.erase(caller.object_id + '|' + caller.inventory_item_id);
+            return std::nullopt;
         }
         if (name == "llGetStartString") return Value::make_string({});
         // llMessageLinked: a link_message event for the scripts in the prims
@@ -19614,6 +19745,21 @@ int main(int argc, char* argv[]) {
             const auto deferred = std::move(script_after_tick);
             script_after_tick.clear();
             for (const auto& act : deferred) act();
+        }
+        // The repeating sensors whose time has come.
+        for (auto sensor = script_sensors.begin(); sensor != script_sensors.end();) {
+            const auto sweep_time = std::chrono::steady_clock::now();
+            if (sensor->second.due > sweep_time) {
+                ++sensor;
+                continue;
+            }
+            if (!run_script_sensor(sensor->second)) {
+                sensor = script_sensors.erase(sensor);
+                continue;
+            }
+            sensor->second.due = sweep_time + std::chrono::duration_cast<std::chrono::steady_clock::duration>(
+                std::chrono::duration<double>(sensor->second.rate));
+            ++sensor;
         }
         // A script in a new state may handle touches where it did not, or
         // the other way about, and a viewer learns that from an update.

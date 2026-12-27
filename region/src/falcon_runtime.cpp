@@ -844,9 +844,11 @@ std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::stri
 
 bool FalconRuntime::dispatch_to_script(std::string_view object_id,
                                        std::string_view inventory_item_id,
-                                       const std::string& event, const std::vector<Value>& args) {
+                                       const std::string& event, const std::vector<Value>& args,
+                                       const std::vector<Value>& detected) {
     const auto found = impl_->scripts.find(instance_key(object_id, inventory_item_id));
-    return found != impl_->scripts.end() && impl_->queue_event(*found->second, event, args);
+    return found != impl_->scripts.end() &&
+           impl_->queue_event(*found->second, event, args, detected);
 }
 
 FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,

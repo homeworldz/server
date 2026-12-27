@@ -756,6 +756,25 @@ int main() {
         assert(told.size() == 2 && told[0] == "4 <0.25000, 0.50000, 0.00000> -1" &&
                told[1] == "-1 <-1.00000, -1.00000, 0.00000> -1");
     }
+    // An event for one script can carry what was detected, as a sensor's does.
+    {
+        std::vector<std::string> told;
+        FalconRuntime sensing([&](FalconHostMessage message) { told.push_back(message.text); });
+        assert(sensing.rez({"sense-asset", "sense", "sense-object", "owner"}, R"LSL(
+            default {
+                sensor(integer n) { llOwnerSay((string)n + " " + llDetectedName(1) + " " + (string)llDetectedType(0)); }
+                no_sensor() { llOwnerSay("nothing"); }
+            }
+        )LSL", true).running);
+        using homeworldz::script::Value;
+        const auto one = FalconRuntime::detected("k1", "Near", "o", {1, 0, 0}, {0, 0, 0, 1}, {0, 0, 0}, 1, 0);
+        const auto two = FalconRuntime::detected("k2", "Far", "o", {9, 0, 0}, {0, 0, 0, 1}, {0, 0, 0}, 10, 0);
+        assert(sensing.dispatch_to_script("sense-object", "sense", "sensor", {Value::make_integer(2)},
+                                          {one, two}));
+        assert(sensing.dispatch_to_script("sense-object", "sense", "no_sensor", {}));
+        for (int i = 0; i < 6; ++i) sensing.run_tick();
+        assert((told == std::vector<std::string>{"2 Far 1", "nothing"}));
+    }
     // A script reset from outside starts over; one that has stopped on an
     // error is not running until it is.
     {

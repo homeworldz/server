@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 331 |
+| Functions Falcon runs today | 334 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -450,9 +450,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer llScriptDanger(vector pos)` | avatar | 8792 |  |
 | `void llScriptProfiler(integer flags)` | land | none | yes |
 | `key llSendRemoteData(key channel, string dest, integer idata, string sdata)` | net | 9019 |  |
-| `void llSensor(string name, key id, integer type, float radius, float arc)` | sensor | 1145 |  |
-| `void llSensorRemove()` | sensor | 1165 |  |
-| `void llSensorRepeat(string name, key id, integer type, float radius, float arc, float rate)` | sensor | 1154 |  |
+| `void llSensor(string name, key id, integer type, float radius, float arc)` | sensor | 1145 | yes |
+| `void llSensorRemove()` | sensor | 1165 | yes |
+| `void llSensorRepeat(string name, key id, integer type, float radius, float arc, float rate)` | sensor | 1154 | yes |
 | `integer llSetAgentEnvironment(key agent_id, float transition, list params)` | environment | none |  |
 | `void llSetAgentRot(rotation rot, integer flags)` | avatar | none |  |
 | `void llSetAlpha(float alpha, integer face)` | prim | 1927 | yes |
