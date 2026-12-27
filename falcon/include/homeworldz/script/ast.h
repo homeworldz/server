@@ -42,14 +42,12 @@ struct FloatLiteral : Expr {
     double value = 0.0;
 };
 
-// A vector or rotation written out in full: <0, 0, 0.5> or <0, 0, 0, 1>.
-//
-// Its components are literal numbers rather than expressions, which is the
-// whole of the stopgap. Allowing an expression here would mean deciding what a
-// float expression is, and that is the type-system work this deliberately
-// defers. Three components make a vector, four a rotation.
+// A vector or rotation written out: <0, 0, 0.5> or <x, y * 2, 0, 1>. Three
+// components make a vector, four a rotation. Each is an expression that gives
+// a number, read above the comparisons so that the closing '>' is not taken
+// for one: `<a, b, c > d>` needs brackets around `c > d`.
 struct VectorLiteral : Expr {
-    std::vector<double> components;
+    std::vector<std::unique_ptr<Expr>> components;
 };
 
 // A list written out: [1, "two", <3, 3, 3>]. Each element is an expression of
@@ -58,16 +56,19 @@ struct ListLiteral : Expr {
     std::vector<std::unique_ptr<Expr>> elements;
 };
 
+// A variable, or one member of a vector or rotation variable: v.x, r.s.
+// `member` is 0 to 3 for x, y, z and s, and -1 for the whole variable.
 struct VarRef : Expr {
     std::string name;
+    int member = -1;
 };
 
 enum class BinaryOp {
     Add, Sub, Mul, Div, Mod, Less, Greater, LessEqual, GreaterEqual,
-    Equal, NotEqual, BitAnd, BitOr, And, Or,
+    Equal, NotEqual, BitAnd, BitOr, And, Or, BitXor, ShiftLeft, ShiftRight,
 };
 
-enum class UnaryOp { Negate, Not };
+enum class UnaryOp { Negate, Not, BitNot };
 
 struct Unary : Expr {
     UnaryOp op = UnaryOp::Negate;
@@ -91,6 +92,7 @@ struct Cast : Expr {
 // `x = v`, or `x += v` and its kin, for which `op` is the operator applied.
 struct Assign : Expr {
     std::string name;
+    int member = -1; // as VarRef's: `v.x = 1` assigns one member
     bool compound = false;
     BinaryOp op = BinaryOp::Add;
     ExprPtr value;
@@ -162,6 +164,20 @@ struct Return : Stmt {
     ExprPtr value; // null for a bare return
 };
 
+// `@name;` marks a place in a function or handler, and `jump name;` goes to it.
+struct Label : Stmt {
+    std::string name;
+};
+
+struct Jump : Stmt {
+    std::string name;
+};
+
+// `state name;` or `state default;`: ends the event and changes state.
+struct StateChange : Stmt {
+    std::string name;
+};
+
 // A named, typed parameter of an event handler (e.g. touch_start's detected
 // count) or of a function. Parameters become the first locals.
 struct Param {
@@ -169,7 +185,7 @@ struct Param {
     std::string name;
 };
 
-// One event handler in the default state.
+// One event handler of a state.
 struct EventHandler {
     std::string name; // "state_entry", "touch_start", ...
     std::vector<Param> params;
@@ -200,12 +216,21 @@ struct GlobalVar {
     int column = 0;
 };
 
-// The compiled script: globals, functions, and the default state's event
-// handlers. Named states are future work.
+// One state and its event handlers. The first is always `default`.
+struct State {
+    std::string name;
+    std::vector<EventHandler> events;
+    int line = 0;
+    int column = 0;
+};
+
+// The parsed script: globals, functions, and states. Globals and functions
+// may be written before, between or after the states (Halcyon's rule; Second
+// Life wants them first), and are visible everywhere either way.
 struct Script {
     std::vector<GlobalVar> globals;
     std::vector<Function> functions;
-    std::vector<EventHandler> events;
+    std::vector<State> states;
 };
 
 } // namespace homeworldz::script::ast

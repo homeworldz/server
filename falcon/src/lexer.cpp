@@ -48,6 +48,8 @@ TokenKind keyword_kind(const std::string& word) {
         {"return", TokenKind::KwReturn},
         {"for", TokenKind::KwFor},
         {"do", TokenKind::KwDo},
+        {"state", TokenKind::KwState},
+        {"jump", TokenKind::KwJump},
         {"print", TokenKind::KwPrint},
     };
     const auto it = keywords.find(word);
@@ -125,7 +127,8 @@ std::vector<Token> tokenize(const std::string& source) {
             const auto literal_column = i - line_start + 1;
             const auto start = i;
             // 0x1F: up to eight hex digits, read as the 32 bits they spell, so
-            // 0xFFFFFFFF is -1 as it is in LSL.
+            // 0xFFFFFFFF is -1 as it is in LSL. More digits than that are -1
+            // too, which is what Second Life makes of a number past 32 bits.
             if (c == '0' && i + 1 < n && (source[i + 1] == 'x' || source[i + 1] == 'X')) {
                 i += 2;
                 const auto digits = i;
@@ -138,8 +141,9 @@ std::vector<Token> tokenize(const std::string& source) {
                 }
                 if (i == digits)
                     throw located("hex literal has no digits", line, literal_column);
-                if (i - digits > 8)
-                    throw located("integer literal out of range", line, literal_column);
+                auto significant = digits;
+                while (significant < i && source[significant] == '0') ++significant;
+                if (i - significant > 8) bits = 0xFFFFFFFFu;
                 token.kind = TokenKind::IntLiteral;
                 token.integer = static_cast<std::int32_t>(bits);
                 tokens.push_back(std::move(token));
@@ -165,16 +169,17 @@ std::vector<Token> tokenize(const std::string& source) {
                 tokens.push_back(std::move(token));
                 continue;
             }
-            std::int64_t value = 0;
+            // A decimal up to 4294967295 is the 32 bits it spells, so
+            // 2147483648 is the most negative integer and -2147483648 can be
+            // written; anything larger is -1. Both are Second Life's.
+            std::uint64_t value = 0;
             for (auto digit = start; digit < i; ++digit) {
-                value = value * 10 + (source[digit] - '0');
-                if (value > 0x7fffffffLL) {
-                    throw located(
-                        "integer literal out of range", line, literal_column);
-                }
+                value = value * 10 + static_cast<std::uint64_t>(source[digit] - '0');
+                if (value > 0xFFFFFFFFull) value = 0xFFFFFFFFull;
             }
+            static_cast<void>(literal_column);
             token.kind = TokenKind::IntLiteral;
-            token.integer = static_cast<std::int32_t>(value);
+            token.integer = static_cast<std::int32_t>(static_cast<std::uint32_t>(value));
             tokens.push_back(std::move(token));
             continue;
         }
@@ -246,6 +251,8 @@ std::vector<Token> tokenize(const std::string& source) {
         case ']': token.kind = TokenKind::RBracket; break;
         case ';': token.kind = TokenKind::Semicolon; break;
         case ',': token.kind = TokenKind::Comma; break;
+        case '.': token.kind = TokenKind::Dot; break;
+        case '@': token.kind = TokenKind::At; break;
         case '+':
             token.kind = next('+') ? TokenKind::PlusPlus : next('=') ? TokenKind::PlusAssign : TokenKind::Plus;
             break;
@@ -255,8 +262,13 @@ std::vector<Token> tokenize(const std::string& source) {
         case '*': token.kind = next('=') ? TokenKind::StarAssign : TokenKind::Star; break;
         case '/': token.kind = next('=') ? TokenKind::SlashAssign : TokenKind::Slash; break;
         case '%': token.kind = next('=') ? TokenKind::PercentAssign : TokenKind::Percent; break;
+        case '^': token.kind = TokenKind::Caret; break;
+        case '~': token.kind = TokenKind::Tilde; break;
         case '<':
-            if (i + 1 < n && source[i + 1] == '=') {
+            if (i + 1 < n && source[i + 1] == '<') {
+                token.kind = TokenKind::ShiftLeft;
+                ++i;
+            } else if (i + 1 < n && source[i + 1] == '=') {
                 token.kind = TokenKind::LessEqual;
                 ++i;
             } else {
@@ -264,7 +276,10 @@ std::vector<Token> tokenize(const std::string& source) {
             }
             break;
         case '>':
-            if (i + 1 < n && source[i + 1] == '=') {
+            if (i + 1 < n && source[i + 1] == '>') {
+                token.kind = TokenKind::ShiftRight;
+                ++i;
+            } else if (i + 1 < n && source[i + 1] == '=') {
                 token.kind = TokenKind::GreaterEqual;
                 ++i;
             } else {

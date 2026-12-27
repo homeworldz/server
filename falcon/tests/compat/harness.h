@@ -6,9 +6,9 @@
 //
 // Its shape (Session, drain, post_event, check, expect, says) is that of the
 // semantics test in Ashley's Rookery scripting package, so her checks port
-// with their bodies unchanged. Where Falcon has no answer yet (state changes, a
-// memory limit) the harness reports nothing,
-// so the checks that need it fail rather than pass by default.
+// with their bodies unchanged. Where Falcon has no answer yet (a memory
+// limit) the harness reports nothing, so the checks that need it fail rather
+// than pass by default.
 
 #include "homeworldz/script/compiler.h"
 #include "homeworldz/script/lexer.h"
@@ -109,7 +109,7 @@ struct RuntimeError {
 
 struct TestHost {
     std::vector<std::string> said;
-    std::vector<std::string> transitions;  // "from>to"; Falcon has one state so far
+    std::vector<std::string> transitions;  // "from>to"
     std::vector<RuntimeError> errors;
     double clock = 100.0;
     double wall = 1700000000.0;  // 2023-11-14 22:13:20 UTC
@@ -159,7 +159,7 @@ class Script {
     // handler the script declares. An event the script has no handler for is
     // accepted and goes nowhere, as in a region.
     bool post_event(const std::string& name, std::vector<Value> args, std::string* why = nullptr) {
-        const auto* entry = program_->find_event(name);
+        const auto* entry = program_->find_event(name, vm_.state());
         if (!entry) return true;
         if (args.size() != entry->param_types.size()) {
             if (why) *why = name + " takes " + std::to_string(entry->param_types.size()) + " arguments";
@@ -193,7 +193,14 @@ class Script {
             queue_.pop_front();
             vm_.dispatch(event.name, event.args);
         }
-        switch (vm_.run(static_cast<std::uint64_t>(limits_.slice_interrupts))) {
+        const auto status = vm_.run(static_cast<std::uint64_t>(limits_.slice_interrupts));
+        // A state change drops the events queued for the state it left.
+        if (vm_.state_name() != state_) {
+            host_.transitions.push_back(state_ + ">" + vm_.state_name());
+            state_ = vm_.state_name();
+            queue_.clear();
+        }
+        switch (status) {
         case falcon::RunStatus::Yielded: return {RunStatus::Busy, 0.0};
         case falcon::RunStatus::Sleeping:
             asleep_ = true;
@@ -214,7 +221,7 @@ class Script {
         if (vm_.waiting()) vm_.resume(vm_.waiting_token(), std::move(result));
     }
 
-    std::string current_state() const { return "default"; }
+    std::string current_state() const { return vm_.state_name(); }
     bool stopped() const { return false; }
 
   private:
@@ -227,6 +234,7 @@ class Script {
     Limits limits_;
     falcon::VM vm_;
     std::deque<Event> queue_;
+    std::string state_ = "default";
     bool asleep_ = false;
     double wake_time_ = 0.0;
 };

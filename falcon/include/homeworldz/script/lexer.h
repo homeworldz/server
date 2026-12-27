@@ -47,6 +47,8 @@ enum class TokenKind : std::uint8_t {
     KwReturn,
     KwFor,
     KwDo,
+    KwState,
+    KwJump,
     KwPrint, // reserved in LSL's grammar, so it cannot name a variable
     LParen,
     RParen,
@@ -61,6 +63,12 @@ enum class TokenKind : std::uint8_t {
     Star,
     Slash,
     Percent,
+    Caret,      // ^
+    Tilde,      // ~
+    ShiftLeft,  // <<
+    ShiftRight, // >>
+    Dot,        // . between a vector or rotation and its member
+    At,         // @ before a label
     Less,
     Greater,
     LessEqual,    // <=

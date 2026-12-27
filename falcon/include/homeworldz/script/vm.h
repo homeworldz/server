@@ -89,9 +89,9 @@ public:
 
     void set_host(HostFunction host) { host_ = std::move(host); }
 
-    // Positions the VM at an event handler and seeds its parameters. Throws
-    // ScriptError if the event is unknown or the argument count/types do not
-    // match the handler. Globals are preserved; locals and the operand stack are
+    // Positions the VM at the current state's handler for an event and seeds
+    // its parameters. Throws ScriptError if that state has no such handler or
+    // the argument count/types do not match it. Globals are preserved; locals and the operand stack are
     // reset. Call run() afterward to execute.
     void dispatch(const std::string& event, const std::vector<Value>& args);
 
@@ -99,6 +99,16 @@ public:
     RunStatus run(std::uint64_t instruction_budget);
 
     bool finished() const { return finished_; }
+
+    // The state the script is in, as an index into the program's state names;
+    // 0 is `default`. `state x;` ends the event it is in, runs the old
+    // state's state_exit and then the new state's state_entry, all inside
+    // run(), and state() changes between the two. Whoever queues events for
+    // the script watches for that change and drops the ones queued before it.
+    std::int32_t state() const { return state_; }
+    const std::string& state_name() const;
+    // Whether the current state has a handler for an event.
+    bool handles(const std::string& event) const { return program_.find_event(event, state_) != nullptr; }
     const std::string& error() const { return error_; }
     // The source line the last runtime error was raised on, from 1; 0 when
     // the program carries no line for it.
@@ -122,8 +132,8 @@ public:
 
     // Compact, versioned binary capture of the full runtime state (this PoC's
     // slice of the crossing snapshot in SCRIPTING.md): ip, operand stack,
-    // locals, globals, the sleep left, the host call in progress, and the
-    // call frames. Bytecode
+    // locals, globals, the sleep left, the host call in progress, the
+    // call frames, and the state. Bytecode
     // is referenced by ABI version, not embedded.
     std::vector<std::uint8_t> snapshot() const;
 
@@ -133,6 +143,12 @@ public:
 
 private:
     void step();
+    // Starts a handler of the current state that takes no arguments; false
+    // when the state has none by that name.
+    bool begin(const char* event);
+    // The handler that was running is over: the script is idle, or the state
+    // change it asked for goes on.
+    void end_event();
 
     const Program& program_;
     HostFunction host_;
@@ -151,6 +167,10 @@ private:
     std::vector<Frame> frames_;
     std::vector<Value> globals_;
     bool finished_ = true;
+    std::int32_t state_ = 0;
+    // The state a `state x;` asked for while the old state's state_exit runs;
+    // -1 otherwise.
+    std::int32_t pending_state_ = -1;
     std::string error_;
     int error_line_ = 0;
     std::uint64_t total_ = 0;

@@ -1,25 +1,50 @@
+Halcyon: `state x;` in a function ends the event, then exit and entry
+Halcyon: a cast takes a prefix operator or another cast
+Halcyon: a function, a global and a state may share a name
+Halcyon: a runtime error in a moved function names its own line
 Halcyon: an error in a function that shares a global's name names it
+Halcyon: an error in a moved function is reported on its own line
+Halcyon: functions and globals after the states are visible everywhere
 Halcyon: the constants only its compiler defines
+INT_MIN / -1 is INT_MIN, INT_MIN % -1 is 0
+`state x;` ends the handler; events queued before the change are dropped
+a backward jump over a declaration runs the declaration again
 a function with 160 locals (spilled to a table) still runs
 a runaway loop is time-sliced: run() returns Busy every slice and keeps control
+a state change inside a user function ends the event
 a type error is reported with its LSL line
 binary operands right to left, arguments and list elements left to right (Mono)
+break-like and continue-like jumps
+changing to the current state acts as return
 comparisons and logic give 1 and 0, && and || without short circuit
 compound assignments, including integer *= float
+decimal literals up to 4294967295 wrap, as in Second Life
 float / 0.0 and integer % 0 raise Math Error (lines 10, 14); the script keeps running
 float casts: six decimals, Infinity, NaN
 float to integer truncates; out of range is INT_MIN
 float32 at stores, function boundaries and list insertion
 implicit string conversion is refused, as in Second Life and InWorldz
 integer * wraps exactly (Python: 123456789*1000 -> -1097262584)
+integer + wraps at 2^31
 integer / 0 raises Math Error at its LSL line (5) and ends the event
 integer division truncates toward zero
+jump backward makes a loop
+jump forward skips code
+jumps between nested loops and out of a function
 key and string convert both ways; key truthiness needs a valid non-null UUID
 list == compares lengths, != gives the length difference
 list to string concatenates each element's cast
+lists have value semantics
 llGetListEntryType keeps every element's type, key included
 llList2List and llDeleteSubList, with negative and inverted ranges
 llListFindList: types must match, an empty test is found at 0
 llListInsertList, llListReplaceList, llList2ListStrided
 recursion, globals with initializers
+rotations: v * r turns +X to +Y for 90 degrees about Z; composition, division
+shifts mask the count and keep the sign
+state change runs state_exit of the old state, then state_entry of the new one
+string to float, vector and rotation
 string to integer: decimal, hex, junk, saturation
+the host sees each state change
+unary minus wraps, ++ and -- pre and post
+vector operators: dot, cross, scale, member assignment

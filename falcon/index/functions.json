@@ -262,7 +262,7 @@
   "phlox_syscall": 174,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.AngleBetween"
  },
  {
@@ -546,7 +546,7 @@
   "phlox_syscall": 17,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Axes2Rot"
  },
  {
@@ -582,7 +582,7 @@
   "phlox_syscall": 169,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.AxisAngle2Rot"
  },
  {
@@ -1415,7 +1415,7 @@
   "phlox_syscall": 193,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DeleteSubList"
  },
  {
@@ -2115,7 +2115,7 @@
   "phlox_syscall": 244,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DumpList2String"
  },
  {
@@ -2268,7 +2268,7 @@
   "phlox_syscall": 16,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Euler2Rot"
  },
  {
@@ -4235,7 +4235,7 @@
   "phlox_syscall": 194,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetListEntryType"
  },
  {
@@ -4264,7 +4264,7 @@
   "phlox_syscall": 185,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetListLength"
  },
  {
@@ -7879,7 +7879,7 @@
   "phlox_syscall": 187,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2Float"
  },
  {
@@ -7914,7 +7914,7 @@
   "phlox_syscall": 186,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2Integer"
  },
  {
@@ -7984,7 +7984,7 @@
   "phlox_syscall": 189,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2Key"
  },
  {
@@ -8023,7 +8023,7 @@
   "phlox_syscall": 192,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2List"
  },
  {
@@ -8113,7 +8113,7 @@
   "phlox_syscall": 198,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2ListStrided"
  },
  {
@@ -8183,7 +8183,7 @@
   "phlox_syscall": 188,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2String"
  },
  {
@@ -8352,7 +8352,7 @@
   "phlox_syscall": 201,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListFindList"
  },
  {
@@ -8475,7 +8475,7 @@
   "phlox_syscall": 200,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListInsertList"
  },
  {
@@ -8552,7 +8552,7 @@
   "phlox_syscall": 293,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListReplaceList"
  },
  {
@@ -11349,7 +11349,7 @@
   "phlox_syscall": 171,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Rot2Angle"
  },
  {
@@ -11381,7 +11381,7 @@
   "phlox_syscall": 170,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Rot2Axis"
  },
  {
@@ -11411,7 +11411,7 @@
   "phlox_syscall": 15,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Rot2Euler"
  },
  {
@@ -11443,7 +11443,7 @@
   "phlox_syscall": 18,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Rot2Fwd"
  },
  {
@@ -11475,7 +11475,7 @@
   "phlox_syscall": 19,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Rot2Left"
  },
  {
@@ -11507,7 +11507,7 @@
   "phlox_syscall": 20,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Rot2Up"
  },
  {
@@ -11574,7 +11574,7 @@
   "phlox_syscall": 21,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RotBetween"
  },
  {
@@ -15615,7 +15615,7 @@
   "phlox_syscall": 14,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.VecDist"
  },
  {
@@ -15645,7 +15645,7 @@
   "phlox_syscall": 12,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.VecMag"
  },
  {
@@ -15675,7 +15675,7 @@
   "phlox_syscall": 13,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.VecNorm"
  },
  {

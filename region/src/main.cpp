@@ -18000,6 +18000,15 @@ int main(int argc, char* argv[]) {
             else ++iterator;
         }
         const auto script_tick = falcon.run_tick();
+        // A script in a new state may handle touches where it did not, or
+        // the other way about, and a viewer learns that from an update.
+        for (const auto& changed_object : script_tick.state_changed)
+            for (const auto& [entity_id, candidate] : scene.entities()) {
+                static_cast<void>(entity_id);
+                if (candidate.object_id != changed_object) continue;
+                broadcast_object_update(candidate, now);
+                break;
+            }
         for (const auto& key : script_animated_avatars) publish_avatar_animations(key, now);
         script_animated_avatars.clear();
         if (script_tick.trapped != 0) {

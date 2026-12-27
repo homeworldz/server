@@ -76,6 +76,7 @@ const std::unordered_set<std::string_view> implemented_functions = {
 // The events the region raises today.
 const std::unordered_set<std::string_view> implemented_events = {
     "state_entry",
+    "state_exit",
     "touch_start",
     "changed",
     "run_time_permissions",
@@ -190,11 +191,24 @@ public:
             for (const auto& function : script.functions) {
                 declare_function(function);
             }
+            // And every state, so `state x;` may name one written later. A
+            // state's name is its own kind of name: a global or a function
+            // may share it.
+            for (const auto& state : script.states) {
+                const Here position(*this, state);
+                if (states_.count(state.name) != 0) {
+                    throw ScriptError("state '" + state.name + "' already defined");
+                }
+                states_.emplace(state.name, static_cast<std::int32_t>(program_.state_names.size()));
+                program_.state_names.push_back(state.name);
+            }
             for (std::size_t i = 0; i < script.functions.size(); ++i) {
                 compile_function(script.functions[i], i);
             }
-            for (const auto& handler : script.events) {
-                compile_event(handler);
+            for (std::size_t i = 0; i < script.states.size(); ++i) {
+                for (const auto& handler : script.states[i].events) {
+                    compile_event(handler, static_cast<std::int32_t>(i));
+                }
             }
         } catch (const ScriptError& error) {
             // A semantic error is raised without a place; it belongs to the
@@ -284,7 +298,13 @@ private:
             return Value::make_float(lit->value);
         }
         if (const auto* lit = dynamic_cast<const ast::VectorLiteral*>(&expr)) {
-            const auto& p = lit->components;
+            std::vector<double> p;
+            for (const auto& component : lit->components) {
+                Type component_type = Type::Void;
+                const Value folded = fold_constant(*component, component_type);
+                if (!is_numeric(component_type)) throw ScriptError("a vector's components must be numbers");
+                p.push_back(component_type == Type::Integer ? static_cast<double>(folded.integer) : folded.number());
+            }
             if (p.size() == 4) {
                 type = Type::Rotation;
                 return Value::make_rotation(p[0], p[1], p[2], p[3]);
@@ -302,7 +322,7 @@ private:
             type = Type::List;
             return Value::make_list(std::move(items));
         }
-        if (const auto* ref = dynamic_cast<const ast::VarRef*>(&expr)) {
+        if (const auto* ref = dynamic_cast<const ast::VarRef*>(&expr); ref != nullptr && ref->member < 0) {
             // An earlier global, by the value it starts with.
             if (const auto global = globals_.find(ref->name); global != globals_.end()) {
                 type = global->second.type;
@@ -317,10 +337,15 @@ private:
             if (unary->op == ast::UnaryOp::Negate) {
                 Value inner = fold_constant(*unary->operand, type);
                 if (type == Type::Integer) {
-                    inner.integer = -inner.integer;
+                    inner.integer = static_cast<std::int32_t>(0u - static_cast<std::uint32_t>(inner.integer));
                     return inner;
                 }
                 if (type == Type::Float) return Value::make_float(-inner.number());
+                if (type == Type::Vector || type == Type::Rotation) {
+                    for (double& component : inner.components) component = -component;
+                    if (type == Type::Vector) inner.components[3] = 0.0;
+                    return inner;
+                }
             }
         }
         throw ScriptError("a global initializer must be a constant");
@@ -365,6 +390,8 @@ private:
         const Here position(*this, function);
         locals_.clear();
         local_count_ = 0;
+        labels_.clear();
+        jumps_.clear();
         in_function_ = true;
         result_ = function.result;
         const std::int32_t entry_ip = here();
@@ -380,6 +407,7 @@ private:
         } else if (!always_returns(*function.body)) {
             throw ScriptError("function '" + function.name + "' does not return a value on every path");
         }
+        resolve_jumps();
         FunctionEntry& entry = program_.functions[index];
         entry.entry_ip = entry_ip;
         entry.param_count = static_cast<std::int32_t>(function.params.size());
@@ -391,6 +419,7 @@ private:
     // is an if whose both branches do, or a block holding such a statement.
     static bool always_returns(const ast::Stmt& stmt) {
         if (dynamic_cast<const ast::Return*>(&stmt) != nullptr) return true;
+        if (dynamic_cast<const ast::StateChange*>(&stmt) != nullptr) return true;
         if (const auto* block = dynamic_cast<const ast::Block*>(&stmt)) {
             for (const auto& inner : block->statements) {
                 if (always_returns(*inner)) return true;
@@ -423,13 +452,13 @@ private:
         emit(Op::Return);
     }
 
-    void compile_event(const ast::EventHandler& handler) {
+    void compile_event(const ast::EventHandler& handler, std::int32_t state) {
         const Here position(*this, handler);
         const std::vector<Type>* signature = lookup_event(handler.name);
         if (signature == nullptr) {
             throw ScriptError("unsupported event '" + handler.name + "' in this PoC");
         }
-        if (program_.find_event(handler.name) != nullptr) {
+        if (program_.find_event(handler.name, state) != nullptr) {
             throw ScriptError("duplicate event handler '" + handler.name + "'");
         }
         if (handler.params.size() != signature->size()) {
@@ -438,8 +467,11 @@ private:
 
         locals_.clear();
         local_count_ = 0;
+        labels_.clear();
+        jumps_.clear();
         EventEntry entry;
         entry.name = handler.name;
+        entry.state = state;
         entry.entry_ip = here();
         for (std::size_t i = 0; i < handler.params.size(); ++i) {
             const ast::Param& param = handler.params[i];
@@ -453,6 +485,7 @@ private:
         }
         compile_block(*handler.body);
         emit(Op::Halt);
+        resolve_jumps();
         entry.local_count = local_count_;
         program_.events.push_back(std::move(entry));
     }
@@ -543,9 +576,33 @@ private:
             compile_if(*branch);
         } else if (const auto* ret = dynamic_cast<const ast::Return*>(&stmt)) {
             compile_return(*ret);
+        } else if (const auto* label = dynamic_cast<const ast::Label*>(&stmt)) {
+            if (!labels_.emplace(label->name, here()).second) {
+                throw ScriptError("label '" + label->name + "' already defined");
+            }
+        } else if (const auto* jump = dynamic_cast<const ast::Jump*>(&stmt)) {
+            jumps_.push_back({jump->name, emit(Op::Jump, 0), line_, column_});
+        } else if (const auto* change = dynamic_cast<const ast::StateChange*>(&stmt)) {
+            const auto found = states_.find(change->name);
+            if (found == states_.end()) throw ScriptError("no state named '" + change->name + "'");
+            emit(Op::State, found->second);
         } else {
             throw ScriptError("internal: unknown statement");
         }
+    }
+
+    // Points each `jump` of the function or handler just compiled at its
+    // label. A label is known anywhere in the body it is written in.
+    void resolve_jumps() {
+        for (const PendingJump& jump : jumps_) {
+            const auto label = labels_.find(jump.name);
+            if (label == labels_.end()) {
+                throw ScriptError("no label named '" + jump.name + "'", jump.line, jump.column);
+            }
+            patch_target(jump.at, label->second);
+        }
+        jumps_.clear();
+        labels_.clear();
     }
 
     void compile_var_decl(const ast::VarDecl& decl) {
@@ -585,6 +642,7 @@ private:
     // value stays on the stack as the value of the expression.
     Type compile_assign(const ast::Assign& assign, bool keep) {
         const Symbol symbol = resolve(assign.name);
+        if (assign.member >= 0) return compile_member_assign(assign, symbol, keep);
         Type value_type = compile_expression(*assign.value);
         if (assign.compound) {
             emit_load(symbol);
@@ -602,6 +660,36 @@ private:
         if (keep) emit(Op::Dup);
         emit_store(symbol);
         return symbol.type;
+    }
+
+    // Which member of a vector or rotation a name's `.x` is, checked.
+    static void require_member(const Symbol& symbol, const std::string& name, int member) {
+        const int count = symbol.type == Type::Vector ? 3 : symbol.type == Type::Rotation ? 4 : 0;
+        if (count == 0) {
+            throw ScriptError("'" + name + "' is a " + type_name(symbol.type) + " and has no members");
+        }
+        if (member >= count) throw ScriptError("a vector has no member s");
+    }
+
+    // `v.x = e` and `v.x += e`: the member is a float, and the variable is
+    // stored whole with that member replaced.
+    Type compile_member_assign(const ast::Assign& assign, const Symbol& symbol, bool keep) {
+        require_member(symbol, assign.name, assign.member);
+        Type value_type = compile_expression(*assign.value);
+        if (assign.compound) {
+            emit_load(symbol);
+            emit(Op::LoadMember, assign.member);
+            value_type = emit_binary(assign.op, Type::Float, value_type);
+        }
+        if (!convert(Type::Float, value_type)) {
+            throw ScriptError("cannot assign " + std::string(type_name(value_type)) + " to a member of '" +
+                              assign.name + "'");
+        }
+        if (keep) emit(Op::Dup);
+        emit_load(symbol);
+        emit(Op::StoreMember, assign.member);
+        emit_store(symbol);
+        return Type::Float;
     }
 
     // ++x and x++ and their opposites, on an integer or a float.
@@ -672,6 +760,11 @@ private:
             // True when it has elements: its length less an empty list's.
             emit(Op::PushConst, add_constant(Value::make_list({})));
             emit(Op::NotEqualList);
+        } else if (type == Type::Vector || type == Type::Rotation) {
+            // True when it is not ZERO_VECTOR, or not ZERO_ROTATION.
+            emit(Op::PushConst, default_constant(type));
+            emit(Op::VecEqual);
+            emit(Op::NotInt);
         } else {
             require_integer(type, context);
         }
@@ -709,16 +802,29 @@ private:
         }
         if (const auto* lit = dynamic_cast<const ast::VectorLiteral*>(&expr)) {
             // Component count already checked by the parser; three is a vector
-            // and four a rotation, and there is no third possibility.
-            const auto& parts = lit->components;
-            if (parts.size() == 4) {
-                emit(Op::PushConst, add_constant(
-                    Value::make_rotation(parts[0], parts[1], parts[2], parts[3])));
-                return Type::Rotation;
+            // and four a rotation, and there is no third possibility. One
+            // written all in numbers is a constant; any other is built.
+            const bool rotation = lit->components.size() == 4;
+            std::vector<double> parts;
+            for (const auto& component : lit->components) {
+                const auto number = literal_number(*component);
+                if (!number) break;
+                parts.push_back(*number);
             }
-            emit(Op::PushConst, add_constant(
-                Value::make_vector(parts[0], parts[1], parts[2])));
-            return Type::Vector;
+            if (parts.size() == lit->components.size()) {
+                emit(Op::PushConst, add_constant(rotation ? Value::make_rotation(parts[0], parts[1], parts[2], parts[3])
+                                                          : Value::make_vector(parts[0], parts[1], parts[2])));
+                return rotation ? Type::Rotation : Type::Vector;
+            }
+            for (const auto& component : lit->components) {
+                const Type component_type = compile_expression(*component);
+                if (!is_numeric(component_type)) {
+                    throw ScriptError(std::string("a ") + (rotation ? "rotation" : "vector") +
+                                      "'s components must be numbers, and this is a " + type_name(component_type));
+                }
+            }
+            emit(Op::MakeVec, static_cast<std::int32_t>(lit->components.size()));
+            return rotation ? Type::Rotation : Type::Vector;
         }
         if (const auto* lit = dynamic_cast<const ast::ListLiteral*>(&expr)) {
             for (const auto& element : lit->elements) {
@@ -740,6 +846,11 @@ private:
             }
             const Symbol symbol = resolve(ref->name);
             emit_load(symbol);
+            if (ref->member >= 0) {
+                require_member(symbol, ref->name, ref->member);
+                emit(Op::LoadMember, ref->member);
+                return Type::Float;
+            }
             return symbol.type;
         }
         if (const auto* unary = dynamic_cast<const ast::Unary*>(&expr)) {
@@ -749,9 +860,18 @@ private:
                 return Type::Integer;
             }
             const Type operand = compile_expression(*unary->operand);
+            if (unary->op == ast::UnaryOp::BitNot) {
+                require_integer(operand, "operand of '~'");
+                emit(Op::BitNot);
+                return Type::Integer;
+            }
             if (operand == Type::Float) {
                 emit(Op::NegFloat);
                 return Type::Float;
+            }
+            if (operand == Type::Vector || operand == Type::Rotation) {
+                emit(Op::VecNeg);
+                return operand;
             }
             require_integer(operand, "operand of unary '-'");
             emit(Op::NegInt);
@@ -799,6 +919,11 @@ private:
             // Any single value becomes a list of one.
             known = operand != Type::Void;
             if (known && operand != Type::List) emit(Op::MakeList, 1);
+            break;
+        case Type::Vector:
+        case Type::Rotation:
+            known = operand == cast.target || operand == Type::String;
+            if (operand == Type::String) emit(cast.target == Type::Vector ? Op::CastStrToVec : Op::CastStrToRot);
             break;
         case Type::Integer:
             known = operand == Type::Integer || operand == Type::Float || operand == Type::String;
@@ -877,6 +1002,9 @@ private:
     // The operator itself, for operands already on the stack, the right one
     // under the left. A compound assignment arrives here too.
     Type emit_binary(ast::BinaryOp op, Type lhs, Type rhs) {
+        if (lhs == Type::Vector || lhs == Type::Rotation || rhs == Type::Vector || rhs == Type::Rotation) {
+            if (const auto result = emit_vector_binary(op, lhs, rhs)) return *result;
+        }
         switch (op) {
         case ast::BinaryOp::Add:
             // A list takes anything added to either end of it.
@@ -940,6 +1068,16 @@ private:
             require_two_integers(lhs, rhs, "|");
             emit(Op::BitOr);
             return Type::Integer;
+        case ast::BinaryOp::BitXor:
+            require_two_integers(lhs, rhs, "^");
+            emit(Op::BitXor);
+            return Type::Integer;
+        case ast::BinaryOp::ShiftLeft:
+        case ast::BinaryOp::ShiftRight:
+            require_two_integers(lhs, rhs, op == ast::BinaryOp::ShiftLeft ? "<<" : ">>");
+            emit(Op::Swap);
+            emit(op == ast::BinaryOp::ShiftLeft ? Op::ShiftLeft : Op::ShiftRight);
+            return Type::Integer;
         case ast::BinaryOp::And:
             require_two_integers(lhs, rhs, "&&");
             emit(Op::LogicalAnd);
@@ -950,6 +1088,67 @@ private:
             return Type::Integer;
         }
         throw ScriptError("internal: unknown binary operator");
+    }
+
+    // An operator with a vector or a rotation for an operand, the right one
+    // under the left on the stack as ever. Nothing when LSL has no such
+    // operator for the pair, and a list or a string takes what it is given.
+    std::optional<Type> emit_vector_binary(ast::BinaryOp op, Type lhs, Type rhs) {
+        const bool both_vectors = lhs == Type::Vector && rhs == Type::Vector;
+        const bool both_rotations = lhs == Type::Rotation && rhs == Type::Rotation;
+        const auto ordered = [this](Op code, Type result) {
+            emit(Op::Swap);
+            emit(code);
+            return result;
+        };
+        switch (op) {
+        case ast::BinaryOp::Add:
+            if (both_vectors || both_rotations) return ordered(Op::VecAdd, lhs);
+            if (lhs == Type::List || rhs == Type::List) return std::nullopt;
+            break;
+        case ast::BinaryOp::Sub:
+            if (both_vectors || both_rotations) return ordered(Op::VecSub, lhs);
+            break;
+        case ast::BinaryOp::Mul:
+            if (both_vectors) return ordered(Op::VecDot, Type::Float);
+            if (both_rotations) return ordered(Op::RotMul, Type::Rotation);
+            if (lhs == Type::Vector && rhs == Type::Rotation) return ordered(Op::VecRotate, Type::Vector);
+            if ((lhs == Type::Vector && is_numeric(rhs)) || (is_numeric(lhs) && rhs == Type::Vector)) {
+                emit(Op::VecScale);
+                return Type::Vector;
+            }
+            break;
+        case ast::BinaryOp::Div:
+            if (both_rotations) return ordered(Op::RotDiv, Type::Rotation);
+            if (lhs == Type::Vector && rhs == Type::Rotation) return ordered(Op::VecUnrotate, Type::Vector);
+            if (lhs == Type::Vector && is_numeric(rhs)) return ordered(Op::VecDivNum, Type::Vector);
+            break;
+        case ast::BinaryOp::Mod:
+            if (both_vectors) return ordered(Op::VecCross, Type::Vector);
+            break;
+        case ast::BinaryOp::Equal:
+        case ast::BinaryOp::NotEqual:
+            if (both_vectors || both_rotations) {
+                emit(Op::VecEqual);
+                if (op == ast::BinaryOp::NotEqual) emit(Op::NotInt);
+                return Type::Integer;
+            }
+            break;
+        default:
+            break;
+        }
+        throw ScriptError(std::string("no such operator between ") + type_name(lhs) + " and " + type_name(rhs));
+    }
+
+    // A number written out, with or without a minus sign: what a vector
+    // literal's component is when the literal is a constant.
+    static std::optional<double> literal_number(const ast::Expr& expr) {
+        if (const auto* lit = dynamic_cast<const ast::IntLiteral*>(&expr)) return static_cast<double>(lit->value);
+        if (const auto* lit = dynamic_cast<const ast::FloatLiteral*>(&expr)) return lit->value;
+        if (const auto* unary = dynamic_cast<const ast::Unary*>(&expr); unary && unary->op == ast::UnaryOp::Negate) {
+            if (const auto inner = literal_number(*unary->operand)) return -*inner;
+        }
+        return std::nullopt;
     }
 
     Type compile_call(const ast::Call& call) {
@@ -1014,7 +1213,17 @@ private:
         }
     }
 
+    struct PendingJump {
+        std::string name;
+        std::int32_t at;
+        int line;
+        int column;
+    };
+
     Program program_;
+    std::unordered_map<std::string, std::int32_t> states_;
+    std::unordered_map<std::string, std::int32_t> labels_;
+    std::vector<PendingJump> jumps_;
     std::unordered_map<std::string, Symbol> globals_;
     // Functions have a namespace of their own: one may share a global's name.
     std::unordered_map<std::string, FunctionSignature> functions_;

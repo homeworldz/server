@@ -7,23 +7,27 @@ namespace {
 
 // Binding powers for the Pratt expression parser. Higher binds tighter, in C's
 // order, which is the order LSL documents.
+constexpr int kAdditive = 9;
 int binary_precedence(TokenKind kind) {
     switch (kind) {
     case TokenKind::PipePipe: return 1;
     case TokenKind::AmpAmp: return 2;
     case TokenKind::Pipe: return 3;
-    case TokenKind::Amp: return 4;
+    case TokenKind::Caret: return 4;
+    case TokenKind::Amp: return 5;
     case TokenKind::EqualEqual:
-    case TokenKind::BangEqual: return 5;
+    case TokenKind::BangEqual: return 6;
     case TokenKind::Less:
     case TokenKind::Greater:
     case TokenKind::LessEqual:
-    case TokenKind::GreaterEqual: return 6;
+    case TokenKind::GreaterEqual: return 7;
+    case TokenKind::ShiftLeft:
+    case TokenKind::ShiftRight: return 8;
     case TokenKind::Plus:
-    case TokenKind::Minus: return 7;
+    case TokenKind::Minus: return kAdditive;
     case TokenKind::Star:
     case TokenKind::Slash:
-    case TokenKind::Percent: return 8;
+    case TokenKind::Percent: return 10;
     default: return -1;
     }
 }
@@ -43,6 +47,9 @@ ast::BinaryOp binary_op_of(TokenKind kind) {
     case TokenKind::BangEqual: return ast::BinaryOp::NotEqual;
     case TokenKind::Amp: return ast::BinaryOp::BitAnd;
     case TokenKind::Pipe: return ast::BinaryOp::BitOr;
+    case TokenKind::Caret: return ast::BinaryOp::BitXor;
+    case TokenKind::ShiftLeft: return ast::BinaryOp::ShiftLeft;
+    case TokenKind::ShiftRight: return ast::BinaryOp::ShiftRight;
     case TokenKind::AmpAmp: return ast::BinaryOp::And;
     case TokenKind::PipePipe: return ast::BinaryOp::Or;
     default: throw ScriptError("internal: not a binary operator");
@@ -78,29 +85,29 @@ public:
 
     ast::Script parse_script() {
         ast::Script script;
-        // Global variables and functions precede the state. A function is a
-        // name followed by '(', with or without a type before it.
-        for (;;) {
+        // Globals, functions and states in any order, but for `default` being
+        // the first state. A function is a name followed by '(', with or
+        // without a type before it.
+        while (!check(TokenKind::End)) {
             const bool typed = is_type_keyword(peek().kind);
             const std::size_t name = typed ? 1 : 0;
             if (peek(name).kind == TokenKind::Identifier && peek(name + 1).kind == TokenKind::LParen) {
                 script.functions.push_back(parse_function());
             } else if (typed) {
                 script.globals.push_back(parse_global());
+            } else if (check(TokenKind::KwDefault)) {
+                if (!script.states.empty()) fail("the default state is already defined");
+                script.states.push_back(parse_state());
+            } else if (check(TokenKind::KwState)) {
+                if (script.states.empty()) fail("the default state must come before any other");
+                script.states.push_back(parse_state());
+            } else if (script.states.empty()) {
+                fail("expected a global, a function or 'default'");
             } else {
-                break;
+                fail("unexpected trailing tokens after default state");
             }
         }
-        expect(TokenKind::KwDefault, "expected a global, a function or 'default'");
-        expect(TokenKind::LBrace, "expected '{' after 'default'");
-        while (!check(TokenKind::RBrace) && !check(TokenKind::End)) {
-            script.events.push_back(parse_event_handler());
-        }
-        expect(TokenKind::RBrace, "expected '}' to close default state");
-        expect(TokenKind::End, "unexpected trailing tokens after default state");
-        if (script.events.empty()) {
-            fail("the default state has no event handlers");
-        }
+        if (script.states.empty()) fail("expected a global, a function or 'default'");
         return script;
     }
 
@@ -186,6 +193,32 @@ private:
         }
         expect(TokenKind::RParen, "expected ')' after parameters");
         return params;
+    }
+
+    // `default { ... }` or `state name { ... }`.
+    ast::State parse_state() {
+        ast::State state;
+        state.line = peek().line;
+        state.column = peek().column;
+        if (match(TokenKind::KwDefault)) {
+            state.name = "default";
+        } else {
+            advance(); // state
+            state.name = expect(TokenKind::Identifier, "expected a state name").text;
+        }
+        expect(TokenKind::LBrace, state.name == "default" ? "expected '{' after 'default'"
+                                                          : "expected '{' after the state's name");
+        while (!check(TokenKind::RBrace) && !check(TokenKind::End)) {
+            state.events.push_back(parse_event_handler());
+        }
+        if (state.events.empty()) {
+            fail("the " + (state.name == "default" ? std::string("default state")
+                                                   : "state '" + state.name + "'") +
+                 " has no event handlers");
+        }
+        expect(TokenKind::RBrace, state.name == "default" ? "expected '}' to close default state"
+                                                          : "expected '}' to close the state");
+        return state;
     }
 
     ast::EventHandler parse_event_handler() {
@@ -281,6 +314,28 @@ private:
         if (check(TokenKind::KwFor)) {
             return parse_for();
         }
+        if (check(TokenKind::At)) {
+            auto node = make<ast::Label>(advance());
+            node->name = expect(TokenKind::Identifier, "expected a label's name after '@'").text;
+            expect(TokenKind::Semicolon, "expected ';' after a label");
+            return node;
+        }
+        if (check(TokenKind::KwJump)) {
+            auto node = make<ast::Jump>(advance());
+            node->name = expect(TokenKind::Identifier, "expected a label's name after 'jump'").text;
+            expect(TokenKind::Semicolon, "expected ';' after jump");
+            return node;
+        }
+        if (check(TokenKind::KwState)) {
+            auto node = make<ast::StateChange>(advance());
+            if (match(TokenKind::KwDefault)) {
+                node->name = "default";
+            } else {
+                node->name = expect(TokenKind::Identifier, "expected a state's name after 'state'").text;
+            }
+            expect(TokenKind::Semicolon, "expected ';' after the state's name");
+            return node;
+        }
         if (check(TokenKind::KwDo)) {
             auto node = make<ast::DoWhile>(advance()); // do
             node->body = parse_body();
@@ -365,6 +420,7 @@ private:
             assign->line = target->line;
             assign->column = target->column;
             assign->name = target->name;
+            assign->member = target->member;
             const TokenKind op = advance().kind;
             assign->compound = op != TokenKind::Assign;
             assign->op = assignment_op(op);
@@ -395,6 +451,7 @@ private:
         if (check(TokenKind::LParen) &&
             (peek(1).kind == TokenKind::KwInteger || peek(1).kind == TokenKind::KwFloat ||
              peek(1).kind == TokenKind::KwString || peek(1).kind == TokenKind::KwKey ||
+             peek(1).kind == TokenKind::KwVector || peek(1).kind == TokenKind::KwRotation ||
              peek(1).kind == TokenKind::KwList) &&
             peek(2).kind == TokenKind::RParen) {
             const Token& open = advance(); // (
@@ -412,10 +469,12 @@ private:
             node->name = expect(TokenKind::Identifier, "expected a variable after ++ or --").text;
             return node;
         }
-        if (check(TokenKind::Minus) || check(TokenKind::Bang)) {
+        if (check(TokenKind::Minus) || check(TokenKind::Bang) || check(TokenKind::Tilde)) {
             auto unary = make<ast::Unary>(peek());
-            unary->op = advance().kind == TokenKind::Minus ? ast::UnaryOp::Negate
-                                                           : ast::UnaryOp::Not;
+            const TokenKind op = advance().kind;
+            unary->op = op == TokenKind::Minus ? ast::UnaryOp::Negate
+                        : op == TokenKind::Bang ? ast::UnaryOp::Not
+                                                : ast::UnaryOp::BitNot;
             unary->operand = parse_unary();
             holds(*unary, *unary->operand);
             return unary;
@@ -423,17 +482,11 @@ private:
         return parse_primary();
     }
 
-    // A numeric component of a vector or rotation literal, with an optional
-    // sign. Integers are accepted and widened, because <0, 0, 1> is how anyone
-    // writes an axis and refusing it would be pedantry.
-    double parse_vector_component() {
-        double sign = 1.0;
-        if (match(TokenKind::Minus)) sign = -1.0;
-        else static_cast<void>(match(TokenKind::Plus));
-        if (check(TokenKind::FloatLiteral)) return sign * advance().number;
-        if (check(TokenKind::IntLiteral))
-            return sign * static_cast<double>(advance().integer);
-        fail("expected a number inside a vector or rotation literal");
+    // One component of a vector or rotation literal: an expression read above
+    // the comparisons (see ast::VectorLiteral), with a leading '+' allowed.
+    ast::ExprPtr parse_vector_component() {
+        static_cast<void>(match(TokenKind::Plus));
+        return parse_expression(kAdditive);
     }
 
     ast::ExprPtr parse_primary() {
@@ -450,6 +503,7 @@ private:
             if (node->components.size() != 3 && node->components.size() != 4)
                 throw ScriptError("a vector takes 3 components and a rotation 4", node->line,
                                   node->column);
+            for (const auto& component : node->components) holds(*node, *component);
             return node;
         }
         if (check(TokenKind::LBracket)) {
@@ -504,6 +558,14 @@ private:
             }
             auto ref = make<ast::VarRef>(identifier);
             ref->name = std::move(name);
+            if (match(TokenKind::Dot)) {
+                const std::string member = expect(TokenKind::Identifier, "expected x, y, z or s after '.'").text;
+                ref->member = member == "x" ? 0 : member == "y" ? 1 : member == "z" ? 2 : member == "s" ? 3 : -1;
+                if (ref->member < 0) {
+                    throw ScriptError("'" + member + "' is not a member: a vector has x, y and z, and a rotation s as well",
+                                      ref->line, ref->column);
+                }
+            }
             return ref;
         }
         if (match(TokenKind::LParen)) {

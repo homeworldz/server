@@ -577,5 +577,45 @@ int main() {
         for (int tick = 0; tick < 4; ++tick) wearing.run_tick();
         assert((said == Texts{"rezzed 0", "off 1"}));
     }
+    // A state change: state_exit, then the new state's state_entry; the touch
+    // queued behind the one that changed state is dropped; the object stops
+    // taking touches because the new state has no handler for them; and the
+    // state travels with the script.
+    {
+        using Texts = std::vector<std::string>;
+        Texts said;
+        const auto sink = [&said](homeworldz::script::FalconHostMessage message) {
+            said.push_back(message.text);
+        };
+        const std::string source =
+            "default { touch_start(integer n) { llOwnerSay(\"touched\"); state two; }\n"
+            " state_exit() { llOwnerSay(\"exit\"); } }\n"
+            "state two { state_entry() { llOwnerSay(\"entry\"); } timer() { } }\n";
+        FalconRuntime runtime(sink);
+        assert(runtime.rez({"asset", "item", "object", "owner"}, source, true, {}).compiled);
+        assert(runtime.object_script_status("object").handles_touch);
+        assert(runtime.dispatch_event("object", "touch_start",
+                                      {homeworldz::script::Value::make_integer(1)}) == 1);
+        assert(runtime.dispatch_event("object", "touch_start",
+                                      {homeworldz::script::Value::make_integer(1)}) == 1);
+        std::size_t changes = 0;
+        for (int tick = 0; tick < 6; ++tick) {
+            for (const auto& changed : runtime.run_tick().state_changed) {
+                assert(changed == "object");
+                ++changes;
+            }
+        }
+        assert((said == Texts{"touched", "exit", "entry"}));
+        assert(changes == 1);
+        assert(!runtime.object_script_status("object").handles_touch);
+        assert(runtime.dispatch_event("object", "touch_start",
+                                      {homeworldz::script::Value::make_integer(1)}) == 0);
+        const auto state = runtime.capture("object", "item");
+        FalconRuntime elsewhere(sink);
+        assert(elsewhere.rez({"asset", "item", "object", "owner"}, source, true, state).restored);
+        assert(!elsewhere.object_script_status("object").handles_touch);
+        for (int tick = 0; tick < 3; ++tick) elsewhere.run_tick();
+        assert((said == Texts{"touched", "exit", "entry"}));
+    }
     return 0;
 }

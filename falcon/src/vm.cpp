@@ -22,8 +22,8 @@ struct VmFault : std::runtime_error {
 
 // v3 records vectors and rotations as themselves; v2 wrote them as integers.
 // v4 adds floats, the sleep left, and the host call in progress.
-// v5 adds keys and lists. v6 adds call frames.
-constexpr std::uint16_t kSnapshotVersion = 6;
+// v5 adds keys and lists. v6 adds call frames. v7 adds the state.
+constexpr std::uint16_t kSnapshotVersion = 7;
 // How deep calls may nest. Recursion with no end stops here, with the error
 // Second Life gives a script that runs out of memory that way.
 constexpr std::size_t kMaxCallDepth = 1024;
@@ -206,8 +206,37 @@ private:
 
 VM::VM(const Program& program) : program_(program), globals_(program.global_defaults) {}
 
+const std::string& VM::state_name() const {
+    static const std::string unnamed = "default";
+    const auto index = static_cast<std::size_t>(state_);
+    return index < program_.state_names.size() ? program_.state_names[index] : unnamed;
+}
+
+bool VM::begin(const char* event) {
+    const EventEntry* entry = program_.find_event(event, state_);
+    if (entry == nullptr || !entry->param_types.empty()) return false;
+    locals_.assign(static_cast<std::size_t>(entry->local_count), Value::make_integer(0));
+    stack_.clear();
+    frames_.clear();
+    base_ = 0;
+    ip_ = static_cast<std::size_t>(entry->entry_ip);
+    finished_ = false;
+    return true;
+}
+
+void VM::end_event() {
+    frames_.clear();
+    if (pending_state_ < 0) {
+        finished_ = true;
+        return;
+    }
+    state_ = pending_state_;
+    pending_state_ = -1;
+    if (!begin("state_entry")) finished_ = true;
+}
+
 void VM::dispatch(const std::string& event, const std::vector<Value>& args) {
-    const EventEntry* entry = program_.find_event(event);
+    const EventEntry* entry = program_.find_event(event, state_);
     if (entry == nullptr) {
         throw ScriptError("no such event handler '" + event + "'");
     }
@@ -248,6 +277,11 @@ RunStatus VM::run(std::uint64_t instruction_budget) {
         // step() has moved past the instruction that faulted.
         error_line_ = ip_ > 0 && ip_ - 1 < program_.lines.size() ? program_.lines[ip_ - 1] : 0;
         finished_ = true;
+        // A fault in state_exit does not undo the change that was under way.
+        if (pending_state_ >= 0) {
+            state_ = pending_state_;
+            pending_state_ = -1;
+        }
         return RunStatus::Error;
     }
     if (waiting_) return RunStatus::Waiting;
@@ -309,6 +343,19 @@ void VM::step() {
             throw VmFault("expected a string on the stack");
         }
         return std::move(v.str);
+    };
+    // A vector or a rotation.
+    const auto pop_vec = [&pop]() -> Value {
+        Value v = pop();
+        if (v.type != Type::Vector && v.type != Type::Rotation) {
+            throw VmFault("expected a vector or rotation on the stack");
+        }
+        return v;
+    };
+    const auto pop_typed = [&pop](Type type, const char* what) -> Value {
+        Value v = pop();
+        if (v.type != type) throw VmFault(std::string("expected a ") + what + " on the stack");
+        return v;
     };
     const auto pop_list = [&pop]() -> Value {
         Value v = pop();
@@ -595,7 +642,7 @@ void VM::step() {
     case Op::Return: {
         // Outside any function this is an event handler's `return;`.
         if (frames_.empty()) {
-            finished_ = true;
+            end_event();
             break;
         }
         locals_.resize(base_);
@@ -613,8 +660,146 @@ void VM::step() {
         break;
     }
     case Op::Halt:
-        finished_ = true;
+        end_event();
         break;
+    case Op::State: {
+        if (instr.a < 0 || static_cast<std::size_t>(instr.a) >= program_.state_names.size()) {
+            throw VmFault("state index out of range");
+        }
+        // The state it is already in, or one asked for from state_exit while
+        // a change is under way: the event simply ends.
+        if (pending_state_ >= 0 || instr.a == state_) {
+            end_event();
+            break;
+        }
+        pending_state_ = instr.a;
+        if (!begin("state_exit")) end_event();
+        break;
+    }
+    case Op::MakeVec: {
+        if (instr.a != 3 && instr.a != 4) throw VmFault("a vector has 3 components and a rotation 4");
+        std::array<double, 4> parts{};
+        for (std::int32_t i = instr.a - 1; i >= 0; --i) parts[static_cast<std::size_t>(i)] = pop_number();
+        stack_.push_back(instr.a == 3 ? Value::make_vector(parts[0], parts[1], parts[2])
+                                      : Value::make_rotation(parts[0], parts[1], parts[2], parts[3]));
+        break;
+    }
+    case Op::VecAdd:
+    case Op::VecSub: {
+        const Value b = pop_vec();
+        Value a = pop_vec();
+        if (a.type != b.type) throw VmFault("expected two vectors or two rotations on the stack");
+        const double sign = instr.op == Op::VecAdd ? 1.0 : -1.0;
+        const std::size_t count = a.type == Type::Vector ? 3 : 4;
+        for (std::size_t i = 0; i < count; ++i) {
+            a.components[i] = Value::single(a.components[i] + sign * b.components[i]);
+        }
+        stack_.push_back(std::move(a));
+        break;
+    }
+    case Op::VecNeg: {
+        Value a = pop_vec();
+        const std::size_t count = a.type == Type::Vector ? 3 : 4;
+        for (std::size_t i = 0; i < count; ++i) a.components[i] = -a.components[i];
+        stack_.push_back(std::move(a));
+        break;
+    }
+    case Op::VecScale: {
+        Value first = pop();
+        Value second = pop();
+        if (first.type != Type::Vector) std::swap(first, second);
+        if (first.type != Type::Vector) throw VmFault("expected a vector on the stack");
+        stack_.push_back(std::move(second));
+        const double by = pop_number();
+        stack_.push_back(Value::make_vector(first.components[0] * by, first.components[1] * by,
+                                            first.components[2] * by));
+        break;
+    }
+    case Op::VecDivNum: {
+        const double by = pop_number();
+        const Value a = pop_typed(Type::Vector, "vector");
+        if (by == 0.0) throw VmFault("Math Error");
+        stack_.push_back(Value::make_vector(a.components[0] / by, a.components[1] / by, a.components[2] / by));
+        break;
+    }
+    case Op::VecDot: {
+        const Value b = pop_typed(Type::Vector, "vector");
+        const Value a = pop_typed(Type::Vector, "vector");
+        stack_.push_back(Value::make_float(a.components[0] * b.components[0] + a.components[1] * b.components[1] +
+                                           a.components[2] * b.components[2]));
+        break;
+    }
+    case Op::VecCross: {
+        const Value b = pop_typed(Type::Vector, "vector");
+        const Value a = pop_typed(Type::Vector, "vector");
+        stack_.push_back(Value::make_vector(a.components[1] * b.components[2] - a.components[2] * b.components[1],
+                                            a.components[2] * b.components[0] - a.components[0] * b.components[2],
+                                            a.components[0] * b.components[1] - a.components[1] * b.components[0]));
+        break;
+    }
+    case Op::VecRotate:
+    case Op::VecUnrotate: {
+        const Value b = pop_typed(Type::Rotation, "rotation");
+        const Value a = pop_typed(Type::Vector, "vector");
+        stack_.push_back(rotate_vector(a, instr.op == Op::VecRotate ? b : conjugate(b)));
+        break;
+    }
+    case Op::RotMul:
+    case Op::RotDiv: {
+        const Value b = pop_typed(Type::Rotation, "rotation");
+        const Value a = pop_typed(Type::Rotation, "rotation");
+        stack_.push_back(multiply_rotations(a, instr.op == Op::RotMul ? b : conjugate(b)));
+        break;
+    }
+    case Op::VecEqual: {
+        const Value b = pop_vec();
+        const Value a = pop_vec();
+        stack_.push_back(Value::make_integer(a.type == b.type && a.components == b.components ? 1 : 0));
+        break;
+    }
+    case Op::LoadMember: {
+        const Value a = pop_vec();
+        if (instr.a < 0 || instr.a >= (a.type == Type::Vector ? 3 : 4)) throw VmFault("no such member");
+        stack_.push_back(Value::make_float(a.components[static_cast<std::size_t>(instr.a)]));
+        break;
+    }
+    case Op::StoreMember: {
+        Value a = pop_vec();
+        if (instr.a < 0 || instr.a >= (a.type == Type::Vector ? 3 : 4)) throw VmFault("no such member");
+        a.components[static_cast<std::size_t>(instr.a)] = static_cast<double>(pop_number());
+        stack_.push_back(std::move(a));
+        break;
+    }
+    case Op::CastStrToVec:
+        stack_.push_back(string_to_vector(pop_string()));
+        break;
+    case Op::CastStrToRot:
+        stack_.push_back(string_to_rotation(pop_string()));
+        break;
+    case Op::BitXor: {
+        std::int32_t b = pop_int();
+        std::int32_t a = pop_int();
+        stack_.push_back(Value::make_integer(a ^ b));
+        break;
+    }
+    case Op::BitNot:
+        stack_.push_back(Value::make_integer(~pop_int()));
+        break;
+    case Op::ShiftLeft: {
+        // The count is taken from its low five bits, as Mono takes it.
+        const auto b = static_cast<std::uint32_t>(pop_int()) & 31u;
+        const auto a = static_cast<std::uint32_t>(pop_int());
+        stack_.push_back(Value::make_integer(static_cast<std::int32_t>(a << b)));
+        break;
+    }
+    case Op::ShiftRight: {
+        const auto b = static_cast<std::uint32_t>(pop_int()) & 31u;
+        const std::int32_t a = pop_int();
+        // An arithmetic shift, written without relying on what >> does to a
+        // negative number.
+        stack_.push_back(Value::make_integer(a < 0 ? ~(~a >> b) : a >> b));
+        break;
+    }
     case Op::NotEqualInt: {
         std::int32_t b = pop_int();
         std::int32_t a = pop_int();
@@ -704,6 +889,8 @@ std::vector<std::uint8_t> VM::snapshot() const {
         w.u64(static_cast<std::uint64_t>(frame.return_ip));
         w.u64(static_cast<std::uint64_t>(frame.base));
     }
+    w.u32(static_cast<std::uint32_t>(state_));
+    w.u32(static_cast<std::uint32_t>(pending_state_));
     return w.take();
 }
 
@@ -751,6 +938,12 @@ void VM::restore(const std::vector<std::uint8_t>& bytes) {
         }
         outer = frame.base;
         frames_.push_back(frame);
+    }
+    const auto states = static_cast<std::int64_t>(program_.state_names.size());
+    state_ = static_cast<std::int32_t>(r.u32());
+    pending_state_ = static_cast<std::int32_t>(r.u32());
+    if (state_ < 0 || state_ >= states || pending_state_ < -1 || pending_state_ >= states) {
+        throw ScriptError("snapshot state is not one this program has");
     }
 }
 

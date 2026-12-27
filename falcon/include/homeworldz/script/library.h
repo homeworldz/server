@@ -40,6 +40,15 @@ std::int32_t string_to_integer(const std::string& text);
 // (float) of a string: the number it starts with after any spaces, with an
 // optional exponent; "inf" and "nan" in any case; 0.0 when there is none.
 float string_to_float(const std::string& text);
+// (vector) and (rotation) of a string: "<1, 2, 3>" with any spacing, and
+// ZERO_VECTOR or ZERO_ROTATION for anything else.
+Value string_to_vector(const std::string& text);
+Value string_to_rotation(const std::string& text);
+// The operators between vectors and rotations, as Second Life defines them.
+// `a * b` on rotations is a then b; a division is by the opposite rotation.
+Value rotate_vector(const Value& vector, const Value& rotation);
+Value multiply_rotations(const Value& a, const Value& b);
+Value conjugate(const Value& rotation);
 // A value as it is written inside (string) of a list, which is also what
 // llList2String and llDumpList2String give: an integer in decimal, a float
 // with six decimals, a vector or rotation with five, text as it is.

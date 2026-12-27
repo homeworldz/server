@@ -179,6 +179,19 @@ struct FalconRuntime::Impl {
         double timer_due{};
         bool timer_pending{};
         std::deque<PendingEvent> pending;
+        // The state the VM was in when last looked at.
+        std::int32_t state_seen{};
+
+        // Whether the script has changed state since it was last asked. The
+        // events queued for the state it left are dropped, as LSL drops them;
+        // a timer goes on running and only its waiting event is lost.
+        bool state_changed() {
+            if (vm.state() == state_seen) return false;
+            state_seen = vm.state();
+            pending.clear();
+            timer_pending = false;
+            return true;
+        }
 
         bool has_work() const { return !vm.finished() || !pending.empty(); }
         // Asleep, or in a host call that has not answered yet: there is work,
@@ -186,7 +199,7 @@ struct FalconRuntime::Impl {
         bool blocked() const { return asleep || vm.waiting(); }
 
         bool queue_event(std::string event, std::vector<Value> args) {
-            if (!enabled || trapped || !program->find_event(event)) return false;
+            if (!enabled || trapped || !vm.handles(event)) return false;
             if (pending.size() >= max_pending) return false;
             pending.push_back({std::move(event), std::move(args)});
             return true;
@@ -385,7 +398,9 @@ struct FalconRuntime::Impl {
             LiveScript::PendingEvent event;
             event.name = in.text();
             const auto arg_count = in.u32();
-            if (arg_count > 0x40 || !script.program->find_event(event.name))
+            if (arg_count > 0x40 ||
+                std::none_of(script.program->events.begin(), script.program->events.end(),
+                             [&event](const EventEntry& entry) { return entry.name == event.name; }))
                 throw std::runtime_error("script state holds an event the script has not");
             for (std::uint32_t arg = 0; arg < arg_count; ++arg) event.args.push_back(in.value());
             pending.push_back(std::move(event));
@@ -394,6 +409,7 @@ struct FalconRuntime::Impl {
         const auto vm_bytes = in.take(vm_size);
         if (!in.done()) throw std::runtime_error("script state runs on past its end");
         script.vm.restore(std::vector<std::uint8_t>(vm_bytes.begin(), vm_bytes.end()));
+        script.state_seen = script.vm.state();
         // A host call in progress was being answered by the region the script
         // left, and nobody here will ever answer it.
         if (script.vm.waiting()) throw std::runtime_error("script state is inside a host call");
@@ -543,9 +559,8 @@ FalconRuntime::ScriptStatus FalconRuntime::object_script_status(
     for (const auto* script : object->second) {
         status.scripted = true;
         if (script->enabled && !script->trapped &&
-            (script->program->find_event("touch_start") ||
-             script->program->find_event("touch") ||
-             script->program->find_event("touch_end")))
+            (script->vm.handles("touch_start") || script->vm.handles("touch") ||
+             script->vm.handles("touch_end")))
             status.handles_touch = true;
     }
     return status;
@@ -573,7 +588,7 @@ std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::stri
     if (object == impl_->by_object.end()) return accepted;
     const double now = impl_->clock();
     for (auto* script : object->second) {
-        if (!script->enabled || script->trapped || !script->program->find_event(event)) continue;
+        if (!script->enabled || script->trapped || !script->vm.handles(event)) continue;
         if (script->has_work() || script->blocked()) {
             if (impl_->queue_event(*script, event, args)) ++accepted;
             continue;
@@ -581,6 +596,7 @@ std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::stri
         ++accepted;
         script->vm.dispatch(event, args);
         const auto status = script->vm.run(budget);
+        static_cast<void>(script->state_changed());
         if (status == RunStatus::Error) {
             script->trapped = true;
         } else if (status == RunStatus::Sleeping) {
@@ -621,6 +637,11 @@ FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,
             auto event = std::move(script->pending.front());
             script->pending.pop_front();
             if (event.name == "timer") script->timer_pending = false;
+            // Restored state may hold an event for a state the script has left.
+            if (!script->vm.handles(event.name)) {
+                impl_->mark_ready(*script);
+                continue;
+            }
             script->vm.dispatch(event.name, event.args);
         }
         ++result.scripts_visited;
@@ -628,6 +649,7 @@ FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,
         const auto before = script->vm.total_instructions();
         const auto status = script->vm.run(slice);
         const auto consumed = script->vm.total_instructions() - before;
+        if (script->state_changed()) result.state_changed.push_back(script->identity.object_id);
         result.instructions += consumed;
         remaining -= (std::min)(remaining, consumed);
         if (status == RunStatus::Error) {

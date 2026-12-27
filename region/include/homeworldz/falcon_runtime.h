@@ -49,6 +49,9 @@ struct FalconTickResult {
     std::size_t scripts_visited{};
     std::uint64_t instructions{};
     std::size_t trapped{};
+    // The objects holding a script that changed state this tick. The events a
+    // state handles differ, so whether the object takes touches may have.
+    std::vector<std::string> state_changed;
 };
 
 class FalconRuntime {

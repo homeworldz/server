@@ -29,21 +29,18 @@ namespace homeworldz::script {
 // v6 added lists, keys as a runtime type, and the built-in library.
 // v7 added functions and call frames, and evaluates the right operand first.
 // v8 added Dup, for assignment as an expression.
-inline constexpr std::uint32_t kBytecodeAbiVersion = 8;
-inline constexpr std::uint32_t kCompilerVersion = 9;
+// v9 added states, and arithmetic on vectors and rotations.
+inline constexpr std::uint32_t kBytecodeAbiVersion = 9;
+inline constexpr std::uint32_t kCompilerVersion = 10;
 
 // The value types. Void exists only for typing calls used as statements. A key
 // holds the same text a string does and keeps its own type at runtime, because
 // a list remembers which of the two each element is (llGetListEntryType).
 enum class Type : std::uint8_t { Void, Integer, String, Vector, Rotation, Key, Float, List };
 
-// A tagged LSL value. LSL integers are 32-bit; strings are UTF-8 bytes.
-//
-// Vector and Rotation are literal-only for now: they can be written and handed
-// to a host call, and that is all. There is no arithmetic on them yet, so
-// their `components` are never the result of a computation. Full vector and
-// rotation types are part of a roadmap item, and this will grow into them
-// rather than be replaced.
+// A tagged LSL value. LSL integers are 32-bit; strings are UTF-8 bytes. A
+// vector holds x, y and z in `components`, and a rotation x, y, z and s, each
+// rounded to the 32 bits an LSL float has.
 struct Value {
     Type type = Type::Integer;
     std::int32_t integer = 0;
@@ -70,11 +67,12 @@ struct Value {
         return list ? *list : none;
     }
     bool is_text() const { return type == Type::String || type == Type::Key; }
+    static double single(double v) { return static_cast<double>(static_cast<float>(v)); }
     static Value make_vector(double x, double y, double z) {
-        return Value{Type::Vector, 0, {}, {x, y, z, 0.0}, {}};
+        return Value{Type::Vector, 0, {}, {single(x), single(y), single(z), 0.0}, {}};
     }
     static Value make_rotation(double x, double y, double z, double w) {
-        return Value{Type::Rotation, 0, {}, {x, y, z, w}, {}};
+        return Value{Type::Rotation, 0, {}, {single(x), single(y), single(z), single(w)}, {}};
     }
     // A float is held in the first component, rounded to the 32 bits an LSL
     // float has. Every float a script holds is made here, so the rounding
@@ -148,6 +146,28 @@ enum class Op : std::uint8_t {
     Swap,           // exchanges the top two values of the stack
     CastVecToStr,   // pops a vector or rotation; pushes it with five decimals
     Dup,            // pushes a copy of the top of the stack
+    MakeVec,        // a = 3 or 4; pops that many numbers; pushes a vector or rotation
+    VecAdd,         // pops b, a (two vectors or two rotations); pushes a + b
+    VecSub,         // pops b, a (two vectors or two rotations); pushes a - b
+    VecNeg,         // pops a vector or rotation; pushes it negated
+    VecScale,       // pops a vector and a number, in either order; pushes their product
+    VecDivNum,      // pops a number b, a vector a; pushes a / b; b == 0 is a Math Error
+    VecDot,         // pops b, a (vectors); pushes their dot product
+    VecCross,       // pops b, a (vectors); pushes a % b, the cross product
+    VecRotate,      // pops a rotation b, a vector a; pushes a turned by b
+    VecUnrotate,    // pops a rotation b, a vector a; pushes a turned back by b
+    RotMul,         // pops b, a (rotations); pushes a then b
+    RotDiv,         // pops b, a (rotations); pushes a then b's opposite
+    VecEqual,       // pops b, a (two vectors or two rotations); pushes (a == b) ? 1 : 0
+    LoadMember,     // a = member 0..3; pops a vector or rotation; pushes that member
+    StoreMember,    // a = member 0..3; pops a vector or rotation, then a number; pushes it with the member set
+    CastStrToVec,   // pops a string; pushes the vector it spells, or ZERO_VECTOR
+    CastStrToRot,   // pops a string; pushes the rotation it spells, or ZERO_ROTATION
+    State,          // a = state index; ends the event and changes state
+    BitXor,         // pops b, a; pushes a ^ b
+    BitNot,         // pops a; pushes ~a
+    ShiftLeft,      // pops b, a; pushes a << (b & 31)
+    ShiftRight,     // pops b, a; pushes a >> (b & 31), keeping the sign
 };
 
 struct Instruction {
@@ -162,6 +182,7 @@ struct Instruction {
 // slots). All handlers share the single instruction stream.
 struct EventEntry {
     std::string name;               // e.g. "state_entry", "touch_start"
+    std::int32_t state = 0;         // the state it belongs to, by index
     std::int32_t entry_ip = 0;      // first instruction of this handler
     std::vector<Type> param_types;  // seeded into locals 0..N-1 on dispatch
     std::int32_t local_count = 0;   // total local slots this handler uses
@@ -179,8 +200,7 @@ struct FunctionEntry {
 // A compiled script: the shared instruction stream, the constant pool, the host
 // functions it calls (resolved at the boundary, not baked in), the persistent
 // globals (with their initial values), and the event dispatch table. Cached by
-// source hash plus compiler and ABI version. This PoC compiles one default
-// state; states are future work.
+// source hash plus compiler and ABI version.
 struct Program {
     std::vector<Instruction> code;
     std::vector<std::int32_t> lines; // the source line of each instruction, from 1
@@ -189,12 +209,15 @@ struct Program {
     std::vector<Value> global_defaults; // initial value per global slot
     std::vector<EventEntry> events;
     std::vector<FunctionEntry> functions;
+    std::vector<std::string> state_names; // "default" first
     std::uint32_t compiler_version = kCompilerVersion;
     std::uint32_t abi_version = kBytecodeAbiVersion;
 
-    const EventEntry* find_event(const std::string& name) const {
+    // The handler a state has for an event. Which state a script is in is its
+    // VM's to say (VM::state()); 0 is the default state.
+    const EventEntry* find_event(const std::string& name, std::int32_t state = 0) const {
         for (const auto& event : events) {
-            if (event.name == name) {
+            if (event.state == state && event.name == name) {
                 return &event;
             }
         }

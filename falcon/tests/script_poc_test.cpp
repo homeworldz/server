@@ -349,8 +349,8 @@ int main() {
         require(vm.run(1000) == RunStatus::Finished, "pose ball state_entry runs");
         // The two seats must stay two seats: pooling constants by type, integer
         // and string alone made every vector literal the first one written.
-        require(seat_args.size() == 5 && seat_args[0].components[2] == 0.45 &&
-                    seat_args[3].components[0] == 0.25 && seat_args[3].components[2] == 0.6 &&
+        require(seat_args.size() == 5 && seat_args[0].components[2] == static_cast<double>(0.45f) &&
+                    seat_args[3].components[0] == 0.25 && seat_args[3].components[2] == static_cast<double>(0.6f) &&
                     seat_args[1].components[3] == 1.0 && seat_args[4].components[2] > 0.7,
                 "distinct vector and rotation literals keep their own values");
 
@@ -634,9 +634,11 @@ int main() {
                 " + (string)0x7fffffff + \" \" + (string)(768 & 0x200) + \" \" + (string)0x0);");
         require(out == std::vector<std::string>{"256 255 -1 2147483647 512 0"},
                 "hex literals are the 32 bits they spell");
-        require(refused("integer i = 0x;") && refused("integer i = 0x100000000;") &&
-                    refused("integer i = 0xG;"),
-                "a hex literal needs one to eight digits");
+        require(refused("integer i = 0x;") && refused("integer i = 0xG;"), "a hex literal needs a digit");
+        run("", "llOwnerSay((string)0x100000000 + \" \" + (string)0x0000000012 + \" \" + (string)4294967295"
+                " + \" \" + (string)4294967296 + \" \" + (string)2147483648 + \" \" + (string)-2147483648);");
+        require(out == std::vector<std::string>{"-1 18 -1 -1 -2147483648 -2147483648"},
+                "a literal past 32 bits is -1, and a decimal up to 4294967295 is the bits it spells");
 
         require(refused("integer i = 1.5;") && refused("integer i; i = 1.0;") &&
                     refused("llOwnerSay(\"x\" + 1.5);") && refused("float f = \"1.5\";") &&

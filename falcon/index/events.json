@@ -788,7 +788,7 @@
   "categories": [
    "script"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "timer",

@@ -364,7 +364,12 @@ def read_falcon(path):
         source = handle.read()
     functions = source[source.index("implemented_functions"): source.index("implemented_events")]
     events = source[source.index("implemented_events"): source.index("lookup_host")]
-    return set(re.findall(r'"(\w+)"', functions)), set(re.findall(r'"(\w+)"', events))
+    # Falcon's own library answers more, without a region: its table of
+    # built-ins is in library.cpp, beside the compiler.
+    with open(os.path.join(os.path.dirname(path), "library.cpp"), encoding="utf-8") as handle:
+        library = handle.read()
+    builtins = re.findall(r'^\s*\{"(\w+)", \w+\},', library[library.index("Builtin builtins[]"):], re.M)
+    return set(re.findall(r'"(\w+)"', functions)) | set(builtins), set(re.findall(r'"(\w+)"', events))
 
 
 def area_of(name, rules):
