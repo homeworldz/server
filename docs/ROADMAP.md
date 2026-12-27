@@ -13,8 +13,8 @@ client.
 <p>
 <label class="roadmap-overall-progress">
  <span>Legacy (Firestorm-compatible) services:</span>
-  <progress data-color="primary" max="100" value="48">48%</progress>
- <strong>48%</strong>
+  <progress data-color="primary" max="100" value="49">49%</progress>
+ <strong>49%</strong>
 </label>
 </p>
 
@@ -33,7 +33,7 @@ client.
 | 3. Interactive Physical World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 3 progress: 50%">50%</progress> | 50% |
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
 | 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="6" aria-label="Phase 5 progress: 6%">6%</progress> | 6% |
-| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="40" aria-label="Phase 6 progress: 40%">40%</progress> | 40% |
+| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="47" aria-label="Phase 6 progress: 47%">47%</progress> | 47% |
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
 | 9. Modernized Communications Transport | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="70" aria-label="Phase 9 progress: 70%">70%</progress> | 70% |
@@ -284,6 +284,14 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Implement whisper, shout, and region chat, `llListen`, and the `listen` event.
 - [x] Implement `llMessageLinked`, `llDialog`, `llSetText`, and the object query functions.
 - [x] Report who touched and where with the `llDetected` functions, and raise `touch_end`.
+- [x] Read notecards and answer avatar lookups through the `dataserver` event.
+- [x] Move, turn, resize, recolour, and retexture prims from scripts, and delete objects with `llDie`.
+- [x] Spin prims, emit particles, animate textures, and play sounds from scripts.
+- [x] Send instant messages, give inventory, and rez objects from scripts.
+- [x] Sense nearby avatars and objects with `llSensor`, and cast rays with `llCastRay`.
+- [x] Keep linkset data with an object across restarts, takes, and crossings.
+- [ ] Raise collision events from physics contacts.
+- [ ] Fetch web pages from scripts with `llHTTPRequest` under an egress policy.
 - [ ] Implement the remaining LSL events.
 - [ ] Implement the LSL host functions.
 - [ ] Preserve Second Life event ordering and delays where they are observable.
