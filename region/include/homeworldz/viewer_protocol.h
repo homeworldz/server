@@ -400,6 +400,20 @@ struct ObjectSelect : AgentMessage {
 struct ObjectGrab : AgentMessage {
     std::uint32_t local_id{};
     std::array<float, 3> grab_offset{};
+    // Where on the prim the click landed, when the viewer said: the face,
+    // the texture and surface coordinates there, and the point, its normal
+    // and binormal in the region.
+    bool has_surface{};
+    std::int32_t face{-1};
+    std::array<float, 3> uv{}, st{}, position{}, normal{}, binormal{};
+};
+
+// What an avatar answered a script's dialog with (ScriptDialogReply).
+struct ScriptDialogReply : AgentMessage {
+    Uuid object_id{};
+    std::int32_t channel{};
+    std::int32_t button_index{};
+    std::string label;
 };
 
 struct ObjectGrabUpdate : AgentMessage {
@@ -1194,6 +1208,18 @@ std::optional<ObjectSelect> decode_object_deselect(std::span<const std::byte> pa
 std::optional<ObjectSelect> decode_object_link(std::span<const std::byte> payload);
 std::optional<ObjectSelect> decode_object_delink(std::span<const std::byte> payload);
 std::optional<ObjectGrab> decode_object_grab(std::span<const std::byte> payload);
+// The end of a touch (ObjectDeGrab). There is no grab offset in it.
+std::optional<ObjectGrab> decode_object_degrab(std::span<const std::byte> payload);
+// A script's dialog (ScriptDialog): the object asking, its name and its
+// owner, the message, the channel an answer is said on, and the buttons.
+// Empty when a part is too long to send.
+std::vector<std::byte> encode_script_dialog(const Uuid& object_id, std::string_view owner_first,
+                                            std::string_view owner_last,
+                                            std::string_view object_name, std::string_view message,
+                                            std::int32_t channel,
+                                            const std::vector<std::string>& buttons,
+                                            const Uuid& owner_id);
+std::optional<ScriptDialogReply> decode_script_dialog_reply(std::span<const std::byte> payload);
 std::optional<ObjectGrabUpdate> decode_object_grab_update(std::span<const std::byte> payload);
 std::optional<MultipleObjectUpdate> decode_multiple_object_update(std::span<const std::byte> payload);
 std::optional<ObjectName> decode_object_name(std::span<const std::byte> payload);

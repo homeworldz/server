@@ -41,6 +41,7 @@
 #include "homeworldz/render_material.h"
 #include "homeworldz/texture_entry.h"
 #include "homeworldz/falcon_runtime.h"
+#include "homeworldz/script/library.h"
 #include "homeworldz/grid_client.h"
 #include "homeworldz/session_server.h"
 #include "homeworldz/terrain_layers.h"
@@ -6051,6 +6052,56 @@ int main(int argc, char* argv[]) {
                 prim->hover_text = args[0].str;
                 prim->hover_color = color;
                 send_entity_update(*prim, std::chrono::steady_clock::now());
+            }
+            return std::nullopt;
+        }
+        // llDialog and llTextBox: a box on one avatar's screen. What they
+        // answer comes back as chat from them on the channel.
+        if ((name == "llDialog" && args.size() == 4) || (name == "llTextBox" && args.size() == 3)) {
+            const bool text_box = name == "llTextBox";
+            // Second Life's limits: a message of 1 to 511 bytes, at most
+            // twelve buttons of 1 to 24 bytes each. What does not fit is cut
+            // rather than refused.
+            const auto cut = [](std::string text, std::size_t limit) {
+                if (text.size() > limit) {
+                    while (limit > 0 && (static_cast<unsigned char>(text[limit]) & 0xC0) == 0x80) --limit;
+                    text.resize(limit);
+                }
+                return text;
+            };
+            const auto message = cut(args[1].str, 511);
+            std::vector<std::string> buttons;
+            if (text_box) {
+                buttons.push_back("!!llTextBox!!");
+            } else {
+                for (const auto& label : args[2].items()) {
+                    auto shown = cut(homeworldz::script::element_string(label), 24);
+                    if (!shown.empty() && buttons.size() < 12) buttons.push_back(std::move(shown));
+                }
+                if (buttons.empty()) buttons.push_back("OK");
+            }
+            const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
+            const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
+            if (message.empty() || !object_uuid || !owner_uuid) return std::nullopt;
+            std::string owner_first, owner_last;
+            const homeworldz::scene::Entity* owner = nullptr;
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                if (live.user_id == prim->owner_id) owner = scene.find(live.entity_id);
+            }
+            if (owner) {
+                const auto space = owner->name.find(' ');
+                owner_first = owner->name.substr(0, space);
+                if (space != std::string::npos) owner_last = owner->name.substr(space + 1);
+            }
+            const auto payload = homeworldz::viewer::encode_script_dialog(
+                *object_uuid, owner_first, owner_last, prim->name.empty() ? "Object" : prim->name,
+                message, args[text_box ? 2 : 3].integer, buttons, *owner_uuid);
+            if (payload.empty()) return std::nullopt;
+            for (const auto& [recipient_endpoint, recipient] : avatars) {
+                if (recipient.user_id != args[0].str) continue;
+                if (const auto outgoing = circuits.send(recipient_endpoint, payload, true, now_point))
+                    static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
             }
             return std::nullopt;
         }
@@ -15942,8 +15993,16 @@ int main(int argc, char* argv[]) {
                                           << "}" << std::endl;
                             }
                         }
-                        const auto grab =
-                            homeworldz::viewer::decode_object_grab(packet->payload);
+                        // A touch begins with ObjectGrab and ends with
+                        // ObjectDeGrab; the two differ only in the event.
+                        auto grab = homeworldz::viewer::decode_object_grab(packet->payload);
+                        std::string touch_event = "touch_start";
+                        if (!grab) {
+                            grab = homeworldz::viewer::decode_object_degrab(packet->payload);
+                            touch_event = "touch_end";
+                        }
+                        const std::vector<homeworldz::script::Value> touch_count{
+                            homeworldz::script::Value::make_integer(1)};
                         if (grab && grab->agent_id == identity->agent_id &&
                             grab->session_id == identity->session_id) {
                             // The initial touch (ObjectGrab), distinct from the
@@ -15968,9 +16027,18 @@ int main(int argc, char* argv[]) {
                                         who->second.user_id, {stands.x, stands.y, stands.z},
                                         {turn.x, turn.y, turn.z, w2 > 0.0 ? std::sqrt(w2) : 0.0},
                                         {speed.x, speed.y, speed.z}, 1, link));
+                                    if (grab->has_surface) {
+                                        const auto wide = [](const std::array<float, 3>& part) {
+                                            return std::array<double, 3>{part[0], part[1], part[2]};
+                                        };
+                                        toucher.back() = homeworldz::script::FalconRuntime::with_touch(
+                                            std::move(toucher.back()), grab->face, wide(grab->uv),
+                                            wide(grab->st), wide(grab->position), wide(grab->normal),
+                                            wide(grab->binormal));
+                                    }
                                 }
-                                std::size_t fired =
-                                    falcon.dispatch_touch_start(clicked->object_id, 1, toucher);
+                                std::size_t fired = falcon.dispatch_event(
+                                    clicked->object_id, touch_event, touch_count, toucher);
                                 const auto root_id = clicked->parent_id == 0
                                     ? clicked->id : clicked->parent_id;
                                 // Second Life's rule: a touch reaches the root's
@@ -15980,13 +16048,33 @@ int main(int argc, char* argv[]) {
                                     !falcon.object_script_status(clicked->object_id)
                                          .handles_touch) {
                                     if (const auto* root = scene.find(root_id))
-                                        fired += falcon.dispatch_touch_start(
-                                            root->object_id, 1, toucher);
+                                        fired += falcon.dispatch_event(
+                                            root->object_id, touch_event, touch_count, toucher);
                                 }
-                                if (fired != 0)
+                                if (fired != 0 && touch_event == "touch_start")
                                     std::cerr << "{\"level\":\"info\",\"message\":\"Falcon touch_start dispatched\",\"localId\":"
                                               << grab->local_id << ",\"scripts\":" << fired
                                               << "}" << std::endl;
+                            }
+                        }
+                        // The button an avatar pressed on a script's dialog is
+                        // chat from that avatar on the dialog's channel, heard
+                        // within 20 m of the object that asked.
+                        if (const auto reply =
+                                homeworldz::viewer::decode_script_dialog_reply(packet->payload);
+                            reply && reply->agent_id == identity->agent_id &&
+                            reply->session_id == identity->session_id && !reply->label.empty()) {
+                            const auto asked = entity_id_by_object_id(
+                                homeworldz::viewer::format_uuid(reply->object_id));
+                            const auto who = avatars.find(endpoint);
+                            if (const auto* asker = scene.find(asked); asker && who != avatars.end()) {
+                                const auto origin = script_place_of(*asker);
+                                const auto* body = scene.find(who->second.entity_id);
+                                falcon.hear(reply->channel, body ? body->name : std::string{},
+                                            who->second.user_id, reply->label,
+                                            [&](const homeworldz::script::Identity& listener) {
+                                                return script_hears(listener, origin, 20.0, {});
+                                            });
                             }
                         }
                         const auto grab_update =

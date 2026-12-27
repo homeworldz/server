@@ -2062,7 +2062,7 @@
   "phlox_syscall": 246,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Dialog"
  },
  {
@@ -15259,7 +15259,7 @@
   "phlox_syscall": 332,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.TextBox"
  },
  {

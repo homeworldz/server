@@ -280,14 +280,15 @@ struct FalconRuntime::Impl {
             if (name == "llDetectedType") return field(6, Value::make_integer(0));
             if (name == "llDetectedLinkNumber") return field(7, Value::make_integer(0));
             if (name == "llDetectedGroup") return HostResult(Value::make_integer(0));
-            // Where on the prim a touch landed is not reported by the region
-            // yet, and these are Second Life's answers for "not known".
-            if (name == "llDetectedTouchFace") return HostResult(Value::make_integer(-1));
-            if (name == "llDetectedTouchUV" || name == "llDetectedTouchST")
-                return HostResult(Value::make_vector(-1, -1, 0));
-            if (name == "llDetectedTouchPos" || name == "llDetectedTouchNormal" ||
-                name == "llDetectedTouchBinormal" || name == "llDetectedGrab")
-                return HostResult(Value::make_vector(0, 0, 0));
+            // Where on the prim a touch landed, with Second Life's answers
+            // for "not known" when the viewer did not say.
+            if (name == "llDetectedTouchFace") return field(8, Value::make_integer(-1));
+            if (name == "llDetectedTouchUV") return field(9, Value::make_vector(-1, -1, 0));
+            if (name == "llDetectedTouchST") return field(10, Value::make_vector(-1, -1, 0));
+            if (name == "llDetectedTouchPos") return field(11, Value::make_vector(0, 0, 0));
+            if (name == "llDetectedTouchNormal") return field(12, Value::make_vector(0, 0, 0));
+            if (name == "llDetectedTouchBinormal") return field(13, Value::make_vector(0, 0, 0));
+            if (name == "llDetectedGrab") return HostResult(Value::make_vector(0, 0, 0));
             return std::nullopt;
         }
 
@@ -741,6 +742,18 @@ Value FalconRuntime::detected(std::string key, std::string name, std::string own
                              Value::make_rotation(rotation[0], rotation[1], rotation[2], rotation[3]),
                              Value::make_vector(velocity[0], velocity[1], velocity[2]),
                              Value::make_integer(type), Value::make_integer(link)});
+}
+
+Value FalconRuntime::with_touch(Value detected, std::int32_t face, const std::array<double, 3>& uv,
+                                const std::array<double, 3>& st,
+                                const std::array<double, 3>& position,
+                                const std::array<double, 3>& normal,
+                                const std::array<double, 3>& binormal) {
+    auto fields = detected.items();
+    fields.push_back(Value::make_integer(face));
+    for (const auto* part : {&uv, &st, &position, &normal, &binormal})
+        fields.push_back(Value::make_vector((*part)[0], (*part)[1], (*part)[2]));
+    return Value::make_list(std::move(fields));
 }
 
 std::size_t FalconRuntime::dispatch_event(std::string_view object_id, const std::string& event,

@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 189 |
+| Functions Falcon runs today | 191 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -118,7 +118,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `vector llDetectedTouchUV(integer index)` | sensor | 1354 | yes |
 | `integer llDetectedType(integer number)` | sensor | 1224 | yes |
 | `vector llDetectedVel(integer number)` | sensor | 1242 | yes |
-| `void llDialog(key agent, string msg, list buttons, integer channel)` | chat | 8807 |  |
+| `void llDialog(key agent, string msg, list buttons, integer channel)` | chat | 8807 | yes |
 | `void llDie()` | prim | 1363 |  |
 | `string llDumpList2String(list src, string separator)` | lang | 8775 | yes |
 | `integer llEdgeOfWorld(vector pos, vector dir)` | land | 6991 |  |
@@ -555,7 +555,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llTeleportAgent(key agent, string landmark, vector position, vector look_at)` | avatar | none |  |
 | `void llTeleportAgentGlobalCoords(key agent, vector global_coordinates, vector region_coordinates, vector look_at)` | avatar | none |  |
 | `void llTeleportAgentHome(key avatar)` | avatar | 5747 |  |
-| `void llTextBox(key agent, string msg, integer channel)` | chat | 5773 |  |
+| `void llTextBox(key agent, string msg, integer channel)` | chat | 5773 | yes |
 | `string llToLower(string src)` | lang | 2973 | yes |
 | `string llToUpper(string src)` | lang | 2968 | yes |
 | `key llTransferLindenDollars(key destination, integer amount)` | money | 3091 |  |

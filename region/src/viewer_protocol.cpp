@@ -1522,6 +1522,31 @@ std::optional<ObjectSelect> decode_object_delink(std::span<const std::byte> payl
     return decode_object_relationship_request(payload, object_delink_id);
 }
 
+namespace {
+// The first SurfaceInfo block of a grab: UVCoord, STCoord, FaceIndex,
+// Position, Normal and Binormal, 64 bytes. A viewer that does not know sends
+// none, and one that does sends one. Values that are not numbers are left
+// as "not known".
+void read_surface_info(std::span<const std::byte> payload, std::size_t at, ObjectGrab& grab) {
+    const auto vector_at = [&](std::size_t offset) {
+        return std::array<float, 3>{read_f32(payload, at + offset), read_f32(payload, at + offset + 4),
+                                    read_f32(payload, at + offset + 8)};
+    };
+    ObjectGrab read = grab;
+    read.uv = vector_at(0);
+    read.st = vector_at(12);
+    read.face = static_cast<std::int32_t>(read_le_u32(payload, at + 24));
+    read.position = vector_at(28);
+    read.normal = vector_at(40);
+    read.binormal = vector_at(52);
+    for (const auto* part : {&read.uv, &read.st, &read.position, &read.normal, &read.binormal})
+        if (!std::all_of(part->begin(), part->end(), [](float value) { return std::isfinite(value); }))
+            return;
+    read.has_surface = true;
+    grab = read;
+}
+} // namespace
+
 std::optional<ObjectGrab> decode_object_grab(std::span<const std::byte> payload) {
     // ObjectGrab (Low 117): AgentID, SessionID, LocalID (U32), GrabOffset
     // (LLVector3), then a variable SurfaceInfo array. Unlike ObjectGrabUpdate
@@ -1542,6 +1567,73 @@ std::optional<ObjectGrab> decode_object_grab(std::span<const std::byte> payload)
     if (!std::all_of(result.grab_offset.begin(), result.grab_offset.end(),
                      [](float value) { return std::isfinite(value); }))
         return std::nullopt;
+    if (surface_count != 0) read_surface_info(payload, fixed_size, result);
+    return result;
+}
+
+std::optional<ObjectGrab> decode_object_degrab(std::span<const std::byte> payload) {
+    // ObjectDeGrab (Low 119): AgentID, SessionID, LocalID (U32), then the
+    // same SurfaceInfo array as ObjectGrab.
+    constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                          std::byte{0x77}};
+    constexpr std::size_t fixed_size = 41;
+    if (payload.size() < fixed_size || !std::equal(id.begin(), id.end(), payload.begin()))
+        return std::nullopt;
+    const auto surface_count = std::to_integer<std::size_t>(payload[40]);
+    if (payload.size() != fixed_size + surface_count * 64) return std::nullopt;
+    ObjectGrab result;
+    std::copy_n(payload.begin() + 4, 16, result.agent_id.begin());
+    std::copy_n(payload.begin() + 20, 16, result.session_id.begin());
+    result.local_id = read_le_u32(payload, 36);
+    if (surface_count != 0) read_surface_info(payload, fixed_size, result);
+    return result;
+}
+
+std::vector<std::byte> encode_script_dialog(const Uuid& object_id, std::string_view owner_first,
+                                            std::string_view owner_last,
+                                            std::string_view object_name, std::string_view message,
+                                            std::int32_t channel,
+                                            const std::vector<std::string>& buttons,
+                                            const Uuid& owner_id) {
+    // ScriptDialog (Low 190).
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                  std::byte{0xbe}};
+    append_uuid(output, object_id);
+    if (!append_variable1(output, owner_first) || !append_variable1(output, owner_last) ||
+        !append_variable1(output, object_name) || !append_variable2(output, message))
+        return {};
+    append_le_u32(output, static_cast<std::uint32_t>(channel));
+    append_uuid(output, Uuid{}); // ImageID, which no viewer shows
+    if (buttons.size() > 255) return {};
+    output.push_back(static_cast<std::byte>(buttons.size()));
+    for (const auto& label : buttons)
+        if (!append_variable1(output, label)) return {};
+    output.push_back(std::byte{1});
+    append_uuid(output, owner_id);
+    return output;
+}
+
+std::optional<ScriptDialogReply> decode_script_dialog_reply(std::span<const std::byte> payload) {
+    // ScriptDialogReply (Low 191): AgentID, SessionID, ObjectID, ChatChannel
+    // (S32), ButtonIndex (S32), ButtonLabel (Variable 1).
+    constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                          std::byte{0xbf}};
+    constexpr std::size_t fixed_size = 4 + 32 + 16 + 4 + 4 + 1;
+    if (payload.size() < fixed_size || !std::equal(id.begin(), id.end(), payload.begin()))
+        return std::nullopt;
+    const auto label_size = std::to_integer<std::size_t>(payload[fixed_size - 1]);
+    if (payload.size() != fixed_size + label_size) return std::nullopt;
+    ScriptDialogReply result;
+    std::copy_n(payload.begin() + 4, 16, result.agent_id.begin());
+    std::copy_n(payload.begin() + 20, 16, result.session_id.begin());
+    std::copy_n(payload.begin() + 36, 16, result.object_id.begin());
+    result.channel = static_cast<std::int32_t>(read_le_u32(payload, 52));
+    result.button_index = static_cast<std::int32_t>(read_le_u32(payload, 56));
+    for (std::size_t index = 0; index < label_size; ++index) {
+        const auto character = std::to_integer<char>(payload[fixed_size + index]);
+        if (character == '\0') break;
+        result.label.push_back(character);
+    }
     return result;
 }
 

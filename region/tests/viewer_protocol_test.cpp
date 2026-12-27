@@ -1339,6 +1339,70 @@ bool render_material_extra_params() {
     return true;
 }
 
+// A script's dialog out, the button pressed back in, and the end of a touch
+// with where on the prim it landed.
+bool script_dialog_and_touch_codecs() {
+    using homeworldz::viewer::decode_object_degrab;
+    using homeworldz::viewer::decode_script_dialog_reply;
+    using homeworldz::viewer::encode_script_dialog;
+    const auto agent = *parse_uuid("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
+    const auto session = *parse_uuid("11111111-2222-4333-8444-555555555555");
+    const auto object = *parse_uuid("99999999-2222-4333-8444-555555555555");
+
+    const auto dialog = encode_script_dialog(object, "Jim", "Tarber", "Door", "Open?", -77,
+                                             {"Yes", "No"}, agent);
+    // id, object, "Jim", "Tarber", "Door" (each a length byte, the text and a
+    // zero), "Open?" behind a two-byte length, the channel, a null image,
+    // two buttons, one owner.
+    const std::size_t expected = 4 + 16 + 5 + 8 + 6 + 8 + 4 + 16 + 1 + 5 + 4 + 1 + 16;
+    if (dialog.size() != expected) return false;
+    if (dialog[3] != std::byte{0xbe} || dialog[20] != std::byte{4} || dialog[21] != std::byte{'J'})
+        return false;
+    const std::size_t channel_at = 4 + 16 + 5 + 8 + 6 + 8;
+    if (dialog[channel_at] != std::byte{0xb3} || dialog[channel_at + 3] != std::byte{0xff}) return false;
+    if (dialog[channel_at + 20] != std::byte{2} || dialog[channel_at + 21] != std::byte{4} ||
+        dialog[channel_at + 22] != std::byte{'Y'})
+        return false;
+    // A label too long for its length byte is not sent at all.
+    if (!encode_script_dialog(object, "", "", "", "m", 0, {std::string(255, 'x')}, agent).empty())
+        return false;
+
+    auto reply = bytes({0xff, 0xff, 0x00, 0xbf});
+    reply.insert(reply.end(), agent.begin(), agent.end());
+    reply.insert(reply.end(), session.begin(), session.end());
+    reply.insert(reply.end(), object.begin(), object.end());
+    const auto tail = bytes({0xb3, 0xff, 0xff, 0xff, 1, 0, 0, 0, 3, 'N', 'o', 0});
+    reply.insert(reply.end(), tail.begin(), tail.end());
+    const auto pressed = decode_script_dialog_reply(reply);
+    if (!pressed || pressed->agent_id != agent || pressed->session_id != session ||
+        pressed->object_id != object || pressed->channel != -77 || pressed->button_index != 1 ||
+        pressed->label != "No")
+        return false;
+    reply.pop_back();
+    if (decode_script_dialog_reply(reply)) return false;
+
+    auto release = bytes({0xff, 0xff, 0x00, 0x77});
+    release.insert(release.end(), agent.begin(), agent.end());
+    release.insert(release.end(), session.begin(), session.end());
+    const auto local = bytes({42, 0, 0, 0, 1});
+    release.insert(release.end(), local.begin(), local.end());
+    std::vector<std::byte> surface(64);
+    surface[24] = std::byte{3}; // FaceIndex
+    const float half = 0.5F;
+    std::memcpy(surface.data(), &half, 4); // UVCoord.x
+    release.insert(release.end(), surface.begin(), surface.end());
+    const auto ended = decode_object_degrab(release);
+    if (!ended || ended->local_id != 42 || !ended->has_surface || ended->face != 3 ||
+        ended->uv[0] != 0.5F)
+        return false;
+    // Without the surface block it is still the end of a touch.
+    release.resize(release.size() - 64);
+    release.back() = std::byte{0};
+    const auto bare = decode_object_degrab(release);
+    return bare && bare->local_id == 42 && !bare->has_surface && bare->face == -1 &&
+           !decode_object_degrab(reply);
+}
+
 bool object_relationship_codecs() {
     const auto agent = *parse_uuid("aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee");
     const auto session = *parse_uuid("11111111-2222-4333-8444-555555555555");
@@ -1918,6 +1982,7 @@ int main() {
     if (!static_object_codec()) return 11;
     if (!render_material_extra_params()) return 42;
     if (!object_relationship_codecs()) return 19;
+    if (!script_dialog_and_touch_codecs()) return 119;
     if (!object_flag_codec()) return 14;
     if (!object_interaction_codecs()) return 15;
     if (!default_primitive_texture()) return 16;

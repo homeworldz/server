@@ -138,6 +138,8 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llGetAttached",
     "llGetEnergy",
     "llSetText",
+    "llDialog",
+    "llTextBox",
 };
 
 // The events the region raises today.

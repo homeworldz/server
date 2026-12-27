@@ -732,5 +732,29 @@ int main() {
         drain();
         assert(chatty.hear(3, "Ann", "k1", "go") == 0);
     }
+    // The end of a touch, and where on the prim it landed.
+    {
+        std::vector<std::string> told;
+        FalconRuntime touched([&](FalconHostMessage message) { told.push_back(message.text); });
+        assert(touched.rez({"face-asset", "face", "face-object", "owner"}, R"LSL(
+            default {
+                touch_end(integer n) {
+                    llOwnerSay((string)llDetectedTouchFace(0) + " " + (string)llDetectedTouchUV(0)
+                               + " " + (string)llDetectedTouchFace(1));
+                }
+            }
+        )LSL", true).running);
+        const auto who = FalconRuntime::detected("k9", "Jim Tarber", "k9", {1, 2, 3}, {0, 0, 0, 1},
+                                                 {0, 0, 0}, 1, 0);
+        using homeworldz::script::Value;
+        assert(touched.dispatch_event("face-object", "touch_end", {Value::make_integer(1)},
+                   {FalconRuntime::with_touch(who, 4, {0.25, 0.5, 0}, {0, 0, 0}, {0, 0, 0},
+                                              {0, 0, 1}, {1, 0, 0})}) == 1);
+        // Without the surface details the answers are Second Life's "not known".
+        assert(touched.dispatch_event("face-object", "touch_end", {Value::make_integer(1)}, {who}) == 1);
+        for (int i = 0; i < 6; ++i) touched.run_tick();
+        assert(told.size() == 2 && told[0] == "4 <0.25000, 0.50000, 0.00000> -1" &&
+               told[1] == "-1 <-1.00000, -1.00000, 0.00000> -1");
+    }
     return 0;
 }

@@ -137,6 +137,14 @@ public:
                           const std::array<double, 4>& rotation,
                           const std::array<double, 3>& velocity, std::int32_t type,
                           std::int32_t link);
+    // The same with where a touch landed added to it: the face, the texture
+    // (UV) and surface (ST) coordinates, and the point, its normal and its
+    // binormal in the region. The llDetectedTouch functions answer from it.
+    static Value with_touch(Value detected, std::int32_t face, const std::array<double, 3>& uv,
+                            const std::array<double, 3>& st,
+                            const std::array<double, 3>& position,
+                            const std::array<double, 3>& normal,
+                            const std::array<double, 3>& binormal);
     // Chat, for the scripts listening for it (llListen): each script with a
     // listen the chat fits, which `audible` lets hear it, gets a listen
     // event. A prim never hears itself. Returns how many scripts heard.
