@@ -990,7 +990,7 @@
   "phlox_syscall": 43,
   "area": "environment",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Cloud"
  },
  {
@@ -2148,7 +2148,7 @@
   "phlox_syscall": 205,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.EdgeOfWorld"
  },
  {
@@ -2632,7 +2632,7 @@
   "phlox_syscall": 206,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAgentInfo"
  },
  {
@@ -2660,7 +2660,7 @@
   "phlox_syscall": 333,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAgentLanguage"
  },
  {
@@ -2801,7 +2801,7 @@
   "phlox_syscall": 162,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAnimation"
  },
  {
@@ -2831,7 +2831,7 @@
   "phlox_syscall": 263,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAnimationList"
  },
  {
@@ -2916,7 +2916,7 @@
   "phlox_syscall": 521,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAttachedList"
  },
  {
@@ -2977,7 +2977,7 @@
   "phlox_syscall": 274,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetBoundingBox"
  },
  {
@@ -3106,7 +3106,7 @@
   "phlox_syscall": 183,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetCenterOfMass"
  },
  {
@@ -3232,7 +3232,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetDayLength"
  },
  {
@@ -3253,7 +3253,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetDayOffset"
  },
  {
@@ -3625,7 +3625,7 @@
   "phlox_syscall": 275,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetGeometricCenter"
  },
  {
@@ -3734,7 +3734,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetInventoryAcquireTime"
  },
  {
@@ -3991,7 +3991,7 @@
   "phlox_syscall": 216,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetLandOwnerAt"
  },
  {
@@ -4331,7 +4331,7 @@
   "phlox_syscall": 109,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetMass"
  },
  {
@@ -4354,7 +4354,7 @@
   "phlox_syscall": 407,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetMassMKS"
  },
  {
@@ -4442,7 +4442,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetMoonDirection"
  },
  {
@@ -4464,7 +4464,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetMoonRotation"
  },
  {
@@ -4771,7 +4771,7 @@
   "phlox_syscall": 292,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetObjectMass"
  },
  {
@@ -4823,7 +4823,7 @@
   "phlox_syscall": 284,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetObjectPermMask"
  },
  {
@@ -4959,7 +4959,7 @@
   "phlox_syscall": 324,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetParcelDetails"
  },
  {
@@ -4987,7 +4987,7 @@
   "phlox_syscall": 314,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetParcelFlags"
  },
  {
@@ -5042,7 +5042,7 @@
   "phlox_syscall": 363,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetParcelMusicURL"
  },
  {
@@ -5329,7 +5329,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionDayLength"
  },
  {
@@ -5351,7 +5351,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionDayOffset"
  },
  {
@@ -5395,7 +5395,7 @@
   "phlox_syscall": 228,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionFPS"
  },
  {
@@ -5417,7 +5417,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionMoonDirection"
  },
  {
@@ -5439,7 +5439,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionMoonRotation"
  },
  {
@@ -5483,7 +5483,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionSunDirection"
  },
  {
@@ -5505,7 +5505,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionSunRotation"
  },
  {
@@ -5527,7 +5527,7 @@
   "phlox_syscall": 227,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionTimeDilation"
  },
  {
@@ -5549,7 +5549,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionTimeOfDay"
  },
  {
@@ -5717,7 +5717,7 @@
   "phlox_syscall": 249,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetScriptState"
  },
  {
@@ -5787,7 +5787,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetSPMaxMemory"
  },
  {
@@ -5832,7 +5832,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetStartString"
  },
  {
@@ -5964,7 +5964,7 @@
   "phlox_syscall": 177,
   "area": "environment",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetSunDirection"
  },
  {
@@ -5986,7 +5986,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetSunRotation"
  },
  {
@@ -6146,7 +6146,7 @@
   "phlox_syscall": 80,
   "area": "environment",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetTimeOfDay"
  },
  {
@@ -6546,7 +6546,7 @@
   "phlox_syscall": 42,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Ground"
  },
  {
@@ -6574,7 +6574,7 @@
   "phlox_syscall": 223,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GroundContour"
  },
  {
@@ -6602,7 +6602,7 @@
   "phlox_syscall": 222,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GroundNormal"
  },
  {
@@ -6665,7 +6665,7 @@
   "phlox_syscall": 221,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GroundSlope"
  },
  {
@@ -7212,7 +7212,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Linear2sRGB"
  },
  {
@@ -9647,7 +9647,7 @@
   "phlox_syscall": 215,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.OverMyLand"
  },
  {
@@ -10568,7 +10568,7 @@
   "phlox_syscall": 151,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RemoveInventory"
  },
  {
@@ -10752,7 +10752,7 @@
   "phlox_syscall": 155,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RequestAgentData"
  },
  {
@@ -10778,7 +10778,7 @@
   "phlox_syscall": 358,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RequestDisplayName"
  },
  {
@@ -10967,7 +10967,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RequestUserKey"
  },
  {
@@ -10993,7 +10993,7 @@
   "phlox_syscall": 356,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RequestUsername"
  },
  {
@@ -11090,7 +11090,7 @@
   "phlox_syscall": 248,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ResetOtherScript"
  },
  {
@@ -11723,7 +11723,7 @@
   "phlox_syscall": 219,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SameGroup"
  },
  {
@@ -13141,7 +13141,7 @@
   "phlox_syscall": 402,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetMemoryLimit"
  },
  {
@@ -13662,7 +13662,7 @@
   "phlox_syscall": 148,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetScriptState"
  },
  {
@@ -14537,7 +14537,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.sRGB2Linear"
  },
  {
@@ -15805,7 +15805,7 @@
   "phlox_syscall": 153,
   "area": "environment",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Water"
  },
  {
@@ -15865,7 +15865,7 @@
   "phlox_syscall": 44,
   "area": "environment",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Wind"
  },
  {
@@ -19227,7 +19227,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwParseString2List"
  },
  {

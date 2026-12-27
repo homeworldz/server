@@ -37,3 +37,15 @@ Choices made while building Falcon and its region functions without the operator
 33. llGetAgentList answers the whole region for the parcel scopes too. llGetObjectDetails answers OBJECT_UNKNOWN_DETAIL (-1) for details the region does not keep (script counts, costs, mass, group...).
 34. llList2ListSlice counts strides from `start`. llXorBase64Strings = the Correct version. llGetStartParameter always 0 (no llRezObject yet); llMinEventDelay/llScriptProfiler are no-ops.
 35. Notecards: read synchronously on the region thread (cached by asset, 64 entries); a line over 1023 bytes is cut; a trailing newline does not make an extra line; embedded items are not special-cased; a missing notecard returns NULL_KEY and raises no event.
+36. iwParseString2List is Falcon's own reading of the options (keepnulls, trimstrings, maxsplits, capitalize, autocast); a leading delimiter adds no empty piece unless keepnulls is set, where Halcyon always added one.
+37. llSetMemoryLimit may lower a script's limit, never raise it past 128 KiB; the lowered limit is not kept across a region restart. llGetSPMaxMemory answers what is used now.
+38. No function forces a script to sleep (Second Life delays llSetPos 0.2 s, llInstantMessage 2 s and so on).
+39. The ground functions measure the terrain a metre either side of the point. llWind is still air, llCloud clear sky.
+40. Sun and moon follow the region's or estate's sun hour (6 = rising in the east, 12 = overhead); the day is four hours long and does not advance by itself.
+41. llGetRegionFPS answers 45 and llGetRegionTimeDilation 1.0, neither measured.
+42. llGetParcelDetails answers name, description, owner, group, area, id, see-avatars (always 1), landing point, look-at, routing and flags; prim counts are left out.
+43. llGetAnimation is worked out from how the avatar is moving (Standing, Walking, Running, Flying, Hovering, Jumping, Falling Down, Sitting, Sitting on Ground); no turning, crouching or landing states.
+44. llRequestAgentData: online means in this region; a name comes from the grid for anyone; born is never answered; rating is zeroes and pay info 0. llRequestUserKey knows only avatars in this region.
+45. llGetMass is each prim's box volume times its density over 100 (a metre cube weighs 10); an avatar weighs 1.9. Bounding boxes treat every prim as its box.
+46. llSameGroup is always 0 (the region keeps no groups).
+47. llSetScriptState, llResetOtherScript and llRemoveInventory of a script take effect when the tick's scripts have run, not mid-event.

@@ -111,7 +111,7 @@ public:
     // these.
     std::size_t memory_used() const;
     std::size_t memory_limit() const { return memory_limit_; }
-    void set_memory_limit(std::size_t bytes) { memory_limit_ = bytes; }
+    void set_memory_limit(std::size_t bytes) { memory_limit_ = memory_ceiling_ = bytes; }
 
     // Positions the VM at the current state's handler for an event and seeds
     // its parameters. Throws ScriptError if that state has no such handler or
@@ -189,6 +189,7 @@ private:
         UsedMemory,
         FreeMemory,
         MemoryLimit,
+        SetMemoryLimit,
     };
 
     const Program& program_;
@@ -202,6 +203,8 @@ private:
     bool starting_ = false;
     std::uint64_t resets_ = 0;
     std::size_t memory_limit_ = 128 * 1024;
+    // The most llSetMemoryLimit may ask for: what the host gave.
+    std::size_t memory_ceiling_ = 128 * 1024;
 
     std::size_t ip_ = 0;
     std::vector<Value> stack_;

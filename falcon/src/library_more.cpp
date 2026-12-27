@@ -1132,6 +1132,103 @@ double wall_clock(double unix_time) {
     return static_cast<double>(local - floor_div(local, 86400) * 86400);
 }
 
+// iwParseString2List: llParseString2List with options, given as pairs of a
+// name and a number: "keepnulls" 1 keeps empty pieces, "trimstrings" trims
+// each piece (1 its head, 2 its tail, 3 both), "maxsplits" stops after that
+// many pieces and gives the rest whole, "capitalize" 1 raises and 2 lowers
+// each piece, and "autocast" gives a piece the type it reads as (1 numbers,
+// 2 keys, vectors and rotations as well). A spacer that is also a separator
+// is a separator.
+Value iwParseString2List(Args args) {
+    const std::string& src = args[0].str;
+    bool keep_nulls = false;
+    std::int32_t trim = 0, max_splits = 0, capitalize = 0, autocast = 0;
+    const std::vector<Value>& options = args[3].items();
+    for (std::size_t i = 0; i + 1 < options.size(); i += 2) {
+        if (options[i].type != Type::String) continue;
+        const std::string name = text::lower(options[i].str);
+        const Value& given = options[i + 1];
+        const std::int32_t n = given.type == Type::Integer  ? given.integer
+                               : given.type == Type::Float  ? float_to_integer(static_cast<float>(given.number()))
+                               : given.type == Type::String ? string_to_integer(given.str)
+                                                            : 0;
+        if (name == "keepnulls") keep_nulls = n == 1;
+        else if (name == "trimstrings") trim = n >= 1 && n <= 3 ? n : 0;
+        else if (name == "maxsplits") max_splits = n > 0 ? n : 0;
+        else if (name == "capitalize") capitalize = n == 1 || n == 2 ? n : 0;
+        else if (name == "autocast") autocast = n == 1 || n == 2 ? n : 0;
+    }
+    const std::vector<std::string> separators = texts_of(args[1]);
+    struct Delimiter {
+        std::string text;
+        bool spacer;
+    };
+    std::vector<Delimiter> delimiters;
+    for (const std::string& entry : separators) {
+        if (!entry.empty()) delimiters.push_back({entry, false});
+    }
+    for (const std::string& entry : texts_of(args[2])) {
+        if (!entry.empty() && std::find(separators.begin(), separators.end(), entry) == separators.end()) {
+            delimiters.push_back({entry, true});
+        }
+    }
+    std::vector<Value> out;
+    const auto shaped = [&](std::string piece) {
+        if (trim != 0) piece = text::trim(piece, (trim & 1) != 0, (trim & 2) != 0);
+        if (capitalize == 1) piece = text::upper(piece);
+        if (capitalize == 2) piece = text::lower(piece);
+        return piece;
+    };
+    const auto typed = [&](std::string piece) {
+        if (autocast != 0 && reads_as_integer(piece)) return integer(string_to_integer(piece));
+        if (autocast != 0 && reads_as_float(piece)) return real(string_to_float(piece));
+        if (autocast == 2 && reads_as_key(piece)) return Value::make_key(std::move(piece));
+        if (autocast == 2 && piece.size() > 1 && piece.front() == '<' && piece.back() == '>') {
+            if (reads_as_components(piece, 3)) return string_to_vector(piece);
+            if (reads_as_components(piece, 4)) return string_to_rotation(piece);
+        }
+        return string(std::move(piece));
+    };
+    std::int32_t pieces = 0;
+    std::size_t pos = 0;
+    while (max_splits == 0 || pieces < max_splits) {
+        std::size_t best = std::string::npos;
+        const Delimiter* found = nullptr;
+        for (const Delimiter& delimiter : delimiters) {
+            const std::size_t at = src.find(delimiter.text, pos);
+            if (at != std::string::npos && at < best) {
+                best = at;
+                found = &delimiter;
+            }
+        }
+        if (!found) break;
+        std::string piece = shaped(src.substr(pos, best - pos));
+        if (keep_nulls || !piece.empty()) {
+            out.push_back(typed(std::move(piece)));
+            ++pieces;
+        }
+        if (found->spacer) out.push_back(string(found->text));
+        pos = best + found->text.size();
+    }
+    std::string rest = pos < src.size() ? src.substr(pos) : std::string{};
+    if (max_splits == 0 || pieces < max_splits) rest = shaped(std::move(rest));
+    if (keep_nulls || !rest.empty()) out.push_back(typed(std::move(rest)));
+    return Value::make_list(std::move(out));
+}
+
+// Colour between the linear scale and the sRGB one screens use, a component
+// at a time (IEC 61966-2-1).
+Value llLinear2sRGB(Args args) {
+    const auto curve = [](double c) { return c <= 0.0031308 ? c * 12.92 : 1.055 * std::pow(c, 1.0 / 2.4) - 0.055; };
+    return Value::make_vector(curve(args[0].components[0]), curve(args[0].components[1]),
+                              curve(args[0].components[2]));
+}
+Value llsRGB2Linear(Args args) {
+    const auto curve = [](double c) { return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4); };
+    return Value::make_vector(curve(args[0].components[0]), curve(args[0].components[1]),
+                              curve(args[0].components[2]));
+}
+
 // Add at the end: compiled bytecode holds these indexes, after library.cpp's.
 const Builtin more_builtins[] = {
     {"llStringLength", llStringLength},
@@ -1217,6 +1314,9 @@ const Builtin more_builtins[] = {
     // The old name's own faults are not reproduced: it answers as the
     // corrected function does.
     {"llXorBase64Strings", llXorBase64StringsCorrect},
+    {"iwParseString2List", iwParseString2List},
+    {"llLinear2sRGB", llLinear2sRGB},
+    {"llsRGB2Linear", llsRGB2Linear},
 };
 
 const std::size_t more_builtin_count = sizeof(more_builtins) / sizeof(more_builtins[0]);

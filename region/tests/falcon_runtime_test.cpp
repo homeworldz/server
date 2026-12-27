@@ -756,5 +756,36 @@ int main() {
         assert(told.size() == 2 && told[0] == "4 <0.25000, 0.50000, 0.00000> -1" &&
                told[1] == "-1 <-1.00000, -1.00000, 0.00000> -1");
     }
+    // A script reset from outside starts over; one that has stopped on an
+    // error is not running until it is.
+    {
+        std::vector<std::string> told;
+        FalconRuntime other([&](FalconHostMessage message) { told.push_back(message.text); });
+        assert(other.rez({"reset-asset", "reset", "reset-object", "owner"}, R"LSL(
+            integer n;
+            default {
+                state_entry() { llOwnerSay("entry " + (string)n); llSetTimerEvent(60.0); }
+                touch_start(integer t) { ++n; llOwnerSay("touch " + (string)n); if (n == 2) n = 1 / 0; }
+            }
+        )LSL", true).running);
+        using homeworldz::script::Value;
+        const auto touch = [&] {
+            other.dispatch_event("reset-object", "touch_start", {Value::make_integer(1)});
+            for (int i = 0; i < 4; ++i) other.run_tick();
+        };
+        other.run_tick();
+        touch();
+        assert(other.running("reset-object", "reset") && !other.running("reset-object", "nobody"));
+        assert(other.reset("reset-object", "reset") && !other.reset("reset-object", "nobody"));
+        for (int i = 0; i < 4; ++i) other.run_tick();
+        touch();
+        touch();
+        assert(!other.running("reset-object", "reset"));
+        assert(other.reset("reset-object", "reset"));
+        for (int i = 0; i < 4; ++i) other.run_tick();
+        assert(other.running("reset-object", "reset"));
+        assert(told.size() == 7 && told[0] == "entry 0" && told[1] == "touch 1" && told[2] == "entry 0" &&
+               told[3] == "touch 1" && told[4] == "touch 2" && told[6] == "entry 0");
+    }
     return 0;
 }

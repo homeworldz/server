@@ -105,6 +105,12 @@ public:
     bool set_enabled(std::string_view object_id, std::string_view inventory_item_id,
                      bool enabled);
     bool erase(std::string_view object_id, std::string_view inventory_item_id);
+    // Whether a script is there and running: started, and not stopped by an
+    // error.
+    bool running(std::string_view object_id, std::string_view inventory_item_id) const;
+    // llResetOtherScript: a script started over from its default state, as
+    // llResetScript does for the script that calls it.
+    bool reset(std::string_view object_id, std::string_view inventory_item_id);
     // Stops every script in an object that has left the scene. Returns how
     // many there were.
     std::size_t erase_object(std::string_view object_id);

@@ -220,6 +220,8 @@ VM::VM(const Program& program) : program_(program), globals_(program.global_defa
                               : name == "llGetUsedMemory"   ? HostKind::UsedMemory
                               : name == "llGetFreeMemory"   ? HostKind::FreeMemory
                               : name == "llGetMemoryLimit"  ? HostKind::MemoryLimit
+                              : name == "llGetSPMaxMemory"  ? HostKind::UsedMemory
+                              : name == "llSetMemoryLimit"  ? HostKind::SetMemoryLimit
                                                             : HostKind::Region);
     }
     unix_time_ = [] {
@@ -584,6 +586,16 @@ void VM::step() {
             case HostKind::MemoryLimit:
                 stack_.push_back(Value::make_integer(static_cast<std::int32_t>(memory_limit_)));
                 break;
+            case HostKind::SetMemoryLimit: {
+                // A script may lower its own limit, never below what it holds
+                // now and never above what it was given.
+                const std::int64_t wanted = args.empty() ? 0 : args[0].integer;
+                const bool taken = wanted > 0 && static_cast<std::size_t>(wanted) >= memory_used() &&
+                                   static_cast<std::size_t>(wanted) <= memory_ceiling_;
+                if (taken) memory_limit_ = static_cast<std::size_t>(wanted);
+                stack_.push_back(Value::make_integer(taken ? 1 : 0));
+                break;
+            }
             default:
                 break;
             }

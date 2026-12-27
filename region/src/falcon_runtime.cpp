@@ -682,6 +682,31 @@ bool FalconRuntime::erase(std::string_view object_id, std::string_view inventory
     return impl_->erase(instance_key(object_id, inventory_item_id));
 }
 
+bool FalconRuntime::running(std::string_view object_id,
+                            std::string_view inventory_item_id) const {
+    const auto found = impl_->scripts.find(instance_key(object_id, inventory_item_id));
+    return found != impl_->scripts.end() && found->second->enabled && !found->second->trapped;
+}
+
+bool FalconRuntime::reset(std::string_view object_id, std::string_view inventory_item_id) {
+    const auto found = impl_->scripts.find(instance_key(object_id, inventory_item_id));
+    if (found == impl_->scripts.end()) return false;
+    auto& script = *found->second;
+    impl_->set_timer(script, 0.0);
+    if (script.asleep) {
+        impl_->sleepers.erase({script.wake_at, &script});
+        script.asleep = false;
+    }
+    script.pending.clear();
+    script.timer_pending = false;
+    script.listens.clear();
+    script.detected.clear();
+    script.trapped = false;
+    script.vm.start();
+    impl_->mark_ready(script);
+    return true;
+}
+
 std::size_t FalconRuntime::erase_object(std::string_view object_id) {
     const auto object = impl_->by_object.find(std::string(object_id));
     if (object == impl_->by_object.end()) return 0;

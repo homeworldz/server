@@ -681,6 +681,21 @@ void inworldz() {
                  "llOwnerSay((string)llStringLength((string)k) + llGetSubString((string)k, 14, 14) + "
                  "(string)(k != llGenerateKey()) + (string)(llGetFreeMemory() + llGetUsedMemory() == llGetMemoryLimit()));"}),
            {"0 97 6363201", "b0,b1 c0,c1 b0,a1 0", "36411"});
+    expect("iwParseString2List's options, the colour curves and llSetMemoryLimit",
+           says("",
+                {"llOwnerSay(llDumpList2String(iwParseString2List(\"a, b,,c\", [\",\"], [], []), \"|\") + \" \" + "
+                 "llDumpList2String(iwParseString2List(\"a, b,,c\", [\",\"], [], [\"keepnulls\", 1, \"trimstrings\", 3]), \"|\") + \" \" + "
+                 "llDumpList2String(iwParseString2List(\"a,b,c,d\", [\",\"], [], [\"maxsplits\", 2]), \"|\") + \" \" + "
+                 "llDumpList2String(iwParseString2List(\"a=b;c\", [\";\"], [\"=\", \";\"], [\"capitalize\", 1]), \"|\"));",
+                 "list typed = iwParseString2List(\"7;1.5;x;<1,2,3>\", [\";\"], [], [\"autocast\", 2]);",
+                 "llOwnerSay((string)llGetListEntryType(typed, 0) + (string)llGetListEntryType(typed, 1) + "
+                 "(string)llGetListEntryType(typed, 2) + (string)llGetListEntryType(typed, 3));",
+                 "vector c = llLinear2sRGB(<0.0, 0.5, 1.0>); vector d = llsRGB2Linear(c);",
+                 "llOwnerSay((string)llRound(c.y * 1000) + \" \" + (string)llRound(d.y * 1000) + \" \" + (string)llRound(c.z));",
+                 "integer lowered = llSetMemoryLimit(65536);",
+                 "llOwnerSay((string)lowered + (string)(llGetMemoryLimit() == 65536) + "
+                 "(string)llSetMemoryLimit(1) + (string)llSetMemoryLimit(1000000) + (string)(llGetSPMaxMemory() > 0));"}),
+           {"a| b|c a|b||c a|b|c,d A|=|B|C", "1235", "735 500 1", "11001"});
 }
 
 // What a Session said, or why it could not run.

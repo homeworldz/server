@@ -5946,6 +5946,10 @@ int main(int argc, char* argv[]) {
     };
     // Notecards scripts have read, by asset: each line of their text.
     std::unordered_map<std::string, std::vector<std::string>> script_notecards;
+    // What a script asked for that cannot be done while it is running: taking
+    // itself out of its prim, or its whole object out of the world. Done when
+    // the tick's scripts have all had their turn.
+    std::vector<std::function<void()>> script_after_tick;
     script_chat_heard = [&](const homeworldz::script::FalconHostMessage& message,
                             const std::string& name, const homeworldz::scene::Vector3& origin) {
         falcon.hear(message.channel, name, message.identity.object_id, message.text,
@@ -6492,6 +6496,379 @@ int main(int argc, char* argv[]) {
                                       {Value::make_key(query), Value::make_string(std::move(answer))});
             return Value::make_key(query);
         }
+        // The land. A point is given as an offset from where the prim is.
+        const auto here = wearer ? wearer->position : prim->position;
+        const auto ground_at = [&](double x, double y) {
+            return collision_ground_height({(std::clamp)(x, 0.0, static_cast<double>(region_size_x)),
+                                            (std::clamp)(y, 0.0, static_cast<double>(region_size_y)), 0.0});
+        };
+        const auto ground_normal = [&](const Value& offset) {
+            const double x = here.x + offset.components[0], y = here.y + offset.components[1];
+            const double dx = (ground_at(x + 1.0, y) - ground_at(x - 1.0, y)) / 2.0;
+            const double dy = (ground_at(x, y + 1.0) - ground_at(x, y - 1.0)) / 2.0;
+            const double length = std::sqrt(dx * dx + dy * dy + 1.0);
+            return homeworldz::scene::Vector3{-dx / length, -dy / length, 1.0 / length};
+        };
+        if (name == "llGround" && args.size() == 1)
+            return Value::make_float(
+                ground_at(here.x + args[0].components[0], here.y + args[0].components[1]));
+        if (name == "llGroundNormal" && args.size() == 1) return vector_of(ground_normal(args[0]));
+        if ((name == "llGroundSlope" || name == "llGroundContour") && args.size() == 1) {
+            // The slope runs up the hill, and the contour across it.
+            const auto normal = ground_normal(args[0]);
+            const homeworldz::scene::Vector3 slope{
+                normal.x, normal.y, -(normal.x * normal.x + normal.y * normal.y) / normal.z};
+            const double length = std::sqrt(slope.x * slope.x + slope.y * slope.y + slope.z * slope.z);
+            if (length < 1e-9) return Value::make_vector(0, 0, 0);
+            if (name == "llGroundSlope")
+                return Value::make_vector(slope.x / length, slope.y / length, slope.z / length);
+            const double flat = std::sqrt(slope.x * slope.x + slope.y * slope.y);
+            return Value::make_vector(-slope.y / flat, slope.x / flat, 0.0);
+        }
+        if (name == "llWater" && args.size() == 1) return Value::make_float(region_settings.water_height);
+        // There is no weather here: the air is still and the sky is clear.
+        if (name == "llWind" && args.size() == 1) return Value::make_vector(0, 0, 0);
+        if (name == "llCloud" && args.size() == 1) return Value::make_float(0.0);
+        if (name == "llEdgeOfWorld" && args.size() == 2) {
+            // Whether following a direction from a point leaves the region
+            // where no neighbour is.
+            const double dx = args[1].components[0], dy = args[1].components[1];
+            if (dx == 0.0 && dy == 0.0) return Value::make_integer(1);
+            const double tx = dx > 0 ? (region_size_x - args[0].components[0]) / dx
+                              : dx < 0 ? -args[0].components[0] / dx : 1e300;
+            const double ty = dy > 0 ? (region_size_y - args[0].components[1]) / dy
+                              : dy < 0 ? -args[0].components[1] / dy : 1e300;
+            const double t = (std::min)(tx, ty) + 1.0;
+            const auto crossing = homeworldz::region::plan_border_crossing(
+                region_grid_x, region_grid_y, region_size_x, region_size_y,
+                {args[0].components[0] + dx * t, args[0].components[1] + dy * t, args[0].components[2]},
+                region_neighbors);
+            return Value::make_integer(crossing ? 0 : 1);
+        }
+        // The sun, from the hour the region or its estate keeps: up in the
+        // east at six, overhead at noon. The moon is across the sky from it.
+        const bool sun_call = name == "llGetSunDirection" || name == "llGetRegionSunDirection" ||
+            name == "llGetMoonDirection" || name == "llGetRegionMoonDirection" ||
+            name == "llGetSunRotation" || name == "llGetRegionSunRotation" ||
+            name == "llGetMoonRotation" || name == "llGetRegionMoonRotation" ||
+            name == "llGetTimeOfDay" || name == "llGetRegionTimeOfDay";
+        if (sun_call) {
+            const double hour = 6.0 + (region_settings.use_estate_sun && region_estate
+                                           ? region_estate->sun_hour : region_settings.sun_hour);
+            // A day here is Second Life's four hours long.
+            if (name == "llGetTimeOfDay" || name == "llGetRegionTimeOfDay")
+                return Value::make_float(std::fmod(hour, 24.0) / 24.0 * 14400.0);
+            const double angle = (hour - 6.0) / 24.0 * 6.283185307179586;
+            const double sign = name.find("Moon") != std::string::npos ? -1.0 : 1.0;
+            const double x = sign * std::cos(angle), z = sign * std::sin(angle);
+            if (name.find("Direction") != std::string::npos) return Value::make_vector(x, 0.0, z);
+            // The rotation that turns the x axis to face it, about the y axis.
+            const double half = std::atan2(-z, x) / 2.0;
+            return Value::make_rotation(0.0, std::sin(half), 0.0, std::cos(half));
+        }
+        if (name == "llGetDayLength" || name == "llGetRegionDayLength") return Value::make_integer(14400);
+        if (name == "llGetDayOffset" || name == "llGetRegionDayOffset") return Value::make_integer(0);
+        if (name == "llGetRegionFPS") return Value::make_float(45.0);
+        if (name == "llGetRegionTimeDilation") return Value::make_float(1.0);
+        // Parcels.
+        const auto parcel_under = [&](double x, double y) -> const homeworldz::parcel::Parcel* {
+            return parcels ? parcels->parcel_at(static_cast<float>(x), static_cast<float>(y)) : nullptr;
+        };
+        if (name == "llGetLandOwnerAt" && args.size() == 1) {
+            const auto* parcel = parcel_under(args[0].components[0], args[0].components[1]);
+            return parcel && !parcel->owner_id.empty() ? Value::make_key(parcel->owner_id) : null_key;
+        }
+        if (name == "llGetParcelFlags" && args.size() == 1) {
+            const auto* parcel = parcel_under(args[0].components[0], args[0].components[1]);
+            return Value::make_integer(parcel ? static_cast<std::int32_t>(parcel->flags) : 0);
+        }
+        if (name == "llGetParcelMusicURL") {
+            // Told only to the parcel owner's own scripts, as in Second Life.
+            const auto* parcel = parcel_under(here.x, here.y);
+            return Value::make_string(parcel && parcel->owner_id == prim->owner_id ? parcel->music_url
+                                                                                   : std::string{});
+        }
+        if (name == "llOverMyLand" && args.size() == 1) {
+            const auto* body = avatar_keyed(args[0].str);
+            const auto* other = body ? body : entity_keyed(args[0].str);
+            const auto* parcel = other ? parcel_under(other->position.x, other->position.y) : nullptr;
+            return Value::make_integer(parcel && parcel->owner_id == prim->owner_id ? 1 : 0);
+        }
+        if (name == "llGetParcelDetails" && args.size() == 2) {
+            const auto* parcel = parcel_under(args[0].components[0], args[0].components[1]);
+            std::vector<Value> details;
+            if (!parcel) return Value::make_list({});
+            for (const auto& wanted : args[1].items()) {
+                switch (wanted.type == Type::Integer ? wanted.integer : -1) {
+                case 0: details.push_back(Value::make_string(parcel->name)); break;
+                case 1: details.push_back(Value::make_string(parcel->description)); break;
+                case 2: details.push_back(Value::make_key(parcel->owner_id)); break;
+                case 3: details.push_back(parcel->group_id.empty() ? null_key
+                                                                   : Value::make_key(parcel->group_id)); break;
+                case 4: details.push_back(Value::make_integer(
+                            parcel->area(parcels->cells_x(), parcels->cells_y()))); break;
+                case 5: details.push_back(Value::make_key(parcel->global_id)); break;
+                case 6: details.push_back(Value::make_integer(1)); break;
+                case 9: details.push_back(Value::make_vector(parcel->user_location.x,
+                            parcel->user_location.y, parcel->user_location.z)); break;
+                case 10: details.push_back(Value::make_vector(parcel->user_look_at.x,
+                             parcel->user_look_at.y, parcel->user_look_at.z)); break;
+                case 11: details.push_back(Value::make_integer(parcel->landing_type)); break;
+                case 12: details.push_back(Value::make_integer(
+                             static_cast<std::int32_t>(parcel->flags))); break;
+                default: break;
+                }
+            }
+            return Value::make_list(std::move(details));
+        }
+        // What an avatar here is doing.
+        const auto live_keyed = [&](const std::string& id) -> const std::string* {
+            for (const auto& [key, live] : avatars)
+                if (live.user_id == id) return &key;
+            return nullptr;
+        };
+        if ((name == "llGetAgentInfo" || name == "llGetAnimation") && args.size() == 1) {
+            const auto* key = live_keyed(args[0].str);
+            if (!key) return name == "llGetAnimation" ? Value::make_string({}) : Value::make_integer(0);
+            const auto& live = avatars.at(*key);
+            const auto& state = live.controller.state();
+            const double speed = std::sqrt(state.velocity.x * state.velocity.x +
+                                           state.velocity.y * state.velocity.y);
+            const bool sitting = live.seat.has_value();
+            const bool on_object = sitting && live.seat->prim != 0;
+            const bool moving = !sitting && speed > 0.1;
+            if (name == "llGetAnimation")
+                return Value::make_string(
+                    on_object ? "Sitting" : sitting ? "Sitting on Ground"
+                    : state.flying ? (moving ? "Flying" : "Hovering")
+                    : !state.grounded ? (state.velocity.z > 0.0 ? "Jumping" : "Falling Down")
+                    : moving ? (live.always_run ? "Running" : "Walking") : "Standing");
+            std::int32_t info = 0;
+            if (state.flying) info |= 0x0001;
+            bool worn = false, scripted = false;
+            for (const auto& [entity_id, candidate] : scene.entities()) {
+                static_cast<void>(entity_id);
+                if (candidate.attachment_point == 0 || candidate.parent_id != live.entity_id) continue;
+                worn = true;
+                if (falcon.object_script_status(candidate.object_id).scripted) scripted = true;
+            }
+            if (worn) info |= 0x0002;
+            if (scripted) info |= 0x0004;
+            if (sitting) info |= 0x0010;
+            if (on_object) info |= 0x0020;
+            if (moving && state.grounded && !state.flying) info |= 0x0080;
+            if (!sitting && (state.flying || !state.grounded)) info |= 0x0100;
+            if (live.always_run) info |= 0x1000;
+            return Value::make_integer(info);
+        }
+        if (name == "llGetAnimationList" && args.size() == 1) {
+            std::vector<Value> playing;
+            if (const auto* key = live_keyed(args[0].str)) {
+                const auto found = avatar_animations.find(*key);
+                if (found != avatar_animations.end())
+                    for (const auto& entry : found->second)
+                        playing.push_back(Value::make_key(homeworldz::viewer::format_uuid(entry.animation_id)));
+            }
+            return Value::make_list(std::move(playing));
+        }
+        if (name == "llGetAgentLanguage" && args.size() == 1) return Value::make_string({});
+        if (name == "llGetAttachedList" && args.size() == 1) {
+            const auto* key = live_keyed(args[0].str);
+            if (!key) return Value::make_list({Value::make_string("NOT FOUND")});
+            std::vector<Value> worn;
+            for (const auto& [entity_id, candidate] : scene.entities()) {
+                static_cast<void>(entity_id);
+                if (candidate.attachment_point != 0 && candidate.parent_id == avatars.at(*key).entity_id)
+                    worn.push_back(Value::make_key(candidate.object_id));
+            }
+            return Value::make_list(std::move(worn));
+        }
+        // Questions answered by a dataserver event. Someone in this region is
+        // known here; for a name, anyone else is looked up on the grid.
+        const bool about_agent = (name == "llRequestAgentData" && args.size() == 2) ||
+            ((name == "llRequestDisplayName" || name == "llRequestUsername" ||
+              name == "llRequestUserKey") && args.size() == 1);
+        if (about_agent) {
+            const auto dotted = [](std::string text) {
+                for (auto& character : text)
+                    character = character == ' ' ? '.'
+                        : static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+                return text;
+            };
+            std::optional<std::string> answer;
+            if (name == "llRequestUserKey") {
+                answer = "00000000-0000-0000-0000-000000000000";
+                const auto wanted = dotted(args[0].str);
+                for (const auto& [key, live] : avatars) {
+                    static_cast<void>(key);
+                    const auto* body = scene.find(live.entity_id);
+                    if (body && (dotted(body->name) == wanted || dotted(body->name) == wanted + ".resident"))
+                        answer = live.user_id;
+                }
+            } else {
+                const auto* body = avatar_keyed(args[0].str);
+                const std::int32_t data = name == "llRequestAgentData" ? args[1].integer : 2;
+                const auto full_name = [&]() -> std::optional<std::string> {
+                    if (body) return body->name;
+                    if (!viewer_grid || !homeworldz::viewer::parse_uuid(args[0].str)) return std::nullopt;
+                    try {
+                        if (const auto user = viewer_grid->find_user(args[0].str)) return user->username;
+                    } catch (const std::exception&) {
+                    }
+                    return std::nullopt;
+                };
+                if (data == 1) answer = body ? "1" : "0";
+                else if (data == 2) {
+                    answer = full_name();
+                    if (answer && name == "llRequestUsername") answer = dotted(*answer);
+                }
+                // Ratings were retired by Second Life, which answers with
+                // zeroes; there is no payment information on this grid.
+                else if (data == 4) answer = "0,0,0,0,0,0";
+                else if (data == 8) answer = "0";
+            }
+            if (!answer) return null_key;
+            const auto query = homeworldz::viewer::random_uuid();
+            falcon.dispatch_to_script(caller.object_id, caller.inventory_item_id, "dataserver",
+                                      {Value::make_key(query), Value::make_string(*answer)});
+            return Value::make_key(query);
+        }
+        // The other scripts in this prim.
+        const auto script_named = [&](const std::string& wanted) -> const homeworldz::scene::TaskInventoryItem* {
+            for (const auto& item : prim->task_inventory)
+                if (item.asset_type == 10 && item.name == wanted) return &item;
+            return nullptr;
+        };
+        if (name == "llGetScriptState" && args.size() == 1) {
+            const auto* item = script_named(args[0].str);
+            return Value::make_integer(item && falcon.running(prim->object_id, item->item_id) ? 1 : 0);
+        }
+        if ((name == "llSetScriptState" && args.size() == 2) ||
+            (name == "llResetOtherScript" && args.size() == 1)) {
+            const auto* item = script_named(args[0].str);
+            if (!item) return std::nullopt;
+            const auto object_id = prim->object_id;
+            const auto item_id = item->item_id;
+            const bool reset = name == "llResetOtherScript";
+            const bool run = !reset && args[1].integer != 0;
+            // A script stopping itself stops when this event of it is over.
+            script_after_tick.push_back([&, object_id, item_id, reset, run] {
+                if (reset) static_cast<void>(falcon.reset(object_id, item_id));
+                else static_cast<void>(falcon.set_enabled(object_id, item_id, run));
+            });
+            return std::nullopt;
+        }
+        if (name == "llRemoveInventory" && args.size() == 1) {
+            const auto item = std::find_if(prim->task_inventory.begin(), prim->task_inventory.end(),
+                [&](const auto& candidate) { return candidate.name == args[0].str; });
+            if (item == prim->task_inventory.end()) return std::nullopt;
+            const auto object_id = prim->object_id;
+            const auto item_id = item->item_id;
+            const bool was_script = item->asset_type == 10;
+            prim->task_inventory.erase(item);
+            prim->task_inventory_serial = prim->task_inventory_serial == 65535
+                ? 1 : static_cast<std::uint16_t>(prim->task_inventory_serial + 1);
+            // A script may remove itself, which cannot happen under its feet.
+            if (was_script)
+                script_after_tick.push_back([&, object_id, item_id, prim_id] {
+                    static_cast<void>(falcon.erase(object_id, item_id));
+                    if (const auto* left = scene.find(prim_id))
+                        broadcast_object_update(*left, std::chrono::steady_clock::now());
+                });
+            return std::nullopt;
+        }
+        if (name == "llGetInventoryAcquireTime" && args.size() == 1) {
+            for (const auto& item : prim->task_inventory)
+                if (item.name == args[0].str) {
+                    const auto when = static_cast<std::time_t>(item.creation_date);
+                    std::tm utc{};
+#ifdef _WIN32
+                    gmtime_s(&utc, &when);
+#else
+                    gmtime_r(&when, &utc);
+#endif
+                    char text[32];
+                    std::strftime(text, sizeof text, "%Y-%m-%dT%H:%M:%SZ", &utc);
+                    return Value::make_string(text);
+                }
+            return Value::make_string({});
+        }
+        // What the object weighs and where it reaches. A prim's mass is its
+        // box's volume at its density, on Second Life's scale where a metre
+        // cube of the usual density is ten.
+        const auto mass_of = [&](const homeworldz::scene::Entity& root) {
+            double mass = 0.0;
+            for (const auto id : linkset_of(root.id))
+                if (const auto* part = scene.find(id))
+                    mass += part->scale.x * part->scale.y * part->scale.z * part->physics_density / 100.0;
+            return mass;
+        };
+        if (name == "llGetMass" || name == "llGetMassMKS")
+            return Value::make_float(mass_of(*own_root) * (name == "llGetMassMKS" ? 100.0 : 1.0));
+        if (name == "llGetObjectMass" && args.size() == 1) {
+            // An avatar weighs what Second Life says one does.
+            if (avatar_keyed(args[0].str)) return Value::make_float(1.9);
+            const auto* other = entity_keyed(args[0].str);
+            if (!other) return Value::make_float(0.0);
+            const auto* other_root = other->attachment_point != 0 || other->parent_id == 0
+                                         ? other : scene.find(other->parent_id);
+            return Value::make_float(mass_of(other_root ? *other_root : *other));
+        }
+        const auto box_of = [&](const homeworldz::scene::Entity& root) {
+            // The box round every prim, in the root's own frame.
+            homeworldz::scene::Vector3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+            for (const auto id : linkset_of(root.id)) {
+                const auto* part = scene.find(id);
+                if (!part) continue;
+                const bool is_root = part->id == root.id;
+                for (int corner = 0; corner < 8; ++corner) {
+                    homeworldz::scene::Vector3 point{
+                        (corner & 1 ? 0.5 : -0.5) * part->scale.x,
+                        (corner & 2 ? 0.5 : -0.5) * part->scale.y,
+                        (corner & 4 ? 0.5 : -0.5) * part->scale.z};
+                    if (!is_root) {
+                        point = homeworldz::scene::rotate_vector(point, part->local_rotation);
+                        point = {point.x + part->local_position.x, point.y + part->local_position.y,
+                                 point.z + part->local_position.z};
+                    }
+                    low = {(std::min)(low.x, point.x), (std::min)(low.y, point.y), (std::min)(low.z, point.z)};
+                    high = {(std::max)(high.x, point.x), (std::max)(high.y, point.y), (std::max)(high.z, point.z)};
+                }
+            }
+            return std::pair{low, high};
+        };
+        if (name == "llGetBoundingBox" && args.size() == 1) {
+            if (const auto* body = avatar_keyed(args[0].str))
+                return Value::make_list({
+                    Value::make_vector(-body->scale.x / 2, -body->scale.y / 2, -body->scale.z / 2),
+                    Value::make_vector(body->scale.x / 2, body->scale.y / 2, body->scale.z / 2)});
+            const auto* other = entity_keyed(args[0].str);
+            if (!other) return Value::make_list({});
+            const auto* other_root = other->attachment_point != 0 || other->parent_id == 0
+                                         ? other : scene.find(other->parent_id);
+            const auto box = box_of(other_root ? *other_root : *other);
+            return Value::make_list({vector_of(box.first), vector_of(box.second)});
+        }
+        if (name == "llGetGeometricCenter" || name == "llGetCenterOfMass") {
+            const auto box = box_of(*own_root);
+            const homeworldz::scene::Vector3 centre{(box.first.x + box.second.x) / 2,
+                (box.first.y + box.second.y) / 2, (box.first.z + box.second.z) / 2};
+            if (name == "llGetGeometricCenter") return vector_of(centre);
+            const auto turned = homeworldz::scene::rotate_vector(centre, own_root->rotation);
+            const auto base = wearer ? wearer->position : own_root->position;
+            return Value::make_vector(base.x + turned.x, base.y + turned.y, base.z + turned.z);
+        }
+        if (name == "llGetObjectPermMask" && args.size() == 1) {
+            const auto mask = args[0].integer == 0 ? own_root->base_permissions
+                : args[0].integer == 1 ? own_root->owner_permissions
+                : args[0].integer == 2 ? own_root->group_permissions
+                : args[0].integer == 3 ? own_root->everyone_permissions
+                : args[0].integer == 4 ? own_root->next_owner_permissions : 0u;
+            return Value::make_integer(static_cast<std::int32_t>(mask));
+        }
+        // Groups are not kept here, so nothing is in the same one.
+        if (name == "llSameGroup" && args.size() == 1) return Value::make_integer(0);
+        if (name == "llGetStartString") return Value::make_string({});
         // llMessageLinked: a link_message event for the scripts in the prims
         // the link number names, the sender's own prim included when it is
         // one of them.
@@ -18513,6 +18890,11 @@ int main(int argc, char* argv[]) {
             else ++iterator;
         }
         const auto script_tick = falcon.run_tick();
+        {
+            const auto deferred = std::move(script_after_tick);
+            script_after_tick.clear();
+            for (const auto& act : deferred) act();
+        }
         // A script in a new state may handle touches where it did not, or
         // the other way about, and a viewer learns that from an update.
         for (const auto& changed_object : script_tick.state_changed)
