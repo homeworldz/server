@@ -3261,8 +3261,26 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
     if (!append_binary(output, object.texture_entry, 2) || !append_binary(output, {}, 1) ||
         !append_binary(output, name_values, 2)) return {}; // texture, animation, name/value
     const std::array<std::byte, 1> prim_count{std::byte{1}};
-    if (!append_binary(output, prim_count, 2) || !append_binary(output, {}, 1)) return {}; // data, text
-    output.insert(output.end(), 4, std::byte{}); // text color
+    if (!append_binary(output, prim_count, 2)) return {}; // data
+    // Text: at most 254 bytes and the zero that ends it, cut between
+    // characters.
+    std::vector<std::byte> text;
+    if (!object.text.empty()) {
+        std::size_t length = (std::min<std::size_t>)(object.text.size(), 254);
+        while (length > 0 && length < object.text.size() &&
+               (static_cast<unsigned char>(object.text[length]) & 0xC0) == 0x80)
+            --length;
+        for (std::size_t index = 0; index < length; ++index)
+            text.push_back(static_cast<std::byte>(object.text[index]));
+        text.push_back(std::byte{});
+    }
+    if (!append_binary(output, text, 1)) return {};
+    // Text colour. The last byte is how transparent the text is, not how
+    // opaque: the viewer reads it as 255 less the alpha.
+    for (std::size_t index = 0; index < 3; ++index)
+        output.push_back(static_cast<std::byte>(object.text_color[index]));
+    output.push_back(static_cast<std::byte>(
+        object.text.empty() ? 0 : 255 - object.text_color[3]));
     if (!append_binary(output, {}, 1) || !append_binary(output, {}, 1)) return {}; // media, particles
     // ExtraParams names a prim's shaping asset. Viewers require the dedicated
     // mesh parameter (0x60) for mesh prims — a sculpt parameter (0x30)

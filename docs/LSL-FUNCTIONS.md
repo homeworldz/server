@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 188 |
+| Functions Falcon runs today | 189 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -508,7 +508,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llSetSoundQueueing(integer queue)` | sound | 7268 |  |
 | `void llSetSoundRadius(float radius)` | sound | 7278 |  |
 | `void llSetStatus(integer status, integer value)` | motion | 1475 |  |
-| `void llSetText(string text, vector color, float alpha)` | prim | 5516 |  |
+| `void llSetText(string text, vector color, float alpha)` | prim | 5516 | yes |
 | `void llSetTexture(string texture, integer face)` | prim | 2118 |  |
 | `void llSetTextureAnim(integer mode, integer face, integer sizex, integer sizey, float start, float length, float rate)` | prim | 7326 |  |
 | `void llSetTimerEvent(float sec)` | script | 3559 | yes |

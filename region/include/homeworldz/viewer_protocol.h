@@ -1061,6 +1061,10 @@ struct StaticObject {
     std::uint8_t state{};
     // What a left click does: 0 touches, 1 sits (llSetClickAction).
     std::uint8_t click_action{};
+    // The text floating over the object and its colour as red, green, blue
+    // and opacity (llSetText).
+    std::string text;
+    std::array<std::uint8_t, 4> text_color{};
     // The inventory item a worn object came from, sent as the NameValue
     // "AttachItemID". Not decoration: the viewer identifies attachments by it,
     // and every attachment carrying the same (null) id is read as the same item

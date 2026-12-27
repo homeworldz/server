@@ -1319,6 +1319,23 @@ bool render_material_extra_params() {
     const auto without = encode_static_object_update(0x0102030405060708ULL, plain);
     // type (2) + size (4) + count (1) + one entry (17)
     if (without.size() + 24 != encoded.size()) return false;
+
+    // Floating text: its bytes and the zero that ends them, then the colour
+    // with the last byte turned round, since the viewer reads it as how
+    // transparent the text is.
+    StaticObject lettered = plain;
+    lettered.text = "Hi";
+    lettered.text_color = {255, 128, 0, 204};
+    const auto with_text = encode_static_object_update(0x0102030405060708ULL, lettered);
+    if (with_text.size() != without.size() + 3) return false;
+    const auto wanted = bytes({3, 'H', 'i', 0, 255, 128, 0, 51});
+    if (std::search(with_text.begin(), with_text.end(), wanted.begin(), wanted.end()) ==
+        with_text.end())
+        return false;
+    // And none: an empty text and four zero bytes, as before.
+    const auto blank = bytes({1, 0, 0, 0, 0, 0, 0, 0, 0});
+    if (std::search(without.begin(), without.end(), blank.begin(), blank.end()) == without.end())
+        return false;
     return true;
 }
 

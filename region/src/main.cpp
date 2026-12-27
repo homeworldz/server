@@ -1427,6 +1427,8 @@ std::optional<homeworldz::viewer::StaticObject> static_object_from_entity(
     }
     object.face_materials = entity.face_materials;
     object.click_action = entity.click_action;
+    object.text = entity.hover_text;
+    object.text_color = entity.hover_color;
     object.path_curve = entity.path_curve;
     object.profile_curve = entity.profile_curve;
     object.path_begin = entity.path_begin;
@@ -1492,6 +1494,8 @@ void apply_object_asset(
     entity.sit_target_position = asset.sit_target_position;
     entity.sit_target_rotation = asset.sit_target_rotation;
     entity.sit_text = asset.sit_text;
+    entity.hover_text = asset.hover_text;
+    entity.hover_color = asset.hover_color;
     entity.click_action = asset.click_action;
     entity.camera_eye_offset = asset.camera_eye_offset;
     entity.camera_at_offset = asset.camera_at_offset;
@@ -6029,6 +6033,24 @@ int main(int argc, char* argv[]) {
             if (prim->sit_text != args[0].str) {
                 prim->sit_text = args[0].str;
                 persist_sit_settings(*prim, false);
+            }
+            return std::nullopt;
+        }
+        // llSetText: viewers are told now, and the text is kept by the next
+        // scene save rather than one of its own, since a script may change
+        // it every second.
+        if (name == "llSetText" && args.size() == 3) {
+            const auto channel = [](double part) {
+                return static_cast<std::uint8_t>(std::lround((std::clamp)(part, 0.0, 1.0) * 255.0));
+            };
+            const std::array<std::uint8_t, 4> color{
+                channel(args[1].components[0]), channel(args[1].components[1]),
+                channel(args[1].components[2]),
+                channel(args[2].type == Type::Integer ? args[2].integer : args[2].components[0])};
+            if (prim->hover_text != args[0].str || prim->hover_color != color) {
+                prim->hover_text = args[0].str;
+                prim->hover_color = color;
+                send_entity_update(*prim, std::chrono::steady_clock::now());
             }
             return std::nullopt;
         }

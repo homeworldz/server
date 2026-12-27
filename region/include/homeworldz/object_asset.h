@@ -70,6 +70,10 @@ struct ObjectAsset {
     scene::Vector3 sit_target_rotation;
     // The rest of what a sit script sets on its prim (ADR 0040), carried for
     // the same reason.
+    // The text a script floats over the prim (llSetText), and its colour as
+    // red, green, blue and opacity. Empty for none.
+    std::string hover_text;
+    std::array<std::uint8_t, 4> hover_color{};
     std::string sit_text;
     std::uint8_t click_action{};
     scene::Vector3 camera_eye_offset;

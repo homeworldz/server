@@ -533,6 +533,20 @@ private:
         expect_string("cameraAtOffset");
         expect(":");
         result.camera_at_offset = vector();
+        if (consume("}")) return result;
+        expect(",");
+        expect_string("hoverText");
+        expect(":");
+        result.hover_text = string();
+        expect(",");
+        expect_string("hoverColor");
+        expect(":");
+        const auto hover_color = unsigned_integer();
+        if (hover_color > 0xFFFFFFFFu) fail("hover colour is outside the supported range");
+        result.hover_color = {static_cast<std::uint8_t>(hover_color >> 24),
+                              static_cast<std::uint8_t>(hover_color >> 16),
+                              static_cast<std::uint8_t>(hover_color >> 8),
+                              static_cast<std::uint8_t>(hover_color)};
         expect("}");
         return result;
     }
@@ -662,7 +676,8 @@ std::string snapshot_json(const scene::Scene& scene) {
             return '[' + std::to_string(value.x) + ',' + std::to_string(value.y) + ',' +
                    std::to_string(value.z) + ']';
         };
-        const bool sit_extras = !entity->sit_text.empty() || entity->click_action != 0 ||
+        const bool hover = !entity->hover_text.empty();
+        const bool sit_extras = hover || !entity->sit_text.empty() || entity->click_action != 0 ||
             entity->camera_eye_offset.x != 0.0 || entity->camera_eye_offset.y != 0.0 ||
             entity->camera_eye_offset.z != 0.0 || entity->camera_at_offset.x != 0.0 ||
             entity->camera_at_offset.y != 0.0 || entity->camera_at_offset.z != 0.0;
@@ -674,6 +689,12 @@ std::string snapshot_json(const scene::Scene& scene) {
                 ",\"clickAction\":" + std::to_string(entity->click_action) +
                 ",\"cameraEyeOffset\":" + vector_json(entity->camera_eye_offset) +
                 ",\"cameraAtOffset\":" + vector_json(entity->camera_at_offset);
+        if (hover)
+            json += ",\"hoverText\":" + api::json_string(entity->hover_text) + ",\"hoverColor\":" +
+                std::to_string((static_cast<std::uint32_t>(entity->hover_color[0]) << 24) |
+                               (static_cast<std::uint32_t>(entity->hover_color[1]) << 16) |
+                               (static_cast<std::uint32_t>(entity->hover_color[2]) << 8) |
+                               entity->hover_color[3]);
         json += "}";
     }
     return json + "]}";

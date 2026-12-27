@@ -361,6 +361,12 @@ std::string object_json(const scene::Entity& entity, bool child, const ScriptSta
                std::to_string(value.z) + ']';
     };
     if (!entity.sit_text.empty()) result += ",\"sitText\":" + json_string(entity.sit_text);
+    if (!entity.hover_text.empty())
+        result += ",\"hoverText\":" + json_string(entity.hover_text) + ",\"hoverColor\":" +
+                  std::to_string((static_cast<std::uint32_t>(entity.hover_color[0]) << 24) |
+                                 (static_cast<std::uint32_t>(entity.hover_color[1]) << 16) |
+                                 (static_cast<std::uint32_t>(entity.hover_color[2]) << 8) |
+                                 entity.hover_color[3]);
     if (entity.click_action != 0)
         result += ",\"clickAction\":" + std::to_string(entity.click_action);
     if (entity.camera_eye_offset.x != 0.0 || entity.camera_eye_offset.y != 0.0 ||
@@ -584,6 +590,12 @@ std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content
     result.sit_target_rotation = sit_target_rotation.value_or(scene::Vector3{});
     // Absent on every asset written before sitting existed; absence means unset.
     result.sit_text = string_after(text, R"("sitText":")").value_or(std::string{});
+    result.hover_text = string_after(text, R"("hoverText":")").value_or(std::string{});
+    if (const auto color = integer_after<std::uint32_t>(text, R"("hoverColor":)"))
+        result.hover_color = {static_cast<std::uint8_t>(*color >> 24),
+                              static_cast<std::uint8_t>(*color >> 16),
+                              static_cast<std::uint8_t>(*color >> 8),
+                              static_cast<std::uint8_t>(*color)};
     if (const auto click = integer_after<unsigned>(text, R"("clickAction":)"); click && *click <= 255)
         result.click_action = static_cast<std::uint8_t>(*click);
     result.camera_eye_offset =

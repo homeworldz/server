@@ -103,6 +103,9 @@ int main() {
             entity->sit_target_rotation = {0.0, 0.0, 0.7071};
             entity->sit_text = "Relax \"here\"";
             entity->click_action = 1;
+            // Floating text outlives a restart too; the prim beside it has none.
+            entity->hover_text = "Open\n9 to 5";
+            entity->hover_color = {255, 128, 0, 204};
             // The prim beside it has a sit camera and no seat: the seat field is
             // written as zero to keep the order, and must not become a seat.
             if (auto* beside = scene.find(second)) {
@@ -125,6 +128,9 @@ int main() {
                 restored_first->sit_target_position.z != 0.5 ||
                 restored_first->sit_target_rotation.z != 0.7071 ||
                 restored_first->sit_text != "Relax \"here\"" || restored_first->click_action != 1 ||
+                restored_first->hover_text != "Open\n9 to 5" ||
+                restored_first->hover_color != std::array<std::uint8_t, 4>{255, 128, 0, 204} ||
+                (restored_second != nullptr && !restored_second->hover_text.empty()) ||
                 restored_second == nullptr || restored_second->camera_eye_offset.x != -2.0 ||
                 restored_second->camera_eye_offset.z != 1.5 ||
                 restored_second->camera_at_offset.x != 1.0 ||

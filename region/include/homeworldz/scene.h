@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <array>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -163,6 +164,10 @@ struct Entity {
     // for sitting (llSetSitText), what a left click does (llSetClickAction,
     // 1 = sit), and where the viewer puts its camera while seated here
     // (llSetCameraEyeOffset / llSetCameraAtOffset, in the prim's frame).
+    // The text a script floats over the prim (llSetText), and its colour as
+    // red, green, blue and opacity. Empty for none.
+    std::string hover_text;
+    std::array<std::uint8_t, 4> hover_color{};
     std::string sit_text;
     std::uint8_t click_action{};
     Vector3 camera_eye_offset;
