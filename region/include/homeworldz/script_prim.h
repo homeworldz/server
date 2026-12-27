@@ -98,4 +98,17 @@ std::vector<std::byte> pack_particle_system(
     const std::vector<script::Value>& rules,
     const std::function<std::string(const std::string& name)>& texture, std::string_view own_id);
 
+// Where the line from `start` to `end` first enters a box of `scale` centred
+// on `center` and turned by `rotation`: how far along the line (0 to 1), the
+// point, and the way the face it enters by looks. Nothing for a line that
+// misses, or one that starts inside.
+struct RayBoxHit {
+    double fraction{};
+    scene::Vector3 point;
+    scene::Vector3 normal;
+};
+std::optional<RayBoxHit> ray_hits_box(const scene::Vector3& start, const scene::Vector3& end,
+                                      const scene::Vector3& center, const scene::Vector3& scale,
+                                      const scene::Vector3& rotation);
+
 } // namespace homeworldz::region

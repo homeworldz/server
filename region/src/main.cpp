@@ -7719,6 +7719,106 @@ int main(int argc, char* argv[]) {
             script_sensors.erase(caller.object_id + '|' + caller.inventory_item_id);
             return std::nullopt;
         }
+        // llCastRay: what the line from one point to another meets, nearest
+        // first. Every prim and avatar is taken as its box.
+        if (name == "llCastRay" && args.size() == 3) {
+            const auto start = as_vector(args[0]);
+            const auto end = as_vector(args[1]);
+            std::int32_t reject = 0, data = 0, most = 1;
+            bool phantoms = false;
+            const auto& options = args[2].items();
+            for (std::size_t at = 0; at + 1 < options.size(); at += 2) {
+                if (options[at].type != Type::Integer || options[at + 1].type != Type::Integer)
+                    return Value::make_list({Value::make_integer(-1)}); // RCERR_UNKNOWN
+                const auto value = options[at + 1].integer;
+                switch (options[at].integer) {
+                case 0: reject = value; break;
+                case 1: phantoms = value != 0; break;
+                case 2: data = value; break;
+                case 3: most = (std::clamp)(value, 1, 256); break;
+                default: break;
+                }
+            }
+            struct Met {
+                double fraction;
+                std::string key;
+                homeworldz::scene::Vector3 point, normal;
+                std::int32_t link;
+            };
+            std::vector<Met> met;
+            std::unordered_set<homeworldz::scene::EntityId> bodies;
+            for (const auto& [live_endpoint, live] : avatars) {
+                static_cast<void>(live_endpoint);
+                bodies.insert(live.entity_id);
+                const auto* body = scene.find(live.entity_id);
+                if (!body || (reject & 1) != 0) continue;
+                const homeworldz::scene::Vector3 size{
+                    body->scale.x > 0.0 ? body->scale.x : 0.6, body->scale.y > 0.0 ? body->scale.y : 0.6,
+                    body->scale.z > 0.0 ? body->scale.z : 1.9};
+                if (const auto hit = homeworldz::region::ray_hits_box(start, end, body->position, size,
+                                                                      body->rotation))
+                    met.push_back({hit->fraction, live.user_id, hit->point, hit->normal, 0});
+            }
+            for (const auto& [entity_id, other] : scene.entities()) {
+                if (bodies.contains(entity_id) || other.attachment_point != 0 || other.object_id.empty())
+                    continue;
+                const auto* root = other.parent_id != 0 ? scene.find(other.parent_id) : &other;
+                if (!root || root->attachment_point != 0 || bodies.contains(root->id)) continue;
+                if (root->phantom && !phantoms) continue;
+                if ((reject & 2) != 0 && root->physical) continue;
+                if ((reject & 4) != 0 && !root->physical) continue;
+                const auto hit = homeworldz::region::ray_hits_box(start, end, other.position, other.scale,
+                                                                  other.rotation);
+                if (!hit) continue;
+                met.push_back({hit->fraction, (data & 2) != 0 ? root->object_id : other.object_id,
+                               hit->point, hit->normal,
+                               (data & 4) != 0 ? [&] {
+                                   const auto order = linkset_of(root->id);
+                                   if (order.size() < 2) return std::int32_t{0};
+                                   return static_cast<std::int32_t>(
+                                       std::find(order.begin(), order.end(), entity_id) - order.begin()) + 1;
+                               }() : 0});
+            }
+            if ((reject & 8) == 0) {
+                // The land, walked along the line half a metre at a time and
+                // then narrowed down.
+                const homeworldz::scene::Vector3 span{end.x - start.x, end.y - start.y, end.z - start.z};
+                const double length = std::sqrt(span.x * span.x + span.y * span.y + span.z * span.z);
+                const auto above = [&](double fraction) {
+                    const double x = start.x + span.x * fraction, y = start.y + span.y * fraction;
+                    return start.z + span.z * fraction - ground_at(x, y);
+                };
+                const int steps = (std::clamp)(static_cast<int>(length * 2.0) + 1, 1, 1024);
+                if (above(0.0) > 0.0) {
+                    for (int step = 1; step <= steps; ++step) {
+                        if (above(static_cast<double>(step) / steps) > 0.0) continue;
+                        double low = static_cast<double>(step - 1) / steps;
+                        double high = static_cast<double>(step) / steps;
+                        for (int narrowing = 0; narrowing < 20; ++narrowing) {
+                            const double middle = (low + high) * 0.5;
+                            (above(middle) > 0.0 ? low : high) = middle;
+                        }
+                        met.push_back({high, "00000000-0000-0000-0000-000000000000",
+                                       {start.x + span.x * high, start.y + span.y * high,
+                                        start.z + span.z * high},
+                                       {0.0, 0.0, 1.0}, 0});
+                        break;
+                    }
+                }
+            }
+            std::sort(met.begin(), met.end(),
+                      [](const Met& a, const Met& b) { return a.fraction < b.fraction; });
+            if (met.size() > static_cast<std::size_t>(most)) met.resize(static_cast<std::size_t>(most));
+            std::vector<Value> answer;
+            for (const auto& one : met) {
+                answer.push_back(Value::make_key(one.key));
+                answer.push_back(vector_of(one.point));
+                if ((data & 4) != 0) answer.push_back(Value::make_integer(one.link));
+                if ((data & 1) != 0) answer.push_back(vector_of(one.normal));
+            }
+            answer.push_back(Value::make_integer(static_cast<std::int32_t>(met.size())));
+            return Value::make_list(std::move(answer));
+        }
         if (name == "llGetStartString") return Value::make_string({});
         // llMessageLinked: a link_message event for the scripts in the prims
         // the link number names, the sender's own prim included when it is

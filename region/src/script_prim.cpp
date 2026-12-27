@@ -968,4 +968,45 @@ std::vector<std::byte> pack_particle_system(
     return out;
 }
 
+std::optional<RayBoxHit> ray_hits_box(const scene::Vector3& start, const scene::Vector3& end,
+                                      const scene::Vector3& center, const scene::Vector3& scale,
+                                      const scene::Vector3& rotation) {
+    // In the box's own frame it is three pairs of planes.
+    const scene::Vector3 back{-rotation.x, -rotation.y, -rotation.z};
+    const auto from = scene::rotate_vector(
+        {start.x - center.x, start.y - center.y, start.z - center.z}, back);
+    const auto along = scene::rotate_vector({end.x - start.x, end.y - start.y, end.z - start.z}, back);
+    const double origin[3]{from.x, from.y, from.z};
+    const double direction[3]{along.x, along.y, along.z};
+    const double half[3]{scale.x * 0.5, scale.y * 0.5, scale.z * 0.5};
+    double enters = 0.0, leaves = 1.0, side = 0.0;
+    int axis = -1;
+    for (int i = 0; i < 3; ++i) {
+        if (std::abs(direction[i]) < 1e-12) {
+            if (origin[i] < -half[i] || origin[i] > half[i]) return std::nullopt;
+            continue;
+        }
+        double near = (-half[i] - origin[i]) / direction[i];
+        double far = (half[i] - origin[i]) / direction[i];
+        double face = -1.0;
+        if (near > far) {
+            std::swap(near, far);
+            face = 1.0;
+        }
+        if (near > enters) {
+            enters = near;
+            axis = i;
+            side = face;
+        }
+        leaves = (std::min)(leaves, far);
+        if (enters > leaves) return std::nullopt;
+    }
+    if (axis < 0) return std::nullopt;
+    const scene::Vector3 local{axis == 0 ? side : 0.0, axis == 1 ? side : 0.0, axis == 2 ? side : 0.0};
+    return RayBoxHit{enters,
+                     {start.x + (end.x - start.x) * enters, start.y + (end.y - start.y) * enters,
+                      start.z + (end.z - start.z) * enters},
+                     scene::rotate_vector(local, rotation)};
+}
+
 } // namespace homeworldz::region

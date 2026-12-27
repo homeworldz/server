@@ -731,7 +731,7 @@
   "phlox_syscall": 421,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.CastRay"
  },
  {

@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 334 |
+| Functions Falcon runs today | 335 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -73,7 +73,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llBase64ToString(string str)` | lang | 10565 | yes |
 | `void llBreakAllLinks()` | link | 4889 |  |
 | `void llBreakLink(integer link)` | link | 4807 |  |
-| `list llCastRay(vector start_pos, vector end_pos, list options)` | sensor | 16960 |  |
+| `list llCastRay(vector start_pos, vector end_pos, list options)` | sensor | 16960 | yes |
 | `integer llCeil(float val)` | lang | 816 | yes |
 | `string llChar(integer val)` | lang | none | yes |
 | `void llClearCameraParams()` | avatar | 13640 |  |

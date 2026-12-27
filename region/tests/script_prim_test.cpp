@@ -195,10 +195,32 @@ void particles() {
           "a rule of the wrong type, or an unknown one, makes no particles");
 }
 
+void rays() {
+    using homeworldz::scene::Vector3;
+    const auto near_to = [](double a, double b) { return std::abs(a - b) < 1e-6; };
+    // Straight down onto a metre cube at the origin.
+    const auto top = region::ray_hits_box({0, 0, 5}, {0, 0, -5}, {0, 0, 0}, {1, 1, 1}, {});
+    check(top && near_to(top->fraction, 0.45) && near_to(top->point.z, 0.5) && near_to(top->normal.z, 1.0),
+          "a ray from above meets the top face");
+    check(!region::ray_hits_box({2, 0, 5}, {2, 0, -5}, {0, 0, 0}, {1, 1, 1}, {}), "one to the side misses");
+    check(!region::ray_hits_box({0, 0, 5}, {0, 0, 1}, {0, 0, 0}, {1, 1, 1}, {}), "one that stops short misses");
+    check(!region::ray_hits_box({0, 0, 0}, {0, 0, 5}, {0, 0, 0}, {1, 1, 1}, {}), "one from inside does not hit its own box");
+    // A box 4 long turned a quarter about z lies along y: a ray along x at
+    // y = 1.5 meets it only because it is turned, on a face that now looks
+    // down x.
+    const double quarter = std::sqrt(0.5);
+    const auto turned = region::ray_hits_box({-5, 1.5, 0}, {5, 1.5, 0}, {0, 0, 0}, {4, 1, 1}, {0, 0, quarter});
+    check(turned && near_to(turned->point.x, -0.5) && near_to(turned->normal.x, -1.0),
+          "a turned box is met where it stands, and its face looks back along the ray");
+    check(!region::ray_hits_box({-5, 1.5, 0}, {5, 1.5, 0}, {0, 0, 0}, {4, 1, 1}, {}),
+          "and the same box unturned is missed");
+}
+
 } // namespace
 
 int main() {
     particles();
+    rays();
     faces();
     colours();
     textures();

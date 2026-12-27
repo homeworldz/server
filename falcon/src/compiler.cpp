@@ -276,6 +276,7 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llSensor",
     "llSensorRepeat",
     "llSensorRemove",
+    "llCastRay",
 };
 
 // The events the region raises today.
