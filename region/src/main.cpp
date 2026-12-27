@@ -5944,6 +5944,8 @@ int main(int argc, char* argv[]) {
         }
         if (resend) send_entity_update(prim, std::chrono::steady_clock::now());
     };
+    // Notecards scripts have read, by asset: each line of their text.
+    std::unordered_map<std::string, std::vector<std::string>> script_notecards;
     script_chat_heard = [&](const homeworldz::script::FalconHostMessage& message,
                             const std::string& name, const homeworldz::scene::Vector3& origin) {
         falcon.hear(message.channel, name, message.identity.object_id, message.text,
@@ -6438,6 +6440,57 @@ int main(int argc, char* argv[]) {
             const auto status = args[0].integer;
             return Value::make_integer(status == 1 ? own_root->physical : status == 16 ? own_root->phantom
                                        : status == 2 || status == 4 || status == 8 ? 1 : 0);
+        }
+        // Notecards. The text is read here and now, and llGetNotecardLine's
+        // answer still comes as a dataserver event, as scripts expect it.
+        const bool notecard_line = name == "llGetNotecardLine" || name == "llGetNotecardLineSync";
+        if ((notecard_line && args.size() == 2) ||
+            (name == "llGetNumberOfNotecardLines" && args.size() == 1)) {
+            // A notecard in this prim by name, or any notecard by its key.
+            std::string asset_id;
+            for (const auto& item : prim->task_inventory)
+                if (item.asset_type == 7 && item.name == args[0].str) asset_id = item.asset_id;
+            if (asset_id.empty() && homeworldz::viewer::parse_uuid(args[0].str)) asset_id = args[0].str;
+            const std::vector<std::string>* lines = nullptr;
+            if (!asset_id.empty()) {
+                auto cached = script_notecards.find(asset_id);
+                if (cached == script_notecards.end()) {
+                    try {
+                        const auto bytes = read_federated_asset(asset_id);
+                        if (auto read = homeworldz::inventory::notecard_lines(std::string_view(
+                                reinterpret_cast<const char*>(bytes.data()), bytes.size()))) {
+                            // An asset never changes, so what was read stays
+                            // good; the table is emptied when it has grown.
+                            if (script_notecards.size() >= 64) script_notecards.clear();
+                            cached = script_notecards.emplace(asset_id, std::move(*read)).first;
+                        }
+                    } catch (const std::exception&) {
+                    }
+                }
+                if (cached != script_notecards.end()) lines = &cached->second;
+            }
+            const std::string end_of_file = "\n\n\n";
+            std::string answer;
+            if (name == "llGetNumberOfNotecardLines") {
+                answer = lines ? std::to_string(lines->size()) : std::string{};
+            } else {
+                const auto line = args[1].integer;
+                answer = lines && line >= 0 && static_cast<std::size_t>(line) < lines->size()
+                             ? (*lines)[static_cast<std::size_t>(line)] : end_of_file;
+                if (answer.size() > 1023) {
+                    std::size_t cut = 1023;
+                    while (cut > 0 && (static_cast<unsigned char>(answer[cut]) & 0xC0) == 0x80) --cut;
+                    answer.resize(cut);
+                }
+            }
+            if (name == "llGetNotecardLineSync") return Value::make_string(std::move(answer));
+            // A notecard that is not there gets no answer at all, as in
+            // Second Life, where the script is told on the debug channel.
+            if (!lines) return null_key;
+            const auto query = homeworldz::viewer::random_uuid();
+            falcon.dispatch_to_script(caller.object_id, caller.inventory_item_id, "dataserver",
+                                      {Value::make_key(query), Value::make_string(std::move(answer))});
+            return Value::make_key(query);
         }
         // llMessageLinked: a link_message event for the scripts in the prims
         // the link number names, the sender's own prim included when it is

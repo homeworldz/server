@@ -4526,7 +4526,7 @@
   "phlox_syscall": 217,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetNotecardLine"
  },
  {
@@ -4559,7 +4559,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetNotecardLineSync"
  },
  {
@@ -4586,7 +4586,7 @@
   "phlox_syscall": 273,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetNumberOfNotecardLines"
  },
  {

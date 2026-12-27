@@ -155,6 +155,9 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llGetInventoryPermMask",
     "llGetStatus",
     "llGetObjectPrimCount",
+    "llGetNotecardLine",
+    "llGetNotecardLineSync",
+    "llGetNumberOfNotecardLines",
 };
 
 // The events the region raises today.

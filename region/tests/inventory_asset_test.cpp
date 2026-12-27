@@ -1,7 +1,10 @@
 #include "homeworldz/inventory_asset.h"
 
+// Every check here is an assert, which a release build would compile away.
+#undef NDEBUG
 #include <cassert>
 #include <string>
+#include <vector>
 
 int main() {
     using homeworldz::inventory::default_asset_content;
@@ -25,4 +28,19 @@ int main() {
     const auto gesture = default_asset_content(21, 20, region_id, position);
     assert(gesture && *gesture == "2\n0\n0\n\n\n0\n");
     assert(!default_asset_content(0, 0, region_id, position));
+
+    // A notecard's lines, as a script reads them.
+    using homeworldz::inventory::notecard_lines;
+    const std::string head = "Linden text version 2\n{\nLLEmbeddedItems version 1\n{\ncount 0\n}\n";
+    const auto lines = notecard_lines(head + "Text length 13\nfirst\n\nthird\n}\n");
+    assert(lines && (*lines == std::vector<std::string>{"first", "", "third"}));
+    // No newline at the end: the last line still counts.
+    const auto open_ended = notecard_lines(head + "Text length 3\na\nb}\n");
+    assert(open_ended && (*open_ended == std::vector<std::string>{"a", "b"}));
+    // The text's own length is what bounds it, whatever follows.
+    const auto bounded = notecard_lines(head + "Text length 2\n}\n}\n");
+    assert(bounded && (*bounded == std::vector<std::string>{"}"}));
+    assert(notecard_lines(*notecard) && notecard_lines(*notecard)->empty());
+    assert(!notecard_lines("default { state_entry() {} }"));
+    assert(!notecard_lines("Linden text version 2\n{\nno text here\n}\n"));
 }

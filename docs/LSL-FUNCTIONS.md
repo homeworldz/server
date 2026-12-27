@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 210 |
+| Functions Falcon runs today | 213 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -207,9 +207,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `vector llGetMoonDirection()` | environment | none |  |
 | `rotation llGetMoonRotation()` | environment | none |  |
 | `void llGetNextEmail(string address, string subject)` | net | 3960 |  |
-| `key llGetNotecardLine(string name, integer line)` | inventory | 14667 |  |
-| `string llGetNotecardLineSync(string name, integer line)` | inventory | none |  |
-| `key llGetNumberOfNotecardLines(string name)` | inventory | 14585 |  |
+| `key llGetNotecardLine(string name, integer line)` | inventory | 14667 | yes |
+| `string llGetNotecardLineSync(string name, integer line)` | inventory | none | yes |
+| `key llGetNumberOfNotecardLines(string name)` | inventory | 14585 | yes |
 | `integer llGetNumberOfPrims()` | link | 10697 | yes |
 | `integer llGetNumberOfSides()` | prim | 6148 |  |
 | `list llGetObjectAnimationNames()` | avatar | none |  |
