@@ -635,13 +635,13 @@ int main() {
         const std::string source =
             "integer base = 40;\ninteger answer = base + 2;\n"
             "default { state_entry() { llSetText(\"a\", <1,1,1>, 1.0); llSetText(\"b\", <1,1,1>, 1.0);\n"
-            "  llOwnerSay((string)answer + (string)llGetPos()); llSetTimerEvent(1.0); }\n"
+            "  llOwnerSay((string)answer + (string)llGetOmega()); llSetTimerEvent(1.0); }\n"
             " timer() { llOwnerSay(\"tick\"); }\n"
             " touch_start(integer n) { answer = 0; llResetScript(); } }\n";
         assert(runtime.rez({"asset", "item", "object", "owner"}, source, true, {}).compiled);
         for (int tick = 0; tick < 3; ++tick) runtime.run_tick();
         assert((said == Texts{"llSetText is not available on this grid yet; the script goes on without it.",
-                              "llGetPos is not available on this grid yet; the script goes on without it.",
+                              "llGetOmega is not available on this grid yet; the script goes on without it.",
                               "42<0.00000, 0.00000, 0.00000>"}));
         said.clear();
         assert(runtime.dispatch_event("object", "touch_start",
@@ -652,6 +652,85 @@ int main() {
         now = 1.5;
         for (int tick = 0; tick < 3; ++tick) runtime.run_tick();
         assert((said == Texts{"42<0.00000, 0.00000, 0.00000>", "tick"}));
+    }
+    // Chat that scripts say and hear, and what a touch detected.
+    {
+        std::vector<FalconHostMessage> out;
+        FalconRuntime chatty([&](FalconHostMessage message) { out.push_back(std::move(message)); });
+        const auto drain = [&] {
+            for (int i = 0; i < 8; ++i) chatty.run_tick();
+        };
+        const std::string none = "00000000-0000-0000-0000-000000000000";
+        const char* ear = R"LSL(
+            integer h;
+            default {
+                state_entry() { h = llListen(7, "", NULL_KEY, ""); llListen(8, "Bob", NULL_KEY, "ping"); }
+                listen(integer c, string n, key id, string m) {
+                    llOwnerSay((string)c + " " + n + " " + (string)id + " " + m);
+                    if (m == "stop") llListenRemove(h);
+                }
+                touch_start(integer n) {
+                    llWhisper(0, llDetectedName(0) + " " + (string)llDetectedKey(0) + " "
+                                 + (string)llDetectedLinkNumber(0) + " " + (string)llDetectedKey(3));
+                    llShout(5, "s");
+                    llRegionSay(0, "never");
+                    llRegionSay(9, "r");
+                    llRegionSayTo("AAAA", 0, "t");
+                }
+            }
+        )LSL";
+        assert(chatty.rez({"ear-asset", "ear", "ear-object", "owner"}, ear, true).running);
+        drain();
+        // A listen takes the channel, and the name and message it asked for.
+        assert(chatty.hear(7, "Ann", "K1", "hello") == 1);
+        assert(chatty.hear(8, "Bob", "k1", "ping") == 1);
+        assert(chatty.hear(8, "Bob", "k1", "pong") == 0);
+        assert(chatty.hear(8, "Al", "k1", "ping") == 0);
+        assert(chatty.hear(6, "Ann", "k1", "hello") == 0);
+        // Out of earshot, by whatever the region says earshot is.
+        assert(chatty.hear(7, "Ann", "k1", "far", [](const Identity&) { return false; }) == 0);
+        // A prim never hears itself.
+        assert(chatty.hear(7, "Object", "ear-object", "self") == 0);
+        drain();
+        assert(out.size() == 2 && out[0].text == "7 Ann k1 hello" && out[1].text == "8 Bob k1 ping");
+
+        // Listens travel with the script's state.
+        const auto carried = chatty.capture("ear-object", "ear");
+        FalconRuntime elsewhere([&](FalconHostMessage message) { out.push_back(std::move(message)); });
+        assert(elsewhere.rez({"ear-asset", "ear", "ear-object", "owner"}, ear, true, carried).restored);
+        assert(elsewhere.hear(7, "Ann", "k1", "there") == 1 && elsewhere.hear(8, "Bob", "k1", "ping") == 1);
+
+        // llListenRemove ends one listen and leaves the other.
+        out.clear();
+        assert(chatty.hear(7, "Ann", "k1", "stop") == 1);
+        drain();
+        assert(chatty.hear(7, "Ann", "k1", "again") == 0 && chatty.hear(8, "Bob", "k1", "ping") == 1);
+        drain();
+
+        // What a touch detected, and how far each kind of chat carries.
+        out.clear();
+        assert(chatty.dispatch_touch_start("ear-object", 1,
+                   {FalconRuntime::detected("k9", "Jim Tarber", "k9", {1, 2, 3}, {0, 0, 0, 1},
+                                            {0, 0, 0}, 1, 2)}) == 1);
+        drain();
+        assert(out.size() == 4);
+        assert(out[0].text == "Jim Tarber k9 2 " + none && out[0].range == 10.0 && out[0].channel == 0);
+        assert(out[1].text == "s" && out[1].range == 100.0 && out[1].channel == 5);
+        assert(out[2].text == "r" && out[2].range <= 0.0 && out[2].channel == 9 && out[2].target.empty());
+        assert(out[3].text == "t" && out[3].target == "aaaa" && !out[3].owner_only);
+
+        // A state's listens end with it.
+        assert(chatty.rez({"turn-asset", "turn", "turn-object", "owner"}, R"LSL(
+            default {
+                state_entry() { llListen(3, "", NULL_KEY, ""); }
+                listen(integer c, string n, key id, string m) { state other; }
+            }
+            state other { listen(integer c, string n, key id, string m) { llOwnerSay("deaf"); } }
+        )LSL", true).running);
+        drain();
+        assert(chatty.hear(3, "Ann", "k1", "go") == 1);
+        drain();
+        assert(chatty.hear(3, "Ann", "k1", "go") == 0);
     }
     return 0;
 }

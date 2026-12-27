@@ -20,6 +20,12 @@ struct FalconHostMessage {
     bool owner_only{};
     std::int32_t channel{};
     std::string text;
+    // How far it carries, in metres: 10 for a whisper, 20 for llSay, 100 for
+    // a shout, and zero or less for the whole region (llRegionSay).
+    double range{20.0};
+    // llRegionSayTo: the one avatar or object it is for. Empty for everyone
+    // in range.
+    std::string target;
 };
 
 // A seat a script set with llSitTarget on the prim it lives in. The runtime
@@ -121,11 +127,27 @@ public:
     // run_tick() drains one queued event per idle script. Returns the number of
     // scripts that accepted the event.
     std::size_t dispatch_touch_start(std::string_view object_id,
-                                     std::int32_t total_number = 1);
+                                     std::int32_t total_number = 1,
+                                     const std::vector<Value>& detected = {});
+    // What the llDetected functions answer for one avatar or object an event
+    // is about: a list of its key, name, owner, position, rotation, velocity,
+    // type (AGENT, ACTIVE and so on) and the link number touched.
+    static Value detected(std::string key, std::string name, std::string owner,
+                          const std::array<double, 3>& position,
+                          const std::array<double, 4>& rotation,
+                          const std::array<double, 3>& velocity, std::int32_t type,
+                          std::int32_t link);
+    // Chat, for the scripts listening for it (llListen): each script with a
+    // listen the chat fits, which `audible` lets hear it, gets a listen
+    // event. A prim never hears itself. Returns how many scripts heard.
+    std::size_t hear(std::int32_t channel, const std::string& name, const std::string& id,
+                     const std::string& message,
+                     const std::function<bool(const Identity&)>& audible = {});
     // Queues an event for every script in an object that declares it — how
     // changed(CHANGED_LINK) reaches a seat's scripts. Returns how many accepted.
     std::size_t dispatch_event(std::string_view object_id, const std::string& event,
-                               const std::vector<Value>& args);
+                               const std::vector<Value>& args,
+                               const std::vector<Value>& detected = {});
     // Raises an event in an object that is about to go, as attach(NULL_KEY)
     // in one being taken off: each idle script that declares it runs the
     // handler now, for at most `budget` instructions, so what it did is in

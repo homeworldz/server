@@ -45,7 +45,7 @@ double seconds_of(const Value& value) {
 // keeps around the VM. Times are written as what is left of them, because
 // the clock they were counted on stays behind.
 constexpr char state_magic[4] = {'H', 'W', 'Z', 'R'};
-constexpr std::uint8_t state_version = 1;
+constexpr std::uint8_t state_version = 2;
 constexpr std::size_t max_state_bytes = 256 * 1024;
 constexpr std::uint8_t state_enabled = 1;
 constexpr std::uint8_t state_trapped = 2;
@@ -147,6 +147,15 @@ private:
     std::string_view bytes_;
 };
 
+const std::string null_key_text = "00000000-0000-0000-0000-000000000000";
+
+// A key as the region writes them, for comparing.
+std::string lowered(std::string text) {
+    for (auto& character : text)
+        if (character >= 'A' && character <= 'Z') character = static_cast<char>(character - 'A' + 'a');
+    return text;
+}
+
 } // namespace
 
 struct FalconRuntime::Impl {
@@ -154,7 +163,21 @@ struct FalconRuntime::Impl {
         struct PendingEvent {
             std::string name;
             std::vector<Value> args;
+            // What the llDetected functions answer while it runs.
+            std::vector<Value> detected;
         };
+        // llListen: what a script is listening for. An empty name, key or
+        // message is any.
+        struct Listen {
+            std::int32_t handle{};
+            std::int32_t channel{};
+            std::string name;
+            std::string id;
+            std::string message;
+            bool active{true};
+        };
+        // Second Life's limit on one script's listens.
+        static constexpr std::size_t max_listens = 65;
 
         // A single click can arrive while an earlier handler is still yielded
         // mid-slice. Events queue here and drain one at a time as the VM goes
@@ -180,6 +203,10 @@ struct FalconRuntime::Impl {
         double timer_due{};
         bool timer_pending{};
         std::deque<PendingEvent> pending;
+        // The detected data of the event that is running.
+        std::vector<Value> detected;
+        std::vector<Listen> listens;
+        std::int32_t next_listen{1};
         // The state the VM was in when last looked at.
         std::int32_t state_seen{};
         std::uint64_t resets_seen{};
@@ -194,6 +221,8 @@ struct FalconRuntime::Impl {
             state_seen = vm.state();
             pending.clear();
             timer_pending = false;
+            // A state's listens end with it.
+            listens.clear();
             return true;
         }
 
@@ -209,11 +238,57 @@ struct FalconRuntime::Impl {
         // and none of it can run.
         bool blocked() const { return asleep || vm.waiting(); }
 
-        bool queue_event(std::string event, std::vector<Value> args) {
+        bool queue_event(std::string event, std::vector<Value> args, std::vector<Value> about = {}) {
             if (!enabled || trapped || !vm.handles(event)) return false;
             if (pending.size() >= max_pending) return false;
-            pending.push_back({std::move(event), std::move(args)});
+            pending.push_back({std::move(event), std::move(args), std::move(about)});
             return true;
+        }
+
+        // The functions a script's own record answers: its listens, and what
+        // the event it is running detected. Nothing for any other function.
+        std::optional<HostResult> answer_here(const std::string& name, const std::vector<Value>& args) {
+            if (name == "llListen" && args.size() == 4) {
+                if (listens.size() >= max_listens) return HostResult::fail("Too many listens");
+                listens.push_back({next_listen, args[0].integer, args[1].str,
+                                   args[2].str == null_key_text ? std::string{} : lowered(args[2].str),
+                                   args[3].str, true});
+                return HostResult(Value::make_integer(next_listen++));
+            }
+            if (name == "llListenRemove" && args.size() == 1) {
+                std::erase_if(listens, [&](const Listen& l) { return l.handle == args[0].integer; });
+                return HostResult(std::nullopt);
+            }
+            if (name == "llListenControl" && args.size() == 2) {
+                for (auto& l : listens)
+                    if (l.handle == args[0].integer) l.active = args[1].integer != 0;
+                return HostResult(std::nullopt);
+            }
+            if (name.rfind("llDetected", 0) != 0 || args.size() != 1) return std::nullopt;
+            const auto index = args[0].integer;
+            const auto* about = index >= 0 && static_cast<std::size_t>(index) < detected.size()
+                                    ? &detected[static_cast<std::size_t>(index)].items() : nullptr;
+            const auto field = [&](std::size_t at, Value otherwise) {
+                return HostResult(about && at < about->size() ? (*about)[at] : std::move(otherwise));
+            };
+            if (name == "llDetectedKey") return field(0, Value::make_key(null_key_text));
+            if (name == "llDetectedName") return field(1, Value::make_string({}));
+            if (name == "llDetectedOwner") return field(2, Value::make_key(null_key_text));
+            if (name == "llDetectedPos") return field(3, Value::make_vector(0, 0, 0));
+            if (name == "llDetectedRot") return field(4, Value::make_rotation(0, 0, 0, 1));
+            if (name == "llDetectedVel") return field(5, Value::make_vector(0, 0, 0));
+            if (name == "llDetectedType") return field(6, Value::make_integer(0));
+            if (name == "llDetectedLinkNumber") return field(7, Value::make_integer(0));
+            if (name == "llDetectedGroup") return HostResult(Value::make_integer(0));
+            // Where on the prim a touch landed is not reported by the region
+            // yet, and these are Second Life's answers for "not known".
+            if (name == "llDetectedTouchFace") return HostResult(Value::make_integer(-1));
+            if (name == "llDetectedTouchUV" || name == "llDetectedTouchST")
+                return HostResult(Value::make_vector(-1, -1, 0));
+            if (name == "llDetectedTouchPos" || name == "llDetectedTouchNormal" ||
+                name == "llDetectedTouchBinormal" || name == "llDetectedGrab")
+                return HostResult(Value::make_vector(0, 0, 0));
+            return std::nullopt;
         }
 
         // The script and the runtime both outlive the host function: the VM
@@ -238,8 +313,10 @@ struct FalconRuntime::Impl {
                     runtime.set_timer(*this, 0.0);
                     pending.clear();
                     timer_pending = false;
+                    listens.clear();
                     return std::nullopt;
                 }
+                if (auto answer = answer_here(name, args)) return std::move(*answer);
                 if (name == "llSetTimerEvent" && args.size() == 1) {
                     runtime.set_timer(*this, seconds_of(args[0]));
                     return std::nullopt;
@@ -253,7 +330,25 @@ struct FalconRuntime::Impl {
                               name + " is not available on this grid yet; the script goes on without it."});
                     return std::nullopt;
                 }
-                if (name != "llSitTarget" && name != "llOwnerSay" && name != "llSay") {
+                // Chat: how far it carries is the only difference between
+                // these.
+                const bool to_one = name == "llRegionSayTo";
+                if (((name == "llWhisper" || name == "llSay" || name == "llShout" ||
+                      name == "llRegionSay") && args.size() == 2) ||
+                    (to_one && args.size() == 3)) {
+                    const auto channel = args[to_one ? 1 : 0].integer;
+                    const bool region_wide = to_one || name == "llRegionSay";
+                    // Second Life keeps region-wide chat off the public channel,
+                    // except to one avatar.
+                    if (!sink || (name == "llRegionSay" && channel == 0)) return std::nullopt;
+                    FalconHostMessage message{host_identity, false, channel, args[to_one ? 2 : 1].str};
+                    message.range = region_wide ? 0.0 : name == "llWhisper" ? 10.0
+                                    : name == "llShout" ? 100.0 : 20.0;
+                    if (to_one) message.target = lowered(args[0].str);
+                    sink(std::move(message));
+                    return std::nullopt;
+                }
+                if (name != "llSitTarget" && name != "llOwnerSay") {
                     auto answer = region_call ? region_call(host_identity, name, args) : HostResult{};
                     if (answer.kind != HostResult::Kind::Suspended &&
                         answer.kind != HostResult::Kind::Failed && !answer.value)
@@ -273,10 +368,6 @@ struct FalconRuntime::Impl {
                 if (name == "llOwnerSay" && args.size() == 1 &&
                     args[0].type == Type::String) {
                     sink({host_identity, true, 0, args[0].str});
-                } else if (name == "llSay" && args.size() == 2 &&
-                           args[0].type == Type::Integer &&
-                           args[1].type == Type::String) {
-                    sink({host_identity, false, args[0].integer, args[1].str});
                 }
                 return std::nullopt;
             });
@@ -363,8 +454,9 @@ struct FalconRuntime::Impl {
         }
     }
 
-    bool queue_event(LiveScript& script, const std::string& event, const std::vector<Value>& args) {
-        if (!script.queue_event(event, args)) return false;
+    bool queue_event(LiveScript& script, const std::string& event, const std::vector<Value>& args,
+                     const std::vector<Value>& detected = {}) {
+        if (!script.queue_event(event, args, detected)) return false;
         mark_ready(script);
         return true;
     }
@@ -398,6 +490,18 @@ struct FalconRuntime::Impl {
             out.text(event.name);
             out.u32(static_cast<std::uint32_t>(event.args.size()));
             for (const auto& arg : event.args) out.value(arg);
+            out.value(Value::make_list(event.detected));
+        }
+        out.value(Value::make_list(script.detected));
+        out.u32(static_cast<std::uint32_t>(script.next_listen));
+        out.u32(static_cast<std::uint32_t>(script.listens.size()));
+        for (const auto& listen : script.listens) {
+            out.u32(static_cast<std::uint32_t>(listen.handle));
+            out.u32(static_cast<std::uint32_t>(listen.channel));
+            out.text(listen.name);
+            out.text(listen.id);
+            out.text(listen.message);
+            out.u8(listen.active ? 1 : 0);
         }
         // The VM records a sleep as what is left of it, and only the runtime
         // knows how much that is by now.
@@ -438,7 +542,23 @@ struct FalconRuntime::Impl {
                              [&event](const EventEntry& entry) { return entry.name == event.name; }))
                 throw std::runtime_error("script state holds an event the script has not");
             for (std::uint32_t arg = 0; arg < arg_count; ++arg) event.args.push_back(in.value());
+            event.detected = in.value().items();
             pending.push_back(std::move(event));
+        }
+        auto detected = in.value().items();
+        const auto next_listen = static_cast<std::int32_t>(in.u32());
+        const auto listen_count = in.u32();
+        if (listen_count > LiveScript::max_listens) throw std::runtime_error("too many listens");
+        std::vector<LiveScript::Listen> listens;
+        for (std::uint32_t index = 0; index < listen_count; ++index) {
+            LiveScript::Listen listen;
+            listen.handle = static_cast<std::int32_t>(in.u32());
+            listen.channel = static_cast<std::int32_t>(in.u32());
+            listen.name = in.text();
+            listen.id = in.text();
+            listen.message = in.text();
+            listen.active = in.u8() != 0;
+            listens.push_back(std::move(listen));
         }
         const auto vm_size = in.u32();
         const auto vm_bytes = in.take(vm_size);
@@ -452,6 +572,9 @@ struct FalconRuntime::Impl {
         script.enabled = script.enabled && (flags & state_enabled) != 0;
         script.trapped = (flags & state_trapped) != 0;
         script.pending = std::move(pending);
+        script.detected = std::move(detected);
+        script.listens = std::move(listens);
+        script.next_listen = next_listen;
         script.timer_pending = std::any_of(script.pending.begin(), script.pending.end(),
                                            [](const auto& event) { return event.name == "timer"; });
         if (timer_interval > 0.0 && timer_left >= 0.0 && timer_left <= timer_interval) {
@@ -602,18 +725,53 @@ FalconRuntime::ScriptStatus FalconRuntime::object_script_status(
 }
 
 std::size_t FalconRuntime::dispatch_touch_start(std::string_view object_id,
-                                                std::int32_t total_number) {
-    return dispatch_event(object_id, "touch_start", {Value::make_integer(total_number)});
+                                                std::int32_t total_number,
+                                                const std::vector<Value>& detected) {
+    return dispatch_event(object_id, "touch_start", {Value::make_integer(total_number)}, detected);
+}
+
+Value FalconRuntime::detected(std::string key, std::string name, std::string owner,
+                              const std::array<double, 3>& position,
+                              const std::array<double, 4>& rotation,
+                              const std::array<double, 3>& velocity, std::int32_t type,
+                              std::int32_t link) {
+    return Value::make_list({Value::make_key(std::move(key)), Value::make_string(std::move(name)),
+                             Value::make_key(std::move(owner)),
+                             Value::make_vector(position[0], position[1], position[2]),
+                             Value::make_rotation(rotation[0], rotation[1], rotation[2], rotation[3]),
+                             Value::make_vector(velocity[0], velocity[1], velocity[2]),
+                             Value::make_integer(type), Value::make_integer(link)});
 }
 
 std::size_t FalconRuntime::dispatch_event(std::string_view object_id, const std::string& event,
-                                          const std::vector<Value>& args) {
+                                          const std::vector<Value>& args,
+                                          const std::vector<Value>& detected) {
     std::size_t accepted = 0;
     const auto object = impl_->by_object.find(std::string(object_id));
     if (object == impl_->by_object.end()) return accepted;
     for (auto* script : object->second)
-        if (impl_->queue_event(*script, event, args)) ++accepted;
+        if (impl_->queue_event(*script, event, args, detected)) ++accepted;
     return accepted;
+}
+
+std::size_t FalconRuntime::hear(std::int32_t channel, const std::string& name, const std::string& id,
+                                const std::string& message,
+                                const std::function<bool(const Identity&)>& audible) {
+    std::size_t heard = 0;
+    const auto speaker = lowered(id);
+    const std::vector<Value> args{Value::make_integer(channel), Value::make_string(name),
+                                  Value::make_key(speaker), Value::make_string(message)};
+    for (const auto& [key, script] : impl_->scripts) {
+        static_cast<void>(key);
+        if (script->listens.empty() || script->identity.object_id == speaker) continue;
+        const bool fits = std::any_of(script->listens.begin(), script->listens.end(), [&](const auto& l) {
+            return l.active && l.channel == channel && (l.name.empty() || l.name == name) &&
+                   (l.id.empty() || l.id == speaker) && (l.message.empty() || l.message == message);
+        });
+        if (!fits || (audible && !audible(script->identity))) continue;
+        if (impl_->queue_event(*script, "listen", args)) ++heard;
+    }
+    return heard;
 }
 
 std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::string& event,
@@ -629,6 +787,7 @@ std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::stri
             continue;
         }
         ++accepted;
+        script->detected.clear();
         script->vm.dispatch(event, args);
         const auto status = script->vm.run(budget);
         static_cast<void>(script->state_changed());
@@ -678,6 +837,7 @@ FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,
                 impl_->mark_ready(*script);
                 continue;
             }
+            script->detected = std::move(event.detected);
             script->vm.dispatch(event.name, event.args);
         }
         ++result.scripts_visited;

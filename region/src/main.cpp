@@ -3762,8 +3762,57 @@ int main(int argc, char* argv[]) {
     std::function<std::optional<homeworldz::script::Value>(
         const homeworldz::script::Identity&, const std::string&,
         const std::vector<homeworldz::script::Value>&)> script_region_call;
+    // Where a prim is for the purposes of chat: where it sits, or for one
+    // that is worn, where its wearer stands.
+    const auto script_place_of = [&](const homeworldz::scene::Entity& prim) {
+        const auto* root = &prim;
+        if (root->attachment_point == 0 && root->parent_id != 0)
+            if (const auto* parent = scene.find(root->parent_id)) root = parent;
+        if (root->attachment_point != 0)
+            if (const auto* wearer = scene.find(root->parent_id)) return wearer->position;
+        return prim.position;
+    };
+    // Whether the prim a listening script lives in hears chat from `origin`
+    // that carries `range` metres (zero or less for the whole region), or
+    // that was said to `target` alone: that prim, its object, or the avatar
+    // wearing it.
+    const auto script_hears = [&](const homeworldz::script::Identity& listener,
+                                  const homeworldz::scene::Vector3& origin, double range,
+                                  const std::string& target) {
+        const homeworldz::scene::Entity* ear = nullptr;
+        for (const auto& [entity_id, candidate] : scene.entities()) {
+            static_cast<void>(entity_id);
+            if (candidate.object_id == listener.object_id) {
+                ear = &candidate;
+                break;
+            }
+        }
+        if (!ear) return false;
+        if (!target.empty()) {
+            const auto* root = ear;
+            if (root->attachment_point == 0 && root->parent_id != 0)
+                if (const auto* parent = scene.find(root->parent_id)) root = parent;
+            return ear->object_id == target || root->object_id == target ||
+                   (root->attachment_point != 0 && root->owner_id == target);
+        }
+        if (range <= 0.0) return true;
+        const auto place = script_place_of(*ear);
+        const auto dx = place.x - origin.x, dy = place.y - origin.y, dz = place.z - origin.z;
+        return dx * dx + dy * dy + dz * dz <= range * range;
+    };
+    // Chat a script said, for the scripts that listen. Set once the runtime
+    // it calls exists.
+    std::function<void(const homeworldz::script::FalconHostMessage&, const std::string& name,
+                       const homeworldz::scene::Vector3& origin)> script_chat_heard;
     homeworldz::script::FalconRuntime falcon([&](homeworldz::script::FalconHostMessage message) {
-        if (message.text.empty() || message.text.size() > 1023) return;
+        if (message.text.empty()) return;
+        // Chat carries 1023 bytes; what is over is cut off, as Second Life
+        // cuts it, and never in the middle of a character.
+        if (message.text.size() > 1023) {
+            std::size_t cut = 1023;
+            while (cut > 0 && (static_cast<unsigned char>(message.text[cut]) & 0xC0) == 0x80) --cut;
+            message.text.resize(cut);
+        }
         const auto object_id = homeworldz::viewer::parse_uuid(message.identity.object_id);
         const auto owner_id = homeworldz::viewer::parse_uuid(message.identity.owner_id);
         if (!object_id || !owner_id) return;
@@ -3776,39 +3825,47 @@ int main(int argc, char* argv[]) {
             }
         }
         if (!speaker) return;
-        if (!message.owner_only && message.channel != 0) return;
+        const auto origin = script_place_of(*speaker);
 
         homeworldz::viewer::ChatFromSimulator chat;
         chat.from_name = speaker->name.empty() ? "Object" : speaker->name;
         chat.source_id = *object_id;
         chat.owner_id = *owner_id;
         chat.source_type = 0x02;
-        chat.chat_type = message.owner_only ? 0x08 : 0x01;
+        // Whisper, say or shout, by how far it carries.
+        chat.chat_type = message.owner_only ? 0x08 : message.range <= 0.0 ? 0x01
+                         : message.range <= 10.0 ? 0x00 : message.range <= 20.0 ? 0x01 : 0x02;
         chat.audible = 0x01;
-        chat.position = {static_cast<float>(speaker->position.x),
-                         static_cast<float>(speaker->position.y),
-                         static_cast<float>(speaker->position.z)};
-        chat.message = std::move(message.text);
+        chat.position = {static_cast<float>(origin.x), static_cast<float>(origin.y),
+                         static_cast<float>(origin.z)};
+        chat.message = message.text;
         // Public script chat also reaches authenticated region sessions; the
         // session has no position yet, so it hears the whole region.
-        if (session_server && !message.owner_only)
+        if (session_server && !message.owner_only && message.channel == 0 && message.target.empty())
             session_server->broadcast_chat(chat.from_name, chat.message);
         std::map<int, std::vector<std::byte>> chat_payloads;
         const auto sent_at = std::chrono::steady_clock::now();
         for (const auto& [recipient_endpoint, recipient] : avatars) {
+            // People hear the public channel, and what their own objects
+            // tell them; the other channels are for scripts.
             if (message.owner_only) {
                 if (recipient.user_id != message.identity.owner_id) continue;
-            } else {
+            } else if (message.channel != 0) {
+                break;
+            } else if (!message.target.empty()) {
+                if (recipient.user_id != message.target) continue;
+            } else if (message.range > 0.0) {
                 const auto& target = recipient.controller.state().position;
-                const auto dx = target.x - speaker->position.x;
-                const auto dy = target.y - speaker->position.y;
-                const auto dz = target.z - speaker->position.z;
-                if (dx * dx + dy * dy + dz * dz > 20.0 * 20.0) continue;
+                const auto dx = target.x - origin.x;
+                const auto dy = target.y - origin.y;
+                const auto dz = target.z - origin.z;
+                if (dx * dx + dy * dy + dz * dz > message.range * message.range) continue;
             }
             if (const auto outgoing = circuits.send(recipient_endpoint,
                     chat_payload_for(chat, chat_payloads, recipient_endpoint), true, sent_at))
                 static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
         }
+        if (!message.owner_only && script_chat_heard) script_chat_heard(message, chat.from_name, origin);
     },
     // llSitTarget: the seat lands on the prim the script lives in, which is
     // what LSL means by it — a script in a child prim seats people on that
@@ -5882,6 +5939,13 @@ int main(int argc, char* argv[]) {
         }
         if (resend) send_entity_update(prim, std::chrono::steady_clock::now());
     };
+    script_chat_heard = [&](const homeworldz::script::FalconHostMessage& message,
+                            const std::string& name, const homeworldz::scene::Vector3& origin) {
+        falcon.hear(message.channel, name, message.identity.object_id, message.text,
+                    [&](const homeworldz::script::Identity& listener) {
+                        return script_hears(listener, origin, message.range, message.target);
+                    });
+    };
     script_region_call = [&](const homeworldz::script::Identity& caller, const std::string& name,
                              const std::vector<homeworldz::script::Value>& args)
         -> std::optional<homeworldz::script::Value> {
@@ -6059,6 +6123,142 @@ int main(int argc, char* argv[]) {
                       << homeworldz::viewer::format_uuid(*animation) << "\",\"changed\":"
                       << (changed ? "true" : "false") << ",\"playing\":" << animations.size()
                       << "}" << std::endl;
+            return std::nullopt;
+        }
+        // The object this prim belongs to. A worn object's root has its
+        // wearer as its parent, which is not part of the object.
+        const auto* own_root = prim->attachment_point != 0 || prim->parent_id == 0
+                                   ? prim : scene.find(prim->parent_id);
+        if (!own_root) own_root = prim;
+        const auto vector_of = [](const homeworldz::scene::Vector3& v) {
+            return Value::make_vector(v.x, v.y, v.z);
+        };
+        const auto rotation_of = [](const homeworldz::scene::Vector3& r) {
+            const auto w2 = 1.0 - (r.x * r.x + r.y * r.y + r.z * r.z);
+            return Value::make_rotation(r.x, r.y, r.z, w2 > 0.0 ? std::sqrt(w2) : 0.0);
+        };
+        // A worn object is where its wearer is.
+        const auto* wearer = own_root->attachment_point != 0 ? scene.find(own_root->parent_id) : nullptr;
+        const auto own_links = [&] { return linkset_of(own_root->id); };
+        const auto link_number_of = [&](homeworldz::scene::EntityId id) {
+            const auto order = own_links();
+            if (order.size() < 2) return std::int32_t{0};
+            return static_cast<std::int32_t>(std::find(order.begin(), order.end(), id) - order.begin()) + 1;
+        };
+        const auto linked = [&](std::int32_t link) -> const homeworldz::scene::Entity* {
+            const auto order = own_links();
+            if (link == 0 && order.size() == 1) return own_root;
+            if (link < 1 || static_cast<std::size_t>(link) > order.size()) return nullptr;
+            return scene.find(order[static_cast<std::size_t>(link) - 1]);
+        };
+        const auto entity_keyed = [&](const std::string& id) -> const homeworldz::scene::Entity* {
+            for (const auto& [entity_id, candidate] : scene.entities()) {
+                static_cast<void>(entity_id);
+                if (candidate.object_id == id) return &candidate;
+            }
+            return nullptr;
+        };
+        const auto avatar_keyed = [&](const std::string& id) -> const homeworldz::scene::Entity* {
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                if (live.user_id == id) return scene.find(live.entity_id);
+            }
+            return nullptr;
+        };
+        if (name == "llGetKey") return Value::make_key(prim->object_id);
+        if (name == "llGetOwner") return Value::make_key(prim->owner_id);
+        if (name == "llGetCreator") return Value::make_key(prim->creator_id);
+        if (name == "llGetObjectName") return Value::make_string(prim->name);
+        if (name == "llGetObjectDesc") return Value::make_string(prim->description);
+        if (name == "llSetObjectName" && args.size() == 1) {
+            prim->name = args[0].str.substr(0, 63);
+            return std::nullopt;
+        }
+        if (name == "llSetObjectDesc" && args.size() == 1) {
+            prim->description = args[0].str.substr(0, 127);
+            return std::nullopt;
+        }
+        if (name == "llGetPos") return vector_of(wearer ? wearer->position : prim->position);
+        if (name == "llGetRot") return rotation_of(wearer ? wearer->rotation : prim->rotation);
+        if (name == "llGetRootPosition")
+            return vector_of(wearer ? wearer->position : own_root->position);
+        if (name == "llGetRootRotation")
+            return rotation_of(wearer ? wearer->rotation : own_root->rotation);
+        if (name == "llGetLocalPos")
+            return vector_of(prim->parent_id != 0 ? prim->local_position : prim->position);
+        if (name == "llGetLocalRot")
+            return rotation_of(prim->parent_id != 0 ? prim->local_rotation : prim->rotation);
+        if (name == "llGetScale") return vector_of(prim->scale);
+        if (name == "llGetVel") return vector_of(wearer ? wearer->velocity : own_root->velocity);
+        if (name == "llGetAttached") return Value::make_integer(own_root->attachment_point);
+        // Second Life has not rationed energy in many years.
+        if (name == "llGetEnergy") return Value::make_float(1.0);
+        if (name == "llGetLinkNumber") return Value::make_integer(link_number_of(prim_id));
+        if (name == "llGetNumberOfPrims") {
+            // Whoever sits on the object counts as a link of it.
+            auto count = static_cast<std::int32_t>(own_links().size());
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                if (live.seat && live.seat->prim != 0 && live.seat->root == own_root->id) ++count;
+            }
+            return Value::make_integer(count);
+        }
+        if (name == "llGetLinkKey" && args.size() == 1) {
+            const auto* link = linked(args[0].integer);
+            return link ? Value::make_key(link->object_id) : null_key;
+        }
+        if (name == "llGetLinkName" && args.size() == 1) {
+            const auto* link = linked(args[0].integer);
+            return link ? Value::make_string(link->name) : null_key;
+        }
+        if (name == "llGetScriptName") {
+            for (const auto& item : prim->task_inventory)
+                if (item.item_id == caller.inventory_item_id) return Value::make_string(item.name);
+            return Value::make_string({});
+        }
+        if (name == "llGetRegionName") return Value::make_string(region_name);
+        if (name == "llGetRegionCorner")
+            return Value::make_vector(region_grid_x * 256.0, region_grid_y * 256.0, 0.0);
+        if (name == "llGetOwnerKey" && args.size() == 1) {
+            const auto* other = entity_keyed(args[0].str);
+            return Value::make_key(other && !other->owner_id.empty() ? other->owner_id : args[0].str);
+        }
+        if (name == "llKey2Name" && args.size() == 1) {
+            if (const auto* body = avatar_keyed(args[0].str)) return Value::make_string(body->name);
+            const auto* other = entity_keyed(args[0].str);
+            return Value::make_string(other ? other->name : std::string{});
+        }
+        if (name == "llGetInventoryNumber" && args.size() == 1) {
+            std::int32_t count = 0;
+            for (const auto& item : prim->task_inventory)
+                if (args[0].integer == -1 || item.asset_type == args[0].integer) ++count;
+            return Value::make_integer(count);
+        }
+        if ((name == "llGetInventoryKey" || name == "llGetInventoryType") && args.size() == 1) {
+            for (const auto& item : prim->task_inventory)
+                if (item.name == args[0].str) {
+                    if (name == "llGetInventoryType") return Value::make_integer(item.asset_type);
+                    // The asset behind an item is told only for one its owner
+                    // may copy, change and give away.
+                    const std::uint32_t full = 0x00008000 | 0x00004000 | 0x00002000;
+                    return (item.base_permissions & full) == full ? Value::make_key(item.asset_id)
+                                                                 : null_key;
+                }
+            return name == "llGetInventoryType" ? Value::make_integer(-1) : null_key;
+        }
+        // llMessageLinked: a link_message event for the scripts in the prims
+        // the link number names, the sender's own prim included when it is
+        // one of them.
+        if (name == "llMessageLinked" && args.size() == 4) {
+            const auto order = own_links();
+            const std::vector<Value> message{Value::make_integer(link_number_of(prim_id)),
+                                             Value::make_integer(args[1].integer),
+                                             Value::make_string(args[2].str),
+                                             Value::make_key(args[3].str)};
+            for (const auto target_id :
+                 homeworldz::region::resolve_link(args[0].integer, prim_id, order))
+                if (const auto* target = scene.find(target_id))
+                    falcon.dispatch_event(target->object_id, "link_message", message);
             return std::nullopt;
         }
         if (name == "llGetInventoryName" && args.size() == 2) {
@@ -15729,8 +15929,26 @@ int main(int argc, char* argv[]) {
                             // the only trigger for touch_start; drag motion must
                             // not synthesize duplicate touch events.
                             if (const auto* clicked = scene.find(grab->local_id)) {
+                                // Who touched, for the llDetected functions.
+                                std::vector<homeworldz::script::Value> toucher;
+                                if (const auto who = avatars.find(endpoint); who != avatars.end()) {
+                                    const auto* body = scene.find(who->second.entity_id);
+                                    const auto& stands = who->second.controller.state().position;
+                                    const auto order = linkset_of(root_of(clicked->id));
+                                    const auto link = order.size() < 2 ? 0
+                                        : static_cast<std::int32_t>(std::find(order.begin(), order.end(),
+                                              clicked->id) - order.begin()) + 1;
+                                    homeworldz::scene::Vector3 turn, speed;
+                                    if (body) turn = body->rotation, speed = body->velocity;
+                                    const auto w2 = 1.0 - (turn.x * turn.x + turn.y * turn.y + turn.z * turn.z);
+                                    toucher.push_back(homeworldz::script::FalconRuntime::detected(
+                                        who->second.user_id, body ? body->name : std::string{},
+                                        who->second.user_id, {stands.x, stands.y, stands.z},
+                                        {turn.x, turn.y, turn.z, w2 > 0.0 ? std::sqrt(w2) : 0.0},
+                                        {speed.x, speed.y, speed.z}, 1, link));
+                                }
                                 std::size_t fired =
-                                    falcon.dispatch_touch_start(clicked->object_id, 1);
+                                    falcon.dispatch_touch_start(clicked->object_id, 1, toucher);
                                 const auto root_id = clicked->parent_id == 0
                                     ? clicked->id : clicked->parent_id;
                                 // Second Life's rule: a touch reaches the root's
@@ -15741,7 +15959,7 @@ int main(int argc, char* argv[]) {
                                          .handles_touch) {
                                     if (const auto* root = scene.find(root_id))
                                         fired += falcon.dispatch_touch_start(
-                                            root->object_id, 1);
+                                            root->object_id, 1, toucher);
                                 }
                                 if (fired != 0)
                                     std::cerr << "{\"level\":\"info\",\"message\":\"Falcon touch_start dispatched\",\"localId\":"
@@ -17615,10 +17833,21 @@ int main(int argc, char* argv[]) {
                         }
                         const auto chat = homeworldz::viewer::decode_chat_from_viewer(packet->payload);
                         if (chat && avatar != avatars.end() && chat->agent_id == identity->agent_id &&
-                            chat->session_id == identity->session_id && chat->channel == 0 &&
+                            chat->session_id == identity->session_id &&
                             !chat->message.empty() && chat->message.size() <= 1023) {
                             const auto& origin = avatar->second.controller.state().position;
                             const double radius = homeworldz::viewer::chat_range(chat->type);
+                            // Scripts hear every channel; people only the
+                            // public one.
+                            {
+                                const auto* body = scene.find(avatar->second.entity_id);
+                                falcon.hear(chat->channel, body ? body->name : std::string{},
+                                            avatar->second.user_id, chat->message,
+                                            [&](const homeworldz::script::Identity& listener) {
+                                                return script_hears(listener, origin, radius, {});
+                                            });
+                            }
+                            if (chat->channel == 0) {
                             homeworldz::viewer::ChatFromSimulator outgoing;
                             outgoing.from_name = homeworldz::viewer::format_uuid(identity->agent_id);
                             outgoing.source_id = identity->agent_id;
@@ -17638,6 +17867,7 @@ int main(int argc, char* argv[]) {
                                         chat_payload_for(outgoing, chat_payloads, recipient_endpoint),
                                         true, now))
                                     static_cast<void>(send_udp(viewer_server, recipient_endpoint, *sent));
+                            }
                             }
                         }
                     }

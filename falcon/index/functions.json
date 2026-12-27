@@ -1565,7 +1565,7 @@
   "phlox_syscall": 37,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedGrab"
  },
  {
@@ -1593,7 +1593,7 @@
   "phlox_syscall": 39,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedGroup"
  },
  {
@@ -1622,7 +1622,7 @@
   "phlox_syscall": 32,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedKey"
  },
  {
@@ -1650,7 +1650,7 @@
   "phlox_syscall": 40,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedLinkNumber"
  },
  {
@@ -1678,7 +1678,7 @@
   "phlox_syscall": 31,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedName"
  },
  {
@@ -1707,7 +1707,7 @@
   "phlox_syscall": 33,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedOwner"
  },
  {
@@ -1735,7 +1735,7 @@
   "phlox_syscall": 35,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedPos"
  },
  {
@@ -1790,7 +1790,7 @@
   "phlox_syscall": 38,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedRot"
  },
  {
@@ -1819,7 +1819,7 @@
   "phlox_syscall": 338,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedTouchBinormal"
  },
  {
@@ -1848,7 +1848,7 @@
   "phlox_syscall": 335,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedTouchFace"
  },
  {
@@ -1877,7 +1877,7 @@
   "phlox_syscall": 337,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedTouchNormal"
  },
  {
@@ -1906,7 +1906,7 @@
   "phlox_syscall": 336,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedTouchPos"
  },
  {
@@ -1935,7 +1935,7 @@
   "phlox_syscall": 339,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedTouchST"
  },
  {
@@ -1964,7 +1964,7 @@
   "phlox_syscall": 334,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedTouchUV"
  },
  {
@@ -1992,7 +1992,7 @@
   "phlox_syscall": 34,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedType"
  },
  {
@@ -2020,7 +2020,7 @@
   "phlox_syscall": 36,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DetectedVel"
  },
  {
@@ -2887,7 +2887,7 @@
   "phlox_syscall": 224,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetAttached"
  },
  {
@@ -3189,7 +3189,7 @@
   "phlox_syscall": 269,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetCreator"
  },
  {
@@ -3303,7 +3303,7 @@
   "phlox_syscall": 149,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetEnergy"
  },
  {
@@ -3817,7 +3817,7 @@
   "phlox_syscall": 175,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetInventoryKey"
  },
  {
@@ -3878,7 +3878,7 @@
   "phlox_syscall": 146,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetInventoryNumber"
  },
  {
@@ -3940,7 +3940,7 @@
   "phlox_syscall": 298,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetInventoryType"
  },
  {
@@ -3963,7 +3963,7 @@
   "phlox_syscall": 121,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetKey"
  },
  {
@@ -4020,7 +4020,7 @@
   "phlox_syscall": 144,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetLinkKey"
  },
  {
@@ -4088,7 +4088,7 @@
   "phlox_syscall": 145,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetLinkName"
  },
  {
@@ -4110,7 +4110,7 @@
   "phlox_syscall": 139,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetLinkNumber"
  },
  {
@@ -4286,7 +4286,7 @@
   "phlox_syscall": 60,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetLocalPos"
  },
  {
@@ -4308,7 +4308,7 @@
   "phlox_syscall": 63,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetLocalRot"
  },
  {
@@ -4608,7 +4608,7 @@
   "phlox_syscall": 272,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetNumberOfPrims"
  },
  {
@@ -4675,7 +4675,7 @@
   "phlox_syscall": 267,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetObjectDesc"
  },
  {
@@ -4794,7 +4794,7 @@
   "phlox_syscall": 202,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetObjectName"
  },
  {
@@ -4897,7 +4897,7 @@
   "phlox_syscall": 117,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetOwner"
  },
  {
@@ -4926,7 +4926,7 @@
   "phlox_syscall": 182,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetOwnerKey"
  },
  {
@@ -5198,7 +5198,7 @@
   "phlox_syscall": 59,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetPos"
  },
  {
@@ -5307,7 +5307,7 @@
   "phlox_syscall": 199,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionCorner"
  },
  {
@@ -5461,7 +5461,7 @@
   "phlox_syscall": 226,
   "area": "land",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRegionName"
  },
  {
@@ -5599,7 +5599,7 @@
   "phlox_syscall": 265,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRootPosition"
  },
  {
@@ -5621,7 +5621,7 @@
   "phlox_syscall": 266,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRootRotation"
  },
  {
@@ -5643,7 +5643,7 @@
   "phlox_syscall": 62,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetRot"
  },
  {
@@ -5665,7 +5665,7 @@
   "phlox_syscall": 48,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetScale"
  },
  {
@@ -5688,7 +5688,7 @@
   "phlox_syscall": 167,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetScriptName"
  },
  {
@@ -6286,7 +6286,7 @@
   "phlox_syscall": 77,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetVel"
  },
  {
@@ -7123,7 +7123,7 @@
   "phlox_syscall": 210,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Key2Name"
  },
  {
@@ -8260,7 +8260,7 @@
   "phlox_syscall": 25,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Listen"
  },
  {
@@ -8292,7 +8292,7 @@
   "phlox_syscall": 26,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListenControl"
  },
  {
@@ -8319,7 +8319,7 @@
   "phlox_syscall": 27,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListenRemove"
  },
  {
@@ -9312,7 +9312,7 @@
   "phlox_syscall": 164,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.MessageLinked"
  },
  {
@@ -10217,7 +10217,7 @@
   "phlox_syscall": 328,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RegionSay"
  },
  {
@@ -10254,7 +10254,7 @@
   "phlox_syscall": 384,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RegionSayTo"
  },
  {
@@ -13167,7 +13167,7 @@
   "phlox_syscall": 268,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetObjectDesc"
  },
  {
@@ -13193,7 +13193,7 @@
   "phlox_syscall": 203,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetObjectName"
  },
  {
@@ -14239,7 +14239,7 @@
   "phlox_syscall": 24,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Shout"
  },
  {
@@ -15837,7 +15837,7 @@
   "phlox_syscall": 22,
   "area": "chat",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Whisper"
  },
  {
