@@ -15,6 +15,7 @@ add_library(homeworldz-script
   src/library_more.cpp
   src/text.cpp
   src/digest.cpp
+  src/json.cpp
   src/vm.cpp)
 target_include_directories(homeworldz-script PUBLIC include)
 target_compile_features(homeworldz-script PUBLIC cxx_std_20)

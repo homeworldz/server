@@ -3493,7 +3493,7 @@
   "phlox_syscall": 225,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetFreeMemory"
  },
  {
@@ -4398,7 +4398,7 @@
   "phlox_syscall": 403,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetMemoryLimit"
  },
  {
@@ -6235,7 +6235,7 @@
   "phlox_syscall": 385,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetUsedMemory"
  },
  {
@@ -6988,7 +6988,7 @@
   "phlox_syscall": 416,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Json2List"
  },
  {
@@ -7022,7 +7022,7 @@
   "phlox_syscall": 412,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.JsonGetValue"
  },
  {
@@ -7061,7 +7061,7 @@
   "phlox_syscall": 414,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.JsonSetValue"
  },
  {
@@ -7095,7 +7095,7 @@
   "phlox_syscall": 413,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.JsonValueType"
  },
  {
@@ -7949,7 +7949,7 @@
   "phlox_syscall": 415,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2Json"
  },
  {
@@ -17710,7 +17710,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwChar2Int"
  },
  {
@@ -17776,7 +17776,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwClampFloat"
  },
  {
@@ -17809,7 +17809,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwClampInt"
  },
  {
@@ -17959,7 +17959,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwFormatString"
  },
  {
@@ -18020,7 +18020,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwFrandRange"
  },
  {
@@ -18833,7 +18833,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwInt2Char"
  },
  {
@@ -18856,7 +18856,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwIntRand"
  },
  {
@@ -18884,7 +18884,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwIntRandRange"
  },
  {
@@ -19011,7 +19011,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwListIncludesElements"
  },
  {
@@ -19034,7 +19034,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwListRemoveDuplicates"
  },
  {
@@ -19072,7 +19072,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwListRemoveElements"
  },
  {
@@ -19133,7 +19133,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwMatchList"
  },
  {
@@ -19166,7 +19166,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwMatchString"
  },
  {
@@ -19331,7 +19331,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwReplaceString"
  },
  {
@@ -19382,7 +19382,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwReverseList"
  },
  {
@@ -19405,7 +19405,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwReverseString"
  },
  {
@@ -19825,7 +19825,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwSHA256String"
  },
  {
@@ -19985,7 +19985,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwSubStringIndex"
  },
  {
@@ -20074,7 +20074,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwVerifyType"
  },
  {

@@ -103,6 +103,16 @@ public:
     void start();
     std::uint64_t resets() const { return resets_; }
 
+    // What the script's variables hold, in bytes as Falcon counts them: 16
+    // for each value and each list element, and the bytes of each string. A
+    // string or list stored past the limit stops the event with Second
+    // Life's "Stack-Heap Collision"; whoever runs the script decides what
+    // follows. llGetUsedMemory, llGetFreeMemory and llGetMemoryLimit read
+    // these.
+    std::size_t memory_used() const;
+    std::size_t memory_limit() const { return memory_limit_; }
+    void set_memory_limit(std::size_t bytes) { memory_limit_ = bytes; }
+
     // Positions the VM at the current state's handler for an event and seeds
     // its parameters. Throws ScriptError if that state has no such handler or
     // the argument count/types do not match it. Globals are preserved; locals and the operand stack are
@@ -176,6 +186,9 @@ private:
         ResetTime,
         GetAndResetTime,
         ResetScript,
+        UsedMemory,
+        FreeMemory,
+        MemoryLimit,
     };
 
     const Program& program_;
@@ -188,6 +201,7 @@ private:
     // The global initializers are running; state_entry follows them.
     bool starting_ = false;
     std::uint64_t resets_ = 0;
+    std::size_t memory_limit_ = 128 * 1024;
 
     std::size_t ip_ = 0;
     std::vector<Value> stack_;

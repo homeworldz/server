@@ -217,6 +217,9 @@ VM::VM(const Program& program) : program_(program), globals_(program.global_defa
                               : name == "llResetTime"       ? HostKind::ResetTime
                               : name == "llGetAndResetTime" ? HostKind::GetAndResetTime
                               : name == "llResetScript"     ? HostKind::ResetScript
+                              : name == "llGetUsedMemory"   ? HostKind::UsedMemory
+                              : name == "llGetFreeMemory"   ? HostKind::FreeMemory
+                              : name == "llGetMemoryLimit"  ? HostKind::MemoryLimit
                                                             : HostKind::Region);
     }
     unix_time_ = [] {
@@ -233,6 +236,13 @@ void VM::set_time_source(std::function<double()> unix_time, std::function<double
     unix_time_ = std::move(unix_time);
     seconds_ = std::move(seconds);
     time_origin_ = seconds_() - elapsed;
+}
+
+std::size_t VM::memory_used() const {
+    std::size_t bytes = 0;
+    for (const Value& value : globals_) bytes += 16 + value_bytes(value);
+    for (const Value& value : locals_) bytes += 16 + value_bytes(value);
+    return bytes;
 }
 
 void VM::start() {
@@ -444,15 +454,23 @@ void VM::step() {
     case Op::LoadLocal:
         stack_.push_back(slot_ref(locals_, base_, instr.a, "local"));
         break;
-    case Op::StoreLocal:
-        slot_ref(locals_, base_, instr.a, "local") = pop();
+    case Op::StoreLocal: {
+        Value value = pop();
+        const bool grows = value.type == Type::String || value.type == Type::List;
+        slot_ref(locals_, base_, instr.a, "local") = std::move(value);
+        if (grows && memory_used() > memory_limit_) throw VmFault("Stack-Heap Collision");
         break;
+    }
     case Op::LoadGlobal:
         stack_.push_back(slot_ref(globals_, 0, instr.a, "global"));
         break;
-    case Op::StoreGlobal:
-        slot_ref(globals_, 0, instr.a, "global") = pop();
+    case Op::StoreGlobal: {
+        Value value = pop();
+        const bool grows = value.type == Type::String || value.type == Type::List;
+        slot_ref(globals_, 0, instr.a, "global") = std::move(value);
+        if (grows && memory_used() > memory_limit_) throw VmFault("Stack-Heap Collision");
         break;
+    }
     case Op::AddInt: {
         std::int32_t b = pop_int();
         std::int32_t a = pop_int();
@@ -553,6 +571,18 @@ void VM::step() {
             case HostKind::GetTime:
             case HostKind::GetAndResetTime:
                 stack_.push_back(Value::make_float(elapsed));
+                break;
+            case HostKind::UsedMemory:
+                stack_.push_back(Value::make_integer(static_cast<std::int32_t>(memory_used())));
+                break;
+            case HostKind::FreeMemory: {
+                const std::size_t used = memory_used();
+                stack_.push_back(
+                    Value::make_integer(static_cast<std::int32_t>(used < memory_limit_ ? memory_limit_ - used : 0)));
+                break;
+            }
+            case HostKind::MemoryLimit:
+                stack_.push_back(Value::make_integer(static_cast<std::int32_t>(memory_limit_)));
                 break;
             default:
                 break;

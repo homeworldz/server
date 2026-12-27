@@ -126,7 +126,7 @@ struct TestHost {
 
 struct Limits {
     std::int64_t slice_interrupts = 10000;  // instructions per run()
-    std::size_t memory_bytes = 256 * 1024;  // not enforced by Falcon yet
+    std::size_t memory_bytes = 256 * 1024;  // what the script's variables may hold
 };
 
 enum class RunStatus {
@@ -159,6 +159,7 @@ class Script {
             return HostResult::fail(name + " is not available on this region");
         });
         vm_.set_time_source([this] { return host_.wall; }, [this] { return host_.clock; });
+        vm_.set_memory_limit(limits_.memory_bytes);
         vm_.start();
     }
 
@@ -188,6 +189,7 @@ class Script {
 
     // One slice.
     RunResult run() {
+        if (stopped_) return {RunStatus::Stopped, 0.0};
         if (vm_.waiting()) return {RunStatus::Waiting, 0.0};
         if (asleep_) {
             if (host_.clock < wake_time_) return {RunStatus::Sleeping, wake_time_};
@@ -220,8 +222,14 @@ class Script {
             return {RunStatus::Sleeping, wake_time_};
         case falcon::RunStatus::Waiting: return {RunStatus::Waiting, 0.0};
         case falcon::RunStatus::Error:
-            // The event ends; the next one still runs.
-            host_.errors.push_back({vm_.error(), vm_.error_line(), false});
+            // Out of memory stops the script for good. After any other error
+            // the event ends and the next one still runs.
+            stopped_ = vm_.error() == "Stack-Heap Collision";
+            host_.errors.push_back({vm_.error(), vm_.error_line(), stopped_});
+            if (stopped_) {
+                queue_.clear();
+                return {RunStatus::Stopped, 0.0};
+            }
             break;
         case falcon::RunStatus::Finished: break;
         }
@@ -234,7 +242,7 @@ class Script {
     }
 
     std::string current_state() const { return vm_.state_name(); }
-    bool stopped() const { return false; }
+    bool stopped() const { return stopped_; }
 
   private:
     struct Event {
@@ -248,6 +256,7 @@ class Script {
     std::deque<Event> queue_;
     std::string state_ = "default";
     std::uint64_t resets_ = 0;
+    bool stopped_ = false;
     bool asleep_ = false;
     double wake_time_ = 0.0;
 };

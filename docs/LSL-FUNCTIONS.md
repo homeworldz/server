@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 108 |
+| Functions Falcon runs today | 135 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -169,7 +169,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llGetExperienceErrorMessage(integer error)` | experience | none |  |
 | `list llGetExperienceList(key agentid)` | experience | none |  |
 | `vector llGetForce()` | motion | 2545 |  |
-| `integer llGetFreeMemory()` | script | 8045 |  |
+| `integer llGetFreeMemory()` | script | 8045 | yes |
 | `integer llGetFreeURLs()` | net | 8069 |  |
 | `integer llGetGameControlMode(key id)` | avatar | none |  |
 | `list llGetGameControlModeAxes(key id)` | avatar | none |  |
@@ -202,7 +202,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llGetMass()` | motion | 12884 |  |
 | `float llGetMassMKS()` | motion | 12889 |  |
 | `float llGetMaxScaleFactor()` | prim | none |  |
-| `integer llGetMemoryLimit()` | script | 8056 |  |
+| `integer llGetMemoryLimit()` | script | 8056 | yes |
 | `float llGetMinScaleFactor()` | prim | none |  |
 | `vector llGetMoonDirection()` | environment | none |  |
 | `rotation llGetMoonRotation()` | environment | none |  |
@@ -274,7 +274,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llGetTimestamp()` | script | 10691 | yes |
 | `vector llGetTorque()` | motion | 2620 |  |
 | `integer llGetUnixTime()` | script | 2661 | yes |
-| `integer llGetUsedMemory()` | script | 8050 |  |
+| `integer llGetUsedMemory()` | script | 8050 | yes |
 | `string llGetUsername(key id)` | avatar | 14843 |  |
 | `vector llGetVel()` | motion | 2631 |  |
 | `list llGetVisualParams(key agentid, list params)` | avatar | none |  |
@@ -298,10 +298,10 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llIntegerToBase64(integer number)` | lang | 12230 | yes |
 | `integer llIsFriend(key agent_id)` | avatar | none |  |
 | `integer llIsLinkGLTFMaterial(integer link, integer face)` | prim | none |  |
-| `list llJson2List(string src)` | lang | 15291 |  |
-| `string llJsonGetValue(string json, list specifiers)` | lang | 15273 |  |
-| `string llJsonSetValue(string json, list specifiers, string value)` | lang | 15607 |  |
-| `string llJsonValueType(string json, list specifiers)` | lang | 15753 |  |
+| `list llJson2List(string src)` | lang | 15291 | yes |
+| `string llJsonGetValue(string json, list specifiers)` | lang | 15273 | yes |
+| `string llJsonSetValue(string json, list specifiers, string value)` | lang | 15607 | yes |
+| `string llJsonValueType(string json, list specifiers)` | lang | 15753 | yes |
 | `string llKey2Name(key id)` | avatar | 7284 |  |
 | `key llKeyCountKeyValue()` | experience | none |  |
 | `key llKeysKeyValue(integer first, integer count)` | experience | none |  |
@@ -329,7 +329,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llList2CSV(list src)` | lang | 6655 | yes |
 | `float llList2Float(list src, integer index)` | lang | 6543 | yes |
 | `integer llList2Integer(list src, integer index)` | lang | 6533 | yes |
-| `string llList2Json(string type, list values)` | lang | 15425 |  |
+| `string llList2Json(string type, list values)` | lang | 15425 | yes |
 | `key llList2Key(list src, integer index)` | lang | 6563 | yes |
 | `list llList2List(list src, integer start_index, integer end_index)` | lang | 6602 | yes |
 | `list llList2ListSlice(list src, integer start_index, integer end_index, integer stride, integer slice_index)` | lang | none |  |
@@ -636,17 +636,17 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer iwActiveGroup(key target, key group)` | avatar | 7937 |  |
 | `key iwAvatarName2Key(string firstname, string lastname)` | avatar | 14708 |  |
 | `key iwAvatarOnLink(integer linknum)` | avatar | 8710 |  |
-| `integer iwChar2Int(string src, integer index)` | lang | 15902 |  |
+| `integer iwChar2Int(string src, integer index)` | lang | 15902 | yes |
 | `integer iwCheckRezError(vector pos, integer isTemp, integer landImpact)` | inventory | 3150 |  |
-| `float iwClampFloat(float value, float min, float max)` | lang | 3138 |  |
-| `integer iwClampInt(integer value, integer min, integer max)` | lang | 3126 |  |
+| `float iwClampFloat(float value, float min, float max)` | lang | 3138 | yes |
+| `integer iwClampInt(integer value, integer min, integer max)` | lang | 3126 | yes |
 | `vector iwColorConvert(vector input, integer color1, integer color2)` | prim | 7473 |  |
 | `integer iwDeliverInventory(integer linknumber, key destination, string inventory)` | inventory | 5475 |  |
 | `integer iwDeliverInventoryList(integer linknumber, key destination, string category, list inventory)` | inventory | 8536 |  |
 | `key iwDetectedBot()` | sensor | 18103 |  |
-| `string iwFormatString(string str, list values)` | lang | 15924 |  |
+| `string iwFormatString(string str, list values)` | lang | 15924 | yes |
 | `string iwFormatTime(integer unixtime, integer isUTC, string format)` | lang | 2676 |  |
-| `float iwFrandRange(float min, float max)` | script | 798 |  |
+| `float iwFrandRange(float min, float max)` | script | 798 | yes |
 | `string iwGetAgentData(key id, integer data)` | avatar | 5617 |  |
 | `list iwGetAgentList(integer scope, vector minPos, vector maxPos, list args)` | sensor | 14433 |  |
 | `vector iwGetAngularVelocity()` | motion | 2636 |  |
@@ -675,26 +675,26 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer iwGroupEject(key group, key user)` | avatar | 17199 |  |
 | `integer iwGroupInvite(key group, key user, string roleName)` | avatar | 17170 |  |
 | `integer iwHasParcelPowers(integer operation)` | land | 10633 |  |
-| `string iwInt2Char(integer num)` | lang | 15910 |  |
-| `integer iwIntRand(integer max)` | lang | 792 |  |
-| `integer iwIntRandRange(integer min, integer max)` | lang | 785 |  |
+| `string iwInt2Char(integer num)` | lang | 15910 | yes |
+| `integer iwIntRand(integer max)` | lang | 792 | yes |
+| `integer iwIntRandRange(integer min, integer max)` | lang | 785 | yes |
 | `integer iwIsPlusUser(key id)` | avatar | 5629 |  |
 | `void iwLinkStandTarget(integer linknumber, vector offset, rotation rot)` | motion | 18514 |  |
 | `void iwLinkTargetOmega(integer linknumber, vector axis, float spinrate, float gain)` | motion | 4369 |  |
-| `integer iwListIncludesElements(list src, list elements, integer any)` | lang | 15869 |  |
-| `list iwListRemoveDuplicates(list src)` | lang | 15811 |  |
-| `list iwListRemoveElements(list src, list elements, integer count, integer mode)` | lang | 15818 |  |
+| `integer iwListIncludesElements(list src, list elements, integer any)` | lang | 15869 | yes |
+| `list iwListRemoveDuplicates(list src)` | lang | 15811 | yes |
+| `list iwListRemoveElements(list src, list elements, integer count, integer mode)` | lang | 15818 | yes |
 | `void iwMakeNotecard(string notecardName, list contents)` | inventory | 14750 |  |
-| `integer iwMatchList(list list1, list list2, integer matchType)` | lang | 16022 |  |
-| `integer iwMatchString(string str, string pattern, integer matchType)` | lang | 15973 |  |
+| `integer iwMatchList(list list1, list list2, integer matchType)` | lang | 16022 | yes |
+| `integer iwMatchString(string str, string pattern, integer matchType)` | lang | 15973 | yes |
 | `vector iwNameToColor(string name)` | prim | 7485 |  |
 | `list iwParseString2List(string str, list separators, list in_spacers, list args)` | lang | 7591 |  |
 | `integer iwRemoteLoadScriptPin(key target, string name, integer pin, integer running, integer start_param)` | inventory | 8902 |  |
 | `void iwRemoveLinkInventory(integer linknumber, string name)` | inventory | 5498 |  |
-| `string iwReplaceString(string str, string pattern, string replacement)` | lang | 15916 |  |
+| `string iwReplaceString(string str, string pattern, string replacement)` | lang | 15916 | yes |
 | `key iwRequestAnimationData(string name)` | avatar | 5695 |  |
-| `list iwReverseList(list src, integer stride)` | lang | 15786 |  |
-| `string iwReverseString(string src)` | lang | 15805 |  |
+| `list iwReverseList(list src, integer stride)` | lang | 15786 | yes |
+| `string iwReverseString(string src)` | lang | 15805 | yes |
 | `string iwRezAt(string inventory, integer rezAtRoot, vector pos, vector vel, rotation rot, integer param)` | inventory | 3155 |  |
 | `key iwRezAtRoot(string inventory, vector pos, vector vel, rotation rot, integer param)` | inventory | 3261 |  |
 | `key iwRezObject(string inventory, vector pos, vector vel, rotation rot, integer param)` | inventory | 3290 |  |
@@ -705,15 +705,15 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list iwSearchLinksByName(string pattern, integer matchType, integer linksOnly)` | lang | 18268 |  |
 | `void iwSetGround(integer x1, integer y1, integer x2, integer y2, float height)` | motion | 5803 |  |
 | `void iwSetWind(integer type, vector offset, vector speed)` | environment | 1459 |  |
-| `string iwSHA256String(string src)` | lang | 9054 |  |
+| `string iwSHA256String(string src)` | lang | 9054 | yes |
 | `void iwStandTarget(vector offset, rotation rot)` | motion | 18509 |  |
 | `void iwStartLinkAnimation(integer linknumber, string anim)` | avatar | 4140 |  |
 | `void iwStopLinkAnimation(integer linknumber, string anim)` | avatar | 4263 |  |
 | `string iwStringCodec(string str, string codec, integer operation, list extraParams)` | lang | 16669 |  |
-| `integer iwSubStringIndex(string source, string pattern, integer offset, integer isCaseSensitive)` | lang | 6474 |  |
+| `integer iwSubStringIndex(string source, string pattern, integer offset, integer isCaseSensitive)` | lang | 6474 | yes |
 | `void iwTeleportAgent(string agent, string region, vector pos, vector lookAt)` | avatar | 14971 |  |
 | `integer iwValidateURL(string url)` | net | 13452 |  |
-| `integer iwVerifyType(string str, integer type)` | lang | 7491 |  |
+| `integer iwVerifyType(string str, integer type)` | lang | 7491 | yes |
 | `vector iwWind(vector offset)` | environment | 1438 |  |
 
 ## Events

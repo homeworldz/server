@@ -320,6 +320,16 @@ struct FalconRuntime::Impl {
 
     // llSetTimerEvent: a timer event every `seconds` from now, replacing any
     // timer the script had; zero or less stops it.
+    // A script that has faulted runs no more until it is reset or compiled
+    // again, and its owner is told why.
+    void trap(LiveScript& script) {
+        script.trapped = true;
+        if (!sink) return;
+        std::string text = "Script run-time error: " + script.vm.error();
+        if (script.vm.error_line() > 0) text += " (line " + std::to_string(script.vm.error_line()) + ")";
+        sink({script.identity, true, 0, text + ". The script has stopped."});
+    }
+
     void set_timer(LiveScript& script, double seconds) {
         if (script.timer_interval > 0.0) timers.erase({script.timer_due, &script});
         script.timer_interval = seconds > 0.0 ? seconds : 0.0;
@@ -624,7 +634,7 @@ std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::stri
         static_cast<void>(script->state_changed());
         static_cast<void>(script->was_reset());
         if (status == RunStatus::Error) {
-            script->trapped = true;
+            impl_->trap(*script);
         } else if (status == RunStatus::Sleeping) {
             script->asleep = true;
             script->wake_at = now + script->vm.sleep_remaining();
@@ -680,7 +690,7 @@ FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,
         result.instructions += consumed;
         remaining -= (std::min)(remaining, consumed);
         if (status == RunStatus::Error) {
-            script->trapped = true;
+            impl_->trap(*script);
             ++result.trapped;
         } else if (status == RunStatus::Sleeping) {
             script->asleep = true;

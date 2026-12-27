@@ -5,13 +5,16 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <iterator>
 #include <limits>
 #include <random>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "digest.h"
+#include "json.h"
 #include "homeworldz/script/library.h"
 #include "library_more.h"
 #include "text.h"
@@ -669,6 +672,339 @@ Value llFrand(Args args) {
     return result;
 }
 
+// ---------------------------------------------------------------------------
+// JSON (json.cpp).
+
+Value llList2Json(Args args) { return string(json::from_list(args[0].str, args[1].items())); }
+Value llJson2List(Args args) { return Value::make_list(json::to_list(args[0].str)); }
+Value llJsonGetValue(Args args) { return string(json::get_value(args[0].str, args[1].items())); }
+Value llJsonValueType(Args args) { return string(json::value_type(args[0].str, args[1].items())); }
+Value llJsonSetValue(Args args) { return string(json::set_value(args[0].str, args[1].items(), args[2].str)); }
+
+// ---------------------------------------------------------------------------
+// InWorldz's extensions, as Halcyon's LSLSystemAPI defines them.
+
+template <typename Number>
+Number clamped(Number value, Number low, Number high) {
+    if (low == high) return low;
+    if (high < low) std::swap(low, high);
+    return std::min(high, std::max(value, low));
+}
+Value iwClampInt(Args args) { return Value::make_integer(clamped(args[0].integer, args[1].integer, args[2].integer)); }
+Value iwClampFloat(Args args) { return real(clamped(args[0].number(), args[1].number(), args[2].number())); }
+
+double unit_random() { return std::uniform_real_distribution<double>(0.0, 1.0)(generator()); }
+// A whole number from low to high, both included.
+std::int64_t random_whole(std::int64_t low, std::int64_t high) {
+    return std::uniform_int_distribution<std::int64_t>(low, high)(generator());
+}
+
+Value iwFrandRange(Args args) {
+    const double a = args[0].number(), b = args[1].number();
+    if (a == b) return real(a);
+    return real(unit_random() * (std::max(a, b) - std::min(a, b)) + std::min(a, b));
+}
+Value iwIntRand(Args args) {
+    const std::int64_t max = args[0].integer;
+    return integer(max < 0 ? -random_whole(0, -max) : random_whole(0, max));
+}
+Value iwIntRandRange(Args args) {
+    const std::int64_t a = args[0].integer, b = args[1].integer;
+    return integer(random_whole(std::min(a, b), std::max(a, b)));
+}
+
+// The blocks of `stride` in the opposite order; the empty list when the
+// list is not a whole number of them.
+Value iwReverseList(Args args) {
+    const auto& items = args[0].items();
+    if (items.size() <= 1) return args[0];
+    const std::size_t stride = args[1].integer < 1 ? 1 : static_cast<std::size_t>(args[1].integer);
+    if (items.size() % stride != 0) return Value::make_list({});
+    std::vector<Value> out;
+    out.reserve(items.size());
+    for (std::size_t last = items.size(); last > 0; last -= stride) {
+        out.insert(out.end(), items.begin() + static_cast<std::ptrdiff_t>(last - stride),
+                   items.begin() + static_cast<std::ptrdiff_t>(last));
+    }
+    return Value::make_list(std::move(out));
+}
+
+bool holds(const std::vector<Value>& items, const Value& wanted) {
+    return std::any_of(items.begin(), items.end(), [&](const Value& item) { return same_value(item, wanted); });
+}
+
+Value iwListRemoveDuplicates(Args args) {
+    std::vector<Value> out;
+    for (const Value& item : args[0].items()) {
+        if (!holds(out, item)) out.push_back(item);
+    }
+    return Value::make_list(std::move(out));
+}
+
+// Mode 0 takes out whole runs equal to `elements`, `count` of them at most
+// (0 for all). Any other mode keeps at most `count` of the elements that are
+// not among `elements`.
+Value iwListRemoveElements(Args args) {
+    const auto& items = args[0].items();
+    const auto& elements = args[1].items();
+    if (items.empty() || elements.empty()) return args[0];
+    const std::int64_t count = args[2].integer == 0 ? -1 : args[2].integer;
+    std::int64_t counted = 0;
+    std::vector<Value> out;
+    if (args[3].integer == 0) {
+        for (std::size_t i = 0; i < items.size();) {
+            if ((count == -1 || counted < count) && matches_at(items, elements, i)) {
+                ++counted;
+                i += elements.size();
+            } else {
+                out.push_back(items[i++]);
+            }
+        }
+    } else {
+        for (const Value& item : items) {
+            if (holds(elements, item) || (count != -1 && counted >= count)) continue;
+            out.push_back(item);
+            ++counted;
+        }
+    }
+    return Value::make_list(std::move(out));
+}
+
+// Whether the list has every one of the elements, or with `any`, one of them.
+Value iwListIncludesElements(Args args) {
+    const auto& items = args[0].items();
+    const auto& elements = args[1].items();
+    if (items.empty() || elements.empty()) return integer(0);
+    const bool any = args[2].integer == 1;
+    for (const Value& wanted : elements) {
+        if (holds(items, wanted) == any) return integer(any ? 1 : 0);
+    }
+    return integer(any ? 0 : 1);
+}
+
+// IW_MATCH_EQUAL is -1, IW_MATCH_HEAD 0 and IW_MATCH_TAIL 1. InWorldz never
+// gave lists the other kinds of match.
+Value iwMatchList(Args args) {
+    const auto& a = args[0].items();
+    const auto& b = args[1].items();
+    const std::int32_t kind = args[2].integer;
+    if (kind < -1 || kind > 1) return integer(0);
+    if (a.empty() || b.empty()) return integer(a.empty() && b.empty() ? 1 : 0);
+    if (kind == -1) return integer(a.size() == b.size() && matches_at(a, b, 0) ? 1 : 0);
+    if (a.size() < b.size()) return integer(0);
+    return integer(matches_at(a, b, kind == 0 ? 0 : a.size() - b.size()) ? 1 : 0);
+}
+
+std::string replaced_all(const std::string& s, const std::string& pattern, const std::string& replacement) {
+    if (pattern.empty()) return s;
+    std::string out;
+    std::size_t pos = 0;
+    for (std::size_t hit = s.find(pattern); hit != std::string::npos; hit = s.find(pattern, pos)) {
+        out.append(s, pos, hit - pos);
+        out.append(replacement);
+        pos = hit + pattern.size();
+    }
+    out.append(s, pos, std::string::npos);
+    return out;
+}
+
+// "{0}", "{1}" and so on become the list's elements, until one is not there.
+Value iwFormatString(Args args) {
+    std::string out = args[0].str;
+    const auto& values = args[1].items();
+    for (std::size_t i = 0; i < values.size() && !out.empty(); ++i) {
+        const std::string pattern = "{" + std::to_string(i) + "}";
+        if (out.find(pattern) == std::string::npos) break;
+        std::string value = element_string(values[i]);
+        if (const auto offs = text::offsets(value); offs.size() - 1 > 1024) value.resize(offs[1023]);
+        if (!value.empty()) out = replaced_all(out, pattern, value);
+        if (text::length(out) > 32768) return string({});
+    }
+    return string(std::move(out));
+}
+
+Value iwSubStringIndex(Args args) {
+    std::u32string source = text::decode(args[0].str);
+    std::u32string pattern = text::decode(args[1].str);
+    const std::int64_t offset = args[2].integer;
+    if (offset < 0 || offset > static_cast<std::int64_t>(source.size())) return integer(-1);
+    if (args[3].integer == 0) {
+        source = text::decode(text::upper(args[0].str));
+        pattern = text::decode(text::upper(args[1].str));
+    }
+    const std::size_t hit = source.find(pattern, static_cast<std::size_t>(offset));
+    return integer(hit == std::u32string::npos ? -1 : static_cast<std::int64_t>(hit));
+}
+
+Value iwReverseString(Args args) {
+    std::u32string points = text::decode(args[0].str);
+    std::reverse(points.begin(), points.end());
+    return string(text::encode(points));
+}
+
+Value iwReplaceString(Args args) {
+    const std::string& s = args[0].str;
+    if (s.empty() || args[1].str.empty() || text::length(args[1].str) > 1024 || text::length(args[2].str) > 1024) {
+        return string(s);
+    }
+    return string(replaced_all(s, args[1].str, args[2].str));
+}
+
+Value iwChar2Int(Args args) { return llOrd(args); }
+
+// One UTF-16 unit, as InWorldz made it; half of a surrogate pair is nothing.
+Value iwInt2Char(Args args) {
+    const std::int32_t code = args[0].integer;
+    std::string out;
+    if (code > 0 && code <= 0xFFFF && !(code >= 0xD800 && code <= 0xDFFF)) text::append(out, static_cast<char32_t>(code));
+    return string(std::move(out));
+}
+
+bool is_net_space(char c) { return c == ' ' || (c >= '\t' && c <= '\r'); }
+std::string_view net_trimmed(std::string_view s) {
+    while (!s.empty() && is_net_space(s.front())) s.remove_prefix(1);
+    while (!s.empty() && is_net_space(s.back())) s.remove_suffix(1);
+    return s;
+}
+
+// .NET's int.TryParse: spaces round it, a sign, and digits that fit.
+bool reads_as_integer(std::string_view s) {
+    s = net_trimmed(s);
+    bool negative = false;
+    if (!s.empty() && (s.front() == '+' || s.front() == '-')) {
+        negative = s.front() == '-';
+        s.remove_prefix(1);
+    }
+    if (s.empty()) return false;
+    std::int64_t value = 0;
+    for (const char c : s) {
+        if (c < '0' || c > '9') return false;
+        value = value * 10 + (c - '0');
+        if (value > 2147483648LL) return false;
+    }
+    return negative || value <= 2147483647LL;
+}
+
+// .NET's float.TryParse: digits with thousands commas, a fraction, an
+// exponent, or the words it writes for the values that are not numbers.
+bool reads_as_float(std::string_view s) {
+    s = net_trimmed(s);
+    bool negative = false;
+    if (!s.empty() && (s.front() == '+' || s.front() == '-')) {
+        negative = s.front() == '-';
+        s.remove_prefix(1);
+    }
+    if (s == "Infinity" || (s == "NaN" && !negative)) return true;
+    std::size_t k = 0;
+    bool any = false;
+    const auto digit = [&] { return k < s.size() && s[k] >= '0' && s[k] <= '9'; };
+    while (digit() || (k < s.size() && s[k] == ',')) {
+        any = any || s[k] != ',';
+        ++k;
+    }
+    if (k < s.size() && s[k] == '.') {
+        ++k;
+        while (digit()) {
+            any = true;
+            ++k;
+        }
+    }
+    if (!any) return false;
+    if (k < s.size() && (s[k] == 'e' || s[k] == 'E')) {
+        ++k;
+        if (k < s.size() && (s[k] == '+' || s[k] == '-')) ++k;
+        if (!digit()) return false;
+        while (digit()) ++k;
+    }
+    return k == s.size();
+}
+
+// A UUID as 32 hex digits, with dashes, or with dashes in braces or brackets.
+bool reads_as_key(std::string_view s) {
+    if (s.size() == 38 && ((s.front() == '{' && s.back() == '}') || (s.front() == '(' && s.back() == ')'))) {
+        s = s.substr(1, 36);
+    }
+    if (s.size() == 32) return std::all_of(s.begin(), s.end(), [](char c) { return hex_value(c) >= 0; });
+    if (s.size() != 36) return false;
+    for (std::size_t i = 0; i < 36; ++i) {
+        const bool dash = i == 8 || i == 13 || i == 18 || i == 23;
+        if (dash ? s[i] != '-' : hex_value(s[i]) < 0) return false;
+    }
+    return true;
+}
+
+// `count` numbers with commas between, the angle brackets passed over.
+bool reads_as_components(const std::string& s, std::ptrdiff_t count) {
+    if (std::count(s.begin(), s.end(), ',') != count - 1) return false;
+    std::string bare;
+    for (const char c : s) {
+        if (c != '<' && c != '>') bare.push_back(c);
+    }
+    std::size_t start = 0;
+    for (std::size_t i = 0; i <= bare.size(); ++i) {
+        if (i != bare.size() && bare[i] != ',') continue;
+        if (!reads_as_float(std::string_view(bare).substr(start, i - start))) return false;
+        start = i + 1;
+    }
+    return true;
+}
+
+// Whether a string reads as a type (TYPE_INTEGER 1 to TYPE_ROTATION 6), or
+// with 0, the first type it reads as, a string being the last resort.
+std::int32_t verified_type(const std::string& s, std::int32_t type) {
+    switch (type) {
+    case 0:
+        for (const std::int32_t candidate : {1, 2, 4, 5, 6}) {
+            if (verified_type(s, candidate) == 1) return candidate;
+        }
+        return 3;
+    case 1: return reads_as_integer(s) ? 1 : 0;
+    case 2: return reads_as_float(s) ? 1 : 0;
+    case 3: return 1;
+    case 4: return reads_as_key(s) ? 1 : 0;
+    case 5: return reads_as_components(s, 3) ? 1 : 0;
+    case 6: return reads_as_components(s, 4) ? 1 : 0;
+    default: return -1;
+    }
+}
+Value iwVerifyType(Args args) { return integer(verified_type(args[0].str, args[1].integer)); }
+
+// IW_MATCH_INCLUDE is -2, EQUAL -1, HEAD 0, TAIL 1, REGEX 2, COUNT 3 and
+// COUNT_REGEX 4. The expressions are ECMAScript's, where InWorldz had
+// .NET's; the two agree on ordinary patterns. One that is not well formed
+// matches nothing.
+Value iwMatchString(Args args) {
+    const std::string& s = args[0].str;
+    const std::string& pattern = args[1].str;
+    const std::int32_t kind = args[2].integer;
+    if (s.empty() || pattern.empty()) return integer(kind <= 1 && s.empty() && pattern.empty() ? 1 : 0);
+    switch (kind) {
+    case -2: return integer(s.find(pattern) != std::string::npos ? 1 : 0);
+    case -1: return integer(s == pattern ? 1 : 0);
+    case 0: return integer(s.compare(0, pattern.size(), pattern) == 0 ? 1 : 0);
+    case 1:
+        return integer(s.size() >= pattern.size() &&
+                               s.compare(s.size() - pattern.size(), pattern.size(), pattern) == 0
+                           ? 1
+                           : 0);
+    case 3: {
+        std::int64_t count = 0;
+        for (std::size_t at = s.find(pattern); at != std::string::npos; at = s.find(pattern, at + pattern.size())) ++count;
+        return integer(count);
+    }
+    case 2:
+    case 4:
+        try {
+            const std::regex expression(pattern, std::regex::ECMAScript);
+            if (kind == 2) return integer(std::regex_match(s, expression) ? 1 : 0);
+            return integer(std::distance(std::sregex_iterator(s.begin(), s.end(), expression), std::sregex_iterator()));
+        } catch (const std::regex_error&) {
+            return integer(0);
+        }
+    default: return integer(0);
+    }
+}
+
 } // namespace
 
 // ---------------------------------------------------------------------------
@@ -809,6 +1145,30 @@ const Builtin more_builtins[] = {
     {"llLog10", llLog10},
     {"llModPow", llModPow},
     {"llFrand", llFrand},
+    {"llList2Json", llList2Json},
+    {"llJson2List", llJson2List},
+    {"llJsonGetValue", llJsonGetValue},
+    {"llJsonValueType", llJsonValueType},
+    {"llJsonSetValue", llJsonSetValue},
+    {"iwClampInt", iwClampInt},
+    {"iwClampFloat", iwClampFloat},
+    {"iwFrandRange", iwFrandRange},
+    {"iwIntRand", iwIntRand},
+    {"iwIntRandRange", iwIntRandRange},
+    {"iwReverseList", iwReverseList},
+    {"iwListRemoveDuplicates", iwListRemoveDuplicates},
+    {"iwListRemoveElements", iwListRemoveElements},
+    {"iwListIncludesElements", iwListIncludesElements},
+    {"iwMatchList", iwMatchList},
+    {"iwFormatString", iwFormatString},
+    {"iwSubStringIndex", iwSubStringIndex},
+    {"iwReverseString", iwReverseString},
+    {"iwReplaceString", iwReplaceString},
+    {"iwChar2Int", iwChar2Int},
+    {"iwInt2Char", iwInt2Char},
+    {"iwVerifyType", iwVerifyType},
+    {"iwMatchString", iwMatchString},
+    {"iwSHA256String", llSHA256String},
 };
 
 const std::size_t more_builtin_count = sizeof(more_builtins) / sizeof(more_builtins[0]);

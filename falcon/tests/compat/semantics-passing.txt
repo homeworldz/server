@@ -13,13 +13,16 @@ Halcyon: iw* signatures are its compiler's (iwDeliverInventory returns an intege
 Halcyon: the constants only its compiler defines
 INT_MIN / -1 is INT_MIN, INT_MIN % -1 is 0
 InWorldz iw* functions are known to the compiler
+InWorldz string and list extensions
 InWorldz: a handler may declare string where the event passes a key
 InWorldz: non-constant globals run once, in order, before state_entry, with their side effects
+JSON functions
 `state x;` ends the handler; events queued before the change are dropped
 a backward jump over a declaration runs the declaration again
 a function with 160 locals (spilled to a table) still runs
 a host function returns a key; a forced delay puts the script to sleep
 a runaway loop is time-sliced: run() returns Busy every slice and keeps control
+a script past its memory limit stops with Stack-Heap Collision
 a state change inside a user function ends the event
 a type error is reported with its LSL line
 after the delay the call returns its value; llSleep sleeps again

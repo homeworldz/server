@@ -360,7 +360,10 @@ int main() {
             default { state_entry() { integer p = llGetPermissions(); llOwnerSay("unreached"); } }
         )LSL", true).running);
         assert(timed.run_tick().trapped == 1);
-        assert(texts() == Texts{"a notecard"});
+        // And its owner is told what stopped it, and where.
+        assert(texts().size() == 2 && texts()[0] == "a notecard" &&
+               texts()[1].rfind("Script run-time error: ", 0) == 0 &&
+               texts()[1].find("(line 2). The script has stopped.") != std::string::npos);
     }
     // A script's state, captured in one runtime and carried to another: what
     // a take and a rez, a copy, and a region crossing all do.
