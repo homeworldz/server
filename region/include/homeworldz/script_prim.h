@@ -89,4 +89,13 @@ std::vector<script::Value> get_prim_params(std::vector<scene::Entity*> targets,
                                            const std::vector<script::Value>& rules,
                                            const PrimHost& host);
 
+// llParticleSystem's rules as the block a viewer reads from an object update.
+// Empty for no rules, which is how a script turns its particles off, and for
+// rules that are malformed. `texture` resolves a name as PrimHost::texture
+// does; `own_id` is the emitting prim, the target when the one named is not a
+// key.
+std::vector<std::byte> pack_particle_system(
+    const std::vector<script::Value>& rules,
+    const std::function<std::string(const std::string& name)>& texture, std::string_view own_id);
+
 } // namespace homeworldz::region

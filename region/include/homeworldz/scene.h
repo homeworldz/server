@@ -168,6 +168,17 @@ struct Entity {
     // red, green, blue and opacity. Empty for none.
     std::string hover_text;
     std::array<std::uint8_t, 4> hover_color{};
+    // What a script has set going on the prim, which each viewer draws or
+    // plays for itself: a spin (llTargetOmega; radians a second about each
+    // axis), a particle system in the form viewers read (llParticleSystem),
+    // and a sound that goes on playing (llLoopSound) with its volume, flags
+    // and reach.
+    Vector3 omega;
+    std::vector<std::byte> particle_system;
+    std::string sound_id;
+    double sound_gain{};
+    std::uint8_t sound_flags{};
+    double sound_radius{};
     std::string sit_text;
     std::uint8_t click_action{};
     Vector3 camera_eye_offset;

@@ -547,6 +547,42 @@ private:
                               static_cast<std::uint8_t>(hover_color >> 16),
                               static_cast<std::uint8_t>(hover_color >> 8),
                               static_cast<std::uint8_t>(hover_color)};
+        if (consume("}")) return result;
+        expect(",");
+        expect_string("omega");
+        expect(":");
+        result.omega = vector();
+        expect(",");
+        expect_string("particles");
+        expect(":");
+        const auto particles = string();
+        const auto digit = [](char c) {
+            return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        };
+        if (particles.size() % 2 != 0) fail("particle system is not whole bytes");
+        for (std::size_t at = 0; at < particles.size(); at += 2) {
+            const int high = digit(particles[at]), low = digit(particles[at + 1]);
+            if (high < 0 || low < 0) fail("particle system is not hexadecimal");
+            result.particle_system.push_back(static_cast<std::byte>(high * 16 + low));
+        }
+        expect(",");
+        expect_string("sound");
+        expect(":");
+        result.sound_id = string();
+        expect(",");
+        expect_string("soundGain");
+        expect(":");
+        result.sound_gain = number();
+        expect(",");
+        expect_string("soundFlags");
+        expect(":");
+        const auto sound_flags = unsigned_integer();
+        if (sound_flags > 255) fail("sound flags are outside the supported range");
+        result.sound_flags = static_cast<std::uint8_t>(sound_flags);
+        expect(",");
+        expect_string("soundRadius");
+        expect(":");
+        result.sound_radius = number();
         expect("}");
         return result;
     }
@@ -676,7 +712,11 @@ std::string snapshot_json(const scene::Scene& scene) {
             return '[' + std::to_string(value.x) + ',' + std::to_string(value.y) + ',' +
                    std::to_string(value.z) + ']';
         };
-        const bool hover = !entity->hover_text.empty();
+        // What a script has set going: written together, and the hover text
+        // before it whenever it is, since only the tail may be left off.
+        const bool effects = entity->omega.x != 0.0 || entity->omega.y != 0.0 ||
+            entity->omega.z != 0.0 || !entity->particle_system.empty() || !entity->sound_id.empty();
+        const bool hover = effects || !entity->hover_text.empty();
         const bool sit_extras = hover || !entity->sit_text.empty() || entity->click_action != 0 ||
             entity->camera_eye_offset.x != 0.0 || entity->camera_eye_offset.y != 0.0 ||
             entity->camera_eye_offset.z != 0.0 || entity->camera_at_offset.x != 0.0 ||
@@ -695,6 +735,19 @@ std::string snapshot_json(const scene::Scene& scene) {
                                (static_cast<std::uint32_t>(entity->hover_color[1]) << 16) |
                                (static_cast<std::uint32_t>(entity->hover_color[2]) << 8) |
                                entity->hover_color[3]);
+        if (effects) {
+            std::string particles;
+            for (const auto byte : entity->particle_system) {
+                constexpr char digits[] = "0123456789abcdef";
+                particles += digits[static_cast<unsigned>(byte) >> 4];
+                particles += digits[static_cast<unsigned>(byte) & 0x0F];
+            }
+            json += ",\"omega\":" + vector_json(entity->omega) + ",\"particles\":\"" + particles +
+                "\",\"sound\":" + api::json_string(entity->sound_id) + ",\"soundGain\":" +
+                std::to_string(entity->sound_gain) + ",\"soundFlags\":" +
+                std::to_string(entity->sound_flags) + ",\"soundRadius\":" +
+                std::to_string(entity->sound_radius);
+        }
         json += "}";
     }
     return json + "]}";

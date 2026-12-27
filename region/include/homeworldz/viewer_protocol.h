@@ -1079,6 +1079,14 @@ struct StaticObject {
     // and opacity (llSetText).
     std::string text;
     std::array<std::uint8_t, 4> text_color{};
+    // What a script has set going on the prim: its spin (llTargetOmega), its
+    // particle system as the viewer reads one, and its looping sound.
+    std::array<float, 3> angular_velocity{};
+    std::vector<std::byte> particle_system;
+    Uuid sound_id{};
+    float sound_gain{};
+    std::uint8_t sound_flags{};
+    float sound_radius{};
     // The inventory item a worn object came from, sent as the NameValue
     // "AttachItemID". Not decoration: the viewer identifies attachments by it,
     // and every attachment carrying the same (null) id is read as the same item
@@ -1213,6 +1221,19 @@ std::optional<ObjectGrab> decode_object_degrab(std::span<const std::byte> payloa
 // A script's dialog (ScriptDialog): the object asking, its name and its
 // owner, the message, the channel an answer is said on, and the buttons.
 // Empty when a part is too long to send.
+// A sound played from an object once (llPlaySound): AttachedSound.
+std::vector<std::byte> encode_attached_sound(const Uuid& sound_id, const Uuid& object_id,
+                                             const Uuid& owner_id, float gain, std::uint8_t flags);
+// The volume of the sound an object is playing: AttachedSoundGainChange.
+std::vector<std::byte> encode_attached_sound_gain(const Uuid& object_id, float gain);
+// A sound played at a place and left there (llTriggerSound): SoundTrigger.
+std::vector<std::byte> encode_sound_trigger(const Uuid& sound_id, const Uuid& owner_id,
+                                            const Uuid& object_id, const Uuid& parent_id,
+                                            std::uint64_t region_handle,
+                                            const std::array<float, 3>& position, float gain);
+// A sound a viewer should fetch before it is wanted (llPreloadSound).
+std::vector<std::byte> encode_preload_sound(const Uuid& object_id, const Uuid& owner_id,
+                                            const Uuid& sound_id);
 std::vector<std::byte> encode_script_dialog(const Uuid& object_id, std::string_view owner_first,
                                             std::string_view owner_last,
                                             std::string_view object_name, std::string_view message,

@@ -1589,6 +1589,48 @@ std::optional<ObjectGrab> decode_object_degrab(std::span<const std::byte> payloa
     return result;
 }
 
+std::vector<std::byte> encode_attached_sound(const Uuid& sound_id, const Uuid& object_id,
+                                             const Uuid& owner_id, float gain, std::uint8_t flags) {
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{13}}; // AttachedSound (Medium 13)
+    append_uuid(output, sound_id);
+    append_uuid(output, object_id);
+    append_uuid(output, owner_id);
+    append_f32(output, gain);
+    output.push_back(static_cast<std::byte>(flags));
+    return output;
+}
+
+std::vector<std::byte> encode_attached_sound_gain(const Uuid& object_id, float gain) {
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{14}}; // AttachedSoundGainChange
+    append_uuid(output, object_id);
+    append_f32(output, gain);
+    return output;
+}
+
+std::vector<std::byte> encode_sound_trigger(const Uuid& sound_id, const Uuid& owner_id,
+                                            const Uuid& object_id, const Uuid& parent_id,
+                                            std::uint64_t region_handle,
+                                            const std::array<float, 3>& position, float gain) {
+    std::vector<std::byte> output{std::byte{29}}; // SoundTrigger (High 29)
+    append_uuid(output, sound_id);
+    append_uuid(output, owner_id);
+    append_uuid(output, object_id);
+    append_uuid(output, parent_id);
+    append_le_u64(output, region_handle);
+    for (const auto value : position) append_f32(output, value);
+    append_f32(output, gain);
+    return output;
+}
+
+std::vector<std::byte> encode_preload_sound(const Uuid& object_id, const Uuid& owner_id,
+                                            const Uuid& sound_id) {
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{15}, std::byte{1}}; // PreloadSound, one block
+    append_uuid(output, object_id);
+    append_uuid(output, owner_id);
+    append_uuid(output, sound_id);
+    return output;
+}
+
 std::vector<std::byte> encode_script_dialog(const Uuid& object_id, std::string_view owner_first,
                                             std::string_view owner_last,
                                             std::string_view object_name, std::string_view message,
@@ -3319,7 +3361,7 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
     for (const auto value : object.velocity) append_f32(transform, value);
     for (const auto value : object.acceleration) append_f32(transform, value);
     for (const auto value : object.rotation) append_f32(transform, value);
-    for (int index = 0; index < 3; ++index) append_f32(transform, 0.0F); // angular velocity
+    for (const auto value : object.angular_velocity) append_f32(transform, value);
     if (!append_binary(output, transform, 1)) return {};
     append_le_u32(output, object.parent_local_id);
     append_le_u32(output, object.update_flags);
@@ -3373,7 +3415,8 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
         output.push_back(static_cast<std::byte>(object.text_color[index]));
     output.push_back(static_cast<std::byte>(
         object.text.empty() ? 0 : 255 - object.text_color[3]));
-    if (!append_binary(output, {}, 1) || !append_binary(output, {}, 1)) return {}; // media, particles
+    if (!append_binary(output, {}, 1) || !append_binary(output, object.particle_system, 1))
+        return {}; // media, particles
     // ExtraParams names a prim's shaping asset. Viewers require the dedicated
     // mesh parameter (0x60) for mesh prims — a sculpt parameter (0x30)
     // carrying sculpt type 5 is not treated as mesh — while true sculpts use
@@ -3422,9 +3465,10 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
         }
         if (!append_binary(output, extra, 1)) return {};
     }
-    Uuid zero{};
-    append_uuid(output, zero); append_uuid(output, object.owner_id); // sound and owner
-    append_f32(output, 0.0F); output.push_back(std::byte{}); append_f32(output, 0.0F);
+    append_uuid(output, object.sound_id); append_uuid(output, object.owner_id); // sound and owner
+    append_f32(output, object.sound_gain);
+    output.push_back(static_cast<std::byte>(object.sound_flags));
+    append_f32(output, object.sound_radius);
     output.push_back(std::byte{}); // joint type
     for (int index = 0; index < 6; ++index) append_f32(output, 0.0F);
     return output;

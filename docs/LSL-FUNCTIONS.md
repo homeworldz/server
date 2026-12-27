@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 302 |
+| Functions Falcon runs today | 325 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -55,7 +55,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llAddToLandBanList(key avatar, float hours)` | land | 13513 |  |
 | `void llAddToLandPassList(key avatar, float hours)` | land | 8720 |  |
 | `void llAdjustDamage(integer number, float new_damage)` | combat | none |  |
-| `void llAdjustSoundVolume(float volume)` | sound | 7262 |  |
+| `void llAdjustSoundVolume(float volume)` | sound | 7262 | yes |
 | `integer llAgentInExperience(key agent)` | experience | none |  |
 | `void llAllowInventoryDrop(integer add)` | inventory | 6380 |  |
 | `float llAngleBetween(rotation start_rot, rotation end_rot)` | lang | 6274 | yes |
@@ -220,7 +220,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llGetObjectName()` | prim | 6962 | yes |
 | `integer llGetObjectPermMask(integer group)` | prim | 12581 | yes |
 | `integer llGetObjectPrimCount(key prim)` | link | 14041 | yes |
-| `vector llGetOmega()` | motion | 2646 |  |
+| `vector llGetOmega()` | motion | 2646 | yes |
 | `key llGetOwner()` | prim | 3876 | yes |
 | `key llGetOwnerKey(key id)` | prim | 6482 | yes |
 | `list llGetParcelDetails(vector pos, list params)` | land | 14066 | yes |
@@ -306,9 +306,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `key llKeyCountKeyValue()` | experience | none |  |
 | `key llKeysKeyValue(integer first, integer count)` | experience | none |  |
 | `vector llLinear2sRGB(vector color)` | lang | none | yes |
-| `void llLinkAdjustSoundVolume(integer link, float volume)` | sound | none |  |
-| `void llLinkParticleSystem(integer link, list rules)` | prim | 8396 |  |
-| `void llLinkPlaySound(integer link, string sound, float volume, integer flags)` | sound | none |  |
+| `void llLinkAdjustSoundVolume(integer link, float volume)` | sound | none | yes |
+| `void llLinkParticleSystem(integer link, list rules)` | prim | 8396 | yes |
+| `void llLinkPlaySound(integer link, string sound, float volume, integer flags)` | sound | none | yes |
 | `integer llLinksetDataAvailable()` | linkset_data | none |  |
 | `integer llLinksetDataCountFound(string pattern)` | linkset_data | none |  |
 | `integer llLinksetDataCountKeys()` | linkset_data | none |  |
@@ -322,10 +322,10 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llLinksetDataReset()` | linkset_data | none |  |
 | `integer llLinksetDataWrite(string name, string value)` | linkset_data | none |  |
 | `integer llLinksetDataWriteProtected(string name, string value, string pass)` | linkset_data | none |  |
-| `void llLinkSetSoundQueueing(integer link, integer queue)` | sound | none |  |
-| `void llLinkSetSoundRadius(integer link, float radius)` | sound | none |  |
+| `void llLinkSetSoundQueueing(integer link, integer queue)` | sound | none | yes |
+| `void llLinkSetSoundRadius(integer link, float radius)` | sound | none | yes |
 | `void llLinkSitTarget(integer link, vector offset, rotation rot)` | avatar | 8652 | yes |
-| `void llLinkStopSound(integer link)` | sound | none |  |
+| `void llLinkStopSound(integer link)` | sound | none | yes |
 | `string llList2CSV(list src)` | lang | 6655 | yes |
 | `float llList2Float(list src, integer index)` | lang | 6543 | yes |
 | `integer llList2Integer(list src, integer index)` | lang | 6533 | yes |
@@ -353,9 +353,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llLog(float val)` | lang | 10594 | yes |
 | `float llLog10(float val)` | lang | 10589 | yes |
 | `void llLookAt(vector target, float strength, float damping)` | motion | 3441 |  |
-| `void llLoopSound(string sound, float volume)` | sound | 2718 |  |
-| `void llLoopSoundMaster(string sound, float volume)` | sound | 2733 (stub) |  |
-| `void llLoopSoundSlave(string sound, float volume)` | sound | 2738 (stub) |  |
+| `void llLoopSound(string sound, float volume)` | sound | 2718 | yes |
+| `void llLoopSoundMaster(string sound, float volume)` | sound | 2733 (stub) | yes |
+| `void llLoopSoundSlave(string sound, float volume)` | sound | 2738 (stub) | yes |
 | `void llMakeExplosion(integer particles, float scale, float vel, float lifetime, float arc, string texture, vector offset)` | prim | 3102 (stub) |  |
 | `void llMakeFire(integer particles, float scale, float vel, float lifetime, float arc, string texture, vector offset)` | prim | 3120 (stub) |  |
 | `void llMakeFountain(integer particles, float scale, float vel, float lifetime, float arc, integer bounce, string texture, vector offset, float bounce_offset)` | prim | 3108 (stub) |  |
@@ -381,15 +381,15 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llParcelMediaQuery(list query)` | land | 13241 |  |
 | `list llParseString2List(string src, list separators, list spacers)` | lang | 7777 | yes |
 | `list llParseStringKeepNulls(string src, list separators, list spacers)` | lang | 12424 | yes |
-| `void llParticleSystem(list rules)` | prim | 8391 |  |
+| `void llParticleSystem(list rules)` | prim | 8391 | yes |
 | `void llPassCollisions(integer pass)` | motion | 6059 |  |
 | `void llPassTouches(integer pass)` | prim | 5528 |  |
 | `void llPatrolPoints(list patrolPoints, list options)` | pathfinding | none |  |
-| `void llPlaySound(string sound, float volume)` | sound | 2713 |  |
-| `void llPlaySoundSlave(string sound, float volume)` | sound | 2743 (stub) |  |
+| `void llPlaySound(string sound, float volume)` | sound | 2713 | yes |
+| `void llPlaySoundSlave(string sound, float volume)` | sound | 2743 (stub) | yes |
 | `void llPointAt(vector pos)` | avatar | 4329 (stub) |  |
 | `float llPow(float base, float exponent)` | lang | 763 | yes |
-| `void llPreloadSound(string sound)` | sound | 2707 |  |
+| `void llPreloadSound(string sound)` | sound | 2707 | yes |
 | `void llPursue(key target, list options)` | pathfinding | none |  |
 | `void llPushObject(key target, vector impulse, vector ang_impulse, integer is_local)` | motion | 5902 |  |
 | `key llReadKeyValue(string k)` | experience | none |  |
@@ -505,8 +505,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llSetScale(vector size)` | prim | 1679 | yes |
 | `void llSetScriptState(string script, integer running)` | inventory | 538 | yes |
 | `void llSetSitText(string text)` | prim | 8746 | yes |
-| `void llSetSoundQueueing(integer queue)` | sound | 7268 |  |
-| `void llSetSoundRadius(float radius)` | sound | 7278 |  |
+| `void llSetSoundQueueing(integer queue)` | sound | 7268 | yes |
+| `void llSetSoundRadius(float radius)` | sound | 7278 | yes |
 | `void llSetStatus(integer status, integer value)` | motion | 1475 | yes |
 | `void llSetText(string text, vector color, float alpha)` | prim | 5516 | yes |
 | `void llSetTexture(string texture, integer face)` | prim | 2118 | yes |
@@ -528,8 +528,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer llSitOnLink(key agent_id, integer link)` | avatar | none |  |
 | `void llSitTarget(vector offset, rotation rot)` | avatar | 8665 | yes |
 | `void llSleep(float sec)` | script | 3571 | yes |
-| `void llSound(string sound, float volume, integer queue, integer loop)` | sound | 2748 |  |
-| `void llSoundPreload(string sound)` | sound | 4054 |  |
+| `void llSound(string sound, float volume, integer queue, integer loop)` | sound | 2748 | yes |
+| `void llSoundPreload(string sound)` | sound | 4054 | yes |
 | `float llSqrt(float val)` | lang | 757 | yes |
 | `vector llsRGB2Linear(vector color)` | lang | none | yes |
 | `void llStartAnimation(string anim)` | avatar | 4135 | yes |
@@ -540,7 +540,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llStopMoveToTarget()` | motion | 2590 |  |
 | `void llStopObjectAnimation(string anim)` | avatar | none |  |
 | `void llStopPointAt()` | avatar | 4335 |  |
-| `void llStopSound()` | sound | 2723 |  |
+| `void llStopSound()` | sound | 2723 | yes |
 | `integer llStringLength(string str)` | lang | 4076 | yes |
 | `string llStringToBase64(string str)` | lang | 10549 | yes |
 | `string llStringTrim(string src, integer type)` | lang | 14109 | yes |
@@ -550,7 +550,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llTan(float theta)` | lang | 745 | yes |
 | `integer llTarget(vector position, float range)` | motion | 2558 |  |
 | `void llTargetedEmail(integer target, string subject, string msg)` | net | none |  |
-| `void llTargetOmega(vector axis, float spinrate, float gain)` | motion | 4364 |  |
+| `void llTargetOmega(vector axis, float spinrate, float gain)` | motion | 4364 | yes |
 | `void llTargetRemove(integer handle)` | motion | 2563 |  |
 | `void llTeleportAgent(key agent, string landmark, vector position, vector look_at)` | avatar | none |  |
 | `void llTeleportAgentGlobalCoords(key agent, vector global_coordinates, vector region_coordinates, vector look_at)` | avatar | none |  |
@@ -560,8 +560,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llToUpper(string src)` | lang | 2968 | yes |
 | `key llTransferLindenDollars(key destination, integer amount)` | money | 3091 |  |
 | `integer llTransferOwnership(key agent, integer flags, list options)` | inventory | none |  |
-| `void llTriggerSound(string sound, float volume)` | sound | 2728 |  |
-| `void llTriggerSoundLimited(string sound, float volume, vector top_north_east, vector bottom_south_west)` | sound | 7341 (stub) |  |
+| `void llTriggerSound(string sound, float volume)` | sound | 2728 | yes |
+| `void llTriggerSoundLimited(string sound, float volume, vector top_north_east, vector bottom_south_west)` | sound | 7341 (stub) | yes |
 | `string llUnescapeURL(string url)` | net | 13471 | yes |
 | `void llUnSit(key id)` | avatar | 7957 | yes |
 | `void llUpdateCharacter(list options)` | pathfinding | none |  |

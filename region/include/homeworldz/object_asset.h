@@ -74,6 +74,13 @@ struct ObjectAsset {
     // red, green, blue and opacity. Empty for none.
     std::string hover_text;
     std::array<std::uint8_t, 4> hover_color{};
+    // A script's spin, particles and looping sound on the prim.
+    scene::Vector3 omega;
+    std::vector<std::byte> particle_system;
+    std::string sound_id;
+    double sound_gain{};
+    std::uint8_t sound_flags{};
+    double sound_radius{};
     std::string sit_text;
     std::uint8_t click_action{};
     scene::Vector3 camera_eye_offset;

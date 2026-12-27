@@ -449,16 +449,16 @@ int main() {
             }
             return std::string();
         };
-        // llGetOmega is in the index, and nothing answers it yet: it compiles,
+        // llWorldPosToHUD is in the index, and nothing answers it yet: it compiles,
         // is known as not implemented, and gives its type's empty value.
         {
             const Program unanswered = compile_source(
-                "default { state_entry() { vector v = llGetOmega(); llOwnerSay((string)v + (string)llGetOwner()); } }");
+                "default { state_entry() { vector v = llWorldPosToHUD(ZERO_VECTOR); llOwnerSay((string)v + (string)llGetOwner()); } }");
             std::vector<std::string> out;
             VM vm(unanswered);
             vm.set_host(make_host(out));
             vm.start();
-            require(vm.run(1000) == RunStatus::Finished && !function_is_implemented("llGetOmega") &&
+            require(vm.run(1000) == RunStatus::Finished && !function_is_implemented("llWorldPosToHUD") &&
                         function_is_implemented("llOwnerSay") && function_is_implemented("llListSort") &&
                         out == std::vector<std::string>{
                                    "<0.00000, 0.00000, 0.00000>00000000-0000-0000-0000-000000000000"},

@@ -161,9 +161,44 @@ void rules() {
     check(near(lone.position.x, 10) && changes.empty(), "a physical object stays where physics has it");
 }
 
+void particles() {
+    const auto I = [](std::int32_t v) { return Value::make_integer(v); };
+    const auto F = [](double v) { return Value::make_float(v); };
+    const auto resolve = [](const std::string& name) { return name; };
+    check(region::pack_particle_system({}, resolve, "").empty(), "no rules is no particles");
+    // Pattern explode, two particles a burst, a second apart, with an
+    // acceleration that goes down.
+    const auto legacy = region::pack_particle_system(
+        {I(9), I(2), I(15), I(2), I(13), F(1.0), I(8), Value::make_vector(0, 0, -1.5), I(7), F(2.5),
+         I(0), I(0x103), I(1), Value::make_vector(1, 0.5, 0), I(2), F(0.5),
+         I(12), Value::make_string("89556747-24cb-43ed-920b-47caed15465f")},
+        resolve, "");
+    const auto at = [&](std::size_t index) { return static_cast<unsigned>(legacy[index]); };
+    check(legacy.size() == 86, "the plain block is the 86 bytes viewers take as the old form");
+    check(at(8) == 2, "the pattern");
+    check(at(15) == 0 && at(16) == 1, "a burst each second, in 8.8 fixed point");
+    check(at(23) == 2, "particles in a burst");
+    // Acceleration z of -1.5 is (256 - 1.5) * 128 = 32576 = 0x7F40.
+    check(at(34) == 0x40 && at(35) == 0x7F, "a negative acceleration is offset to be unsigned");
+    check(at(36) == 0x89 && at(37) == 0x55, "the texture");
+    check(at(68) == 0x03 && at(69) == 0x01, "the particle flags");
+    check(at(72) == 0x80 && at(73) == 0x02, "a particle lives two and a half seconds");
+    check(at(74) == 255 && at(75) == 128 && at(76) == 0 && at(77) == 128, "start colour and alpha, as they are");
+    // Glow needs the longer form: each half behind its length.
+    const auto glowing = region::pack_particle_system({I(26), F(1.0)}, resolve, "");
+    check(glowing.size() == 4 + 68 + 4 + 20 && static_cast<unsigned>(glowing[0]) == 68 &&
+          static_cast<unsigned>(glowing[72]) == 20 && static_cast<unsigned>(glowing[78]) == 0x01 &&
+          static_cast<unsigned>(glowing[94]) == 255,
+          "a glow puts the block in its longer form and sets the flag that says so");
+    check(region::pack_particle_system({I(9), F(1.0)}, resolve, "").empty() &&
+          region::pack_particle_system({I(99), I(1)}, resolve, "").empty(),
+          "a rule of the wrong type, or an unknown one, makes no particles");
+}
+
 } // namespace
 
 int main() {
+    particles();
     faces();
     colours();
     textures();

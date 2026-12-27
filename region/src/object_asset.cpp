@@ -367,6 +367,22 @@ std::string object_json(const scene::Entity& entity, bool child, const ScriptSta
                                  (static_cast<std::uint32_t>(entity.hover_color[1]) << 16) |
                                  (static_cast<std::uint32_t>(entity.hover_color[2]) << 8) |
                                  entity.hover_color[3]);
+    if (entity.omega.x != 0.0 || entity.omega.y != 0.0 || entity.omega.z != 0.0)
+        result += ",\"omega\":" + vector_json(entity.omega);
+    if (!entity.particle_system.empty()) {
+        result += ",\"particles\":\"";
+        for (const auto byte : entity.particle_system) {
+            constexpr char digits[] = "0123456789abcdef";
+            result += digits[static_cast<unsigned>(byte) >> 4];
+            result += digits[static_cast<unsigned>(byte) & 0x0F];
+        }
+        result += '"';
+    }
+    if (!entity.sound_id.empty())
+        result += ",\"sound\":" + json_string(entity.sound_id) + ",\"soundGain\":" +
+                  std::to_string(entity.sound_gain) + ",\"soundFlags\":" +
+                  std::to_string(entity.sound_flags) + ",\"soundRadius\":" +
+                  std::to_string(entity.sound_radius);
     if (entity.click_action != 0)
         result += ",\"clickAction\":" + std::to_string(entity.click_action);
     if (entity.camera_eye_offset.x != 0.0 || entity.camera_eye_offset.y != 0.0 ||
@@ -596,6 +612,29 @@ std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content
                               static_cast<std::uint8_t>(*color >> 16),
                               static_cast<std::uint8_t>(*color >> 8),
                               static_cast<std::uint8_t>(*color)};
+    result.omega = vector_after(text, R"("omega":[)").value_or(scene::Vector3{});
+    if (const auto particles = string_after(text, R"("particles":")")) {
+        const auto digit = [](char c) {
+            return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1;
+        };
+        for (std::size_t at = 0; at + 1 < particles->size(); at += 2) {
+            const int high = digit((*particles)[at]), low = digit((*particles)[at + 1]);
+            if (high < 0 || low < 0) {
+                result.particle_system.clear();
+                break;
+            }
+            result.particle_system.push_back(static_cast<std::byte>(high * 16 + low));
+        }
+    }
+    if (auto sound = string_after(text, R"("sound":")")) {
+        std::size_t from = 0;
+        result.sound_id = std::move(*sound);
+        result.sound_gain = number_after(text, R"("soundGain":)", from).value_or(0.0);
+        if (const auto flags = integer_after<unsigned>(text, R"("soundFlags":)"); flags && *flags <= 255)
+            result.sound_flags = static_cast<std::uint8_t>(*flags);
+        from = 0;
+        result.sound_radius = number_after(text, R"("soundRadius":)", from).value_or(0.0);
+    }
     if (const auto click = integer_after<unsigned>(text, R"("clickAction":)"); click && *click <= 255)
         result.click_action = static_cast<std::uint8_t>(*click);
     result.camera_eye_offset =

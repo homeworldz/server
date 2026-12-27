@@ -275,7 +275,6 @@ int passed_over(std::int32_t rule) {
     case rule_flexible: return 7;
     case rule_point_light: return 5;
     case rule_cast_shadows: return 1;
-    case rule_omega: return 3;
     case rule_specular: return 8;
     case rule_normal: return 5;
     case rule_alpha_mode: return 3;
@@ -683,6 +682,18 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 }
                 break;
             }
+            case rule_omega: {
+                std::array<double, 3> axis{};
+                double rate = 0.0, gain = 0.0;
+                if (!(understood = vector(axis) && real(rate) && real(gain))) break;
+                if (gain == 0.0) rate = 0.0;
+                const scene::Vector3 spin{axis[0] * rate, axis[1] * rate, axis[2] * rate};
+                if (prim->omega.x != spin.x || prim->omega.y != spin.y || prim->omega.z != spin.z) {
+                    prim->omega = spin;
+                    changed |= prim_changed;
+                }
+                break;
+            }
             case rule_click_action: {
                 std::int32_t action = 0;
                 if (!(understood = whole(action))) break;
@@ -773,6 +784,18 @@ std::vector<Value> get_prim_params(std::vector<scene::Entity*> targets,
                 break;
             case rule_name: out.push_back(Value::make_string(prim->name)); break;
             case rule_desc: out.push_back(Value::make_string(prim->description)); break;
+            case rule_omega: {
+                // The axis, the rate about it, and a gain that says only
+                // whether it is spinning.
+                const double rate = std::sqrt(prim->omega.x * prim->omega.x +
+                    prim->omega.y * prim->omega.y + prim->omega.z * prim->omega.z);
+                out.push_back(rate > 0.0 ? Value::make_vector(prim->omega.x / rate, prim->omega.y / rate,
+                                                              prim->omega.z / rate)
+                                         : Value::make_vector(0, 0, 0));
+                out.push_back(Value::make_float(rate));
+                out.push_back(Value::make_float(rate > 0.0 ? 1.0 : 0.0));
+                break;
+            }
             case rule_click_action: out.push_back(Value::make_integer(prim->click_action)); break;
             case rule_sit_target:
                 out.push_back(Value::make_integer(scene::has_sit_target(*prim) ? 1 : 0));
@@ -815,6 +838,132 @@ std::vector<Value> get_prim_params(std::vector<scene::Entity*> targets,
                 break;
             }
         }
+    }
+    return out;
+}
+
+namespace {
+
+// LLDataPacker's fixed-point number: `whole` bits before the point and
+// `fraction` after, offset to be unsigned when it may be negative, in as few
+// little-endian bytes as hold it.
+void pack_fixed(std::vector<std::byte>& out, double value, bool is_signed, int whole, int fraction) {
+    const double limit = static_cast<double>(1u << whole);
+    double fixed = (std::clamp)(value, is_signed ? -limit : 0.0, limit);
+    if (is_signed) fixed += limit;
+    const auto bits = static_cast<std::uint32_t>(fixed * static_cast<double>(1u << fraction));
+    const int total = whole + fraction + (is_signed ? 1 : 0);
+    for (int byte = 0; byte < (total <= 8 ? 1 : total <= 16 ? 2 : 4); ++byte)
+        out.push_back(static_cast<std::byte>((bits >> (8 * byte)) & 0xFF));
+}
+void pack_u32(std::vector<std::byte>& out, std::uint32_t value) {
+    for (int byte = 0; byte < 4; ++byte) out.push_back(static_cast<std::byte>((value >> (8 * byte)) & 0xFF));
+}
+
+} // namespace
+
+std::vector<std::byte> pack_particle_system(
+    const std::vector<Value>& rules,
+    const std::function<std::string(const std::string& name)>& texture, std::string_view own_id) {
+    if (rules.empty()) return {};
+    // Second Life's defaults for whatever the rules leave out.
+    std::uint32_t system_flags = 0, part_flags = 0;
+    std::uint8_t pattern = 0x01, burst_count = 1, blend_source = 7, blend_dest = 9;
+    double max_age = 0.0, inner_angle = 0.0, outer_angle = 0.0, burst_rate = 0.1, burst_radius = 0.0;
+    double speed_min = 1.0, speed_max = 1.0, part_max_age = 10.0, start_glow = 0.0, end_glow = 0.0;
+    std::array<double, 3> omega{}, acceleration{};
+    std::array<double, 4> start_colour{1, 1, 1, 1}, end_colour{1, 1, 1, 1};
+    std::array<double, 2> start_scale{1, 1}, end_scale{1, 1};
+    viewer::Uuid image{}, target{};
+    for (std::size_t at = 0; at + 1 < rules.size(); at += 2) {
+        if (rules[at].type != Type::Integer) return {};
+        const Value& value = rules[at + 1];
+        const auto number = [&] { return is_number(value); };
+        switch (rules[at].integer) {
+        case 0: if (value.type != Type::Integer) return {}; part_flags = static_cast<std::uint32_t>(value.integer) & 0xFFFF; break;
+        case 1: if (!is_vector(value)) return {}; std::copy_n(value.components.begin(), 3, start_colour.begin()); break;
+        case 2: if (!number()) return {}; start_colour[3] = num(value); break;
+        case 3: if (!is_vector(value)) return {}; std::copy_n(value.components.begin(), 3, end_colour.begin()); break;
+        case 4: if (!number()) return {}; end_colour[3] = num(value); break;
+        case 5: if (!is_vector(value)) return {}; start_scale = {value.components[0], value.components[1]}; break;
+        case 6: if (!is_vector(value)) return {}; end_scale = {value.components[0], value.components[1]}; break;
+        case 7: if (!number()) return {}; part_max_age = num(value); break;
+        case 8: if (!is_vector(value)) return {}; std::copy_n(value.components.begin(), 3, acceleration.begin()); break;
+        case 9: if (value.type != Type::Integer) return {}; pattern = static_cast<std::uint8_t>(value.integer); break;
+        // The old pair of angles and the new: a flag tells the viewer which
+        // way to read them.
+        case 10: if (!number()) return {}; inner_angle = num(value); system_flags &= ~0x02u; break;
+        case 11: if (!number()) return {}; outer_angle = num(value); system_flags &= ~0x02u; break;
+        case 12: {
+            if (!value.is_text()) return {};
+            const auto id = viewer::parse_uuid(texture ? texture(value.str) : value.str);
+            image = id.value_or(viewer::Uuid{});
+            break;
+        }
+        case 13: if (!number()) return {}; burst_rate = num(value); break;
+        case 15: if (value.type != Type::Integer) return {}; burst_count = static_cast<std::uint8_t>((std::clamp)(value.integer, 0, 255)); break;
+        case 16: if (!number()) return {}; burst_radius = num(value); break;
+        case 17: if (!number()) return {}; speed_min = num(value); break;
+        case 18: if (!number()) return {}; speed_max = num(value); break;
+        case 19: if (!number()) return {}; max_age = num(value); break;
+        case 20: {
+            if (!value.is_text()) return {};
+            const auto id = viewer::parse_uuid(value.str);
+            target = id ? *id : viewer::parse_uuid(own_id).value_or(viewer::Uuid{});
+            break;
+        }
+        case 21: if (!is_vector(value)) return {}; std::copy_n(value.components.begin(), 3, omega.begin()); break;
+        case 22: if (!number()) return {}; inner_angle = num(value); system_flags |= 0x02u; break;
+        case 23: if (!number()) return {}; outer_angle = num(value); system_flags |= 0x02u; break;
+        case 24: if (value.type != Type::Integer) return {}; blend_source = static_cast<std::uint8_t>(value.integer); break;
+        case 25: if (value.type != Type::Integer) return {}; blend_dest = static_cast<std::uint8_t>(value.integer); break;
+        case 26: if (!number()) return {}; start_glow = num(value); break;
+        case 27: if (!number()) return {}; end_glow = num(value); break;
+        default: return {};
+        }
+    }
+    // Glow and a blend of its own are in the longer form of the block, which
+    // says how long each of its halves is.
+    const bool glows = start_glow > 0.0 || end_glow > 0.0;
+    const bool blends = blend_source != 7 || blend_dest != 9;
+    if (glows) part_flags |= 0x10000;
+    if (blends) part_flags |= 0x20000;
+    std::vector<std::byte> out;
+    if (glows || blends) pack_u32(out, 68);
+    pack_u32(out, 0); // CRC
+    pack_u32(out, system_flags);
+    out.push_back(static_cast<std::byte>(pattern));
+    pack_fixed(out, max_age, false, 8, 8);
+    pack_fixed(out, 0.0, false, 8, 8); // start age
+    pack_fixed(out, inner_angle, false, 3, 5);
+    pack_fixed(out, outer_angle, false, 3, 5);
+    pack_fixed(out, burst_rate, false, 8, 8);
+    pack_fixed(out, burst_radius, false, 8, 8);
+    pack_fixed(out, speed_min, false, 8, 8);
+    pack_fixed(out, speed_max, false, 8, 8);
+    out.push_back(static_cast<std::byte>(burst_count));
+    for (const double part : omega) pack_fixed(out, part, true, 8, 7);
+    for (const double part : acceleration) pack_fixed(out, part, true, 8, 7);
+    out.insert(out.end(), reinterpret_cast<const std::byte*>(image.data()),
+               reinterpret_cast<const std::byte*>(image.data()) + image.size());
+    out.insert(out.end(), reinterpret_cast<const std::byte*>(target.data()),
+               reinterpret_cast<const std::byte*>(target.data()) + target.size());
+    if (glows || blends) pack_u32(out, 18 + (glows ? 2 : 0) + (blends ? 2 : 0));
+    pack_u32(out, part_flags);
+    pack_fixed(out, part_max_age, false, 8, 8);
+    for (const double part : start_colour) out.push_back(static_cast<std::byte>(unit_byte(part)));
+    for (const double part : end_colour) out.push_back(static_cast<std::byte>(unit_byte(part)));
+    pack_fixed(out, start_scale[0], false, 3, 5);
+    pack_fixed(out, start_scale[1], false, 3, 5);
+    pack_fixed(out, end_scale[0], false, 3, 5);
+    pack_fixed(out, end_scale[1], false, 3, 5);
+    if (glows) {
+        out.push_back(static_cast<std::byte>(unit_byte(start_glow)));
+        out.push_back(static_cast<std::byte>(unit_byte(end_glow)));
+    }
+    if (blends) {
+        out.push_back(static_cast<std::byte>(blend_source));
+        out.push_back(static_cast<std::byte>(blend_dest));
     }
     return out;
 }

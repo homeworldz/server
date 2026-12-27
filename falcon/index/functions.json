@@ -172,7 +172,7 @@
   "phlox_syscall": 207,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.AdjustSoundVolume"
  },
  {
@@ -4874,7 +4874,7 @@
   "phlox_syscall": 79,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetOmega"
  },
  {
@@ -7241,7 +7241,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinkAdjustSoundVolume"
  },
  {
@@ -7272,7 +7272,7 @@
   "phlox_syscall": 352,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinkParticleSystem"
  },
  {
@@ -7311,7 +7311,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinkPlaySound"
  },
  {
@@ -7726,7 +7726,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinkSetSoundQueueing"
  },
  {
@@ -7755,7 +7755,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinkSetSoundRadius"
  },
  {
@@ -7815,7 +7815,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LinkStopSound"
  },
  {
@@ -8827,7 +8827,7 @@
   "phlox_syscall": 87,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LoopSound"
  },
  {
@@ -8857,7 +8857,7 @@
   "phlox_syscall": 88,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LoopSoundMaster"
  },
  {
@@ -8887,7 +8887,7 @@
   "phlox_syscall": 89,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LoopSoundSlave"
  },
  {
@@ -9831,7 +9831,7 @@
   "phlox_syscall": 229,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ParticleSystem"
  },
  {
@@ -9941,7 +9941,7 @@
   "phlox_syscall": 86,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.PlaySound"
  },
  {
@@ -9971,7 +9971,7 @@
   "phlox_syscall": 90,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.PlaySoundSlave"
  },
  {
@@ -10060,7 +10060,7 @@
   "phlox_syscall": 93,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.PreloadSound"
  },
  {
@@ -13714,7 +13714,7 @@
   "phlox_syscall": 208,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetSoundQueueing"
  },
  {
@@ -13739,7 +13739,7 @@
   "phlox_syscall": 209,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetSoundRadius"
  },
  {
@@ -14445,7 +14445,7 @@
   "phlox_syscall": 85,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Sound"
  },
  {
@@ -14478,7 +14478,7 @@
   "phlox_syscall": 126,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SoundPreload"
  },
  {
@@ -14752,7 +14752,7 @@
   "phlox_syscall": 92,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.StopSound"
  },
  {
@@ -15078,7 +15078,7 @@
   "phlox_syscall": 133,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.TargetOmega"
  },
  {
@@ -15417,7 +15417,7 @@
   "phlox_syscall": 91,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.TriggerSound"
  },
  {
@@ -15457,7 +15457,7 @@
   "phlox_syscall": 212,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.TriggerSoundLimited"
  },
  {

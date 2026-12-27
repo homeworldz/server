@@ -1336,6 +1336,50 @@ bool render_material_extra_params() {
     const auto blank = bytes({1, 0, 0, 0, 0, 0, 0, 0, 0});
     if (std::search(without.begin(), without.end(), blank.begin(), blank.end()) == without.end())
         return false;
+    // A spin, particles and a looping sound: the spin ends the 60 bytes of
+    // motion, the particles follow the empty media address, and the sound
+    // comes before the owner with its volume, flags and reach after.
+    StaticObject lively = plain;
+    lively.angular_velocity = {0.0F, 0.0F, 2.0F};
+    lively.particle_system = bytes({9, 8, 7});
+    lively.sound_id = *homeworldz::viewer::parse_uuid("89556747-24cb-43ed-920b-47caed15465f");
+    lively.sound_gain = 0.5F;
+    lively.sound_flags = 1;
+    lively.sound_radius = 20.0F;
+    const auto alive = encode_static_object_update(0x0102030405060708ULL, lively);
+    if (alive.size() != without.size() + 3) return false;
+    const auto spin = bytes({0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x40});
+    const auto motion = std::search(alive.begin(), alive.end(), spin.begin(), spin.end());
+    const auto particles = bytes({0, 3, 9, 8, 7});
+    const auto sound = bytes({0x89, 0x55, 0x67, 0x47});
+    const auto volume = bytes({0, 0, 0, 0x3F, 1, 0, 0, 0xA0, 0x41});
+    if (motion == alive.end() ||
+        std::search(alive.begin(), alive.end(), particles.begin(), particles.end()) == alive.end() ||
+        std::search(alive.begin(), alive.end(), sound.begin(), sound.end()) == alive.end() ||
+        std::search(alive.begin(), alive.end(), volume.begin(), volume.end()) == alive.end())
+        return false;
+    // The messages for a sound played once, its volume, one left at a place,
+    // and one to fetch ahead.
+    const auto object_id = *homeworldz::viewer::parse_uuid("11111111-1111-1111-1111-111111111111");
+    const auto owner_id = *homeworldz::viewer::parse_uuid("22222222-2222-2222-2222-222222222222");
+    const auto played = homeworldz::viewer::encode_attached_sound(
+        lively.sound_id, object_id, owner_id, 1.0F, 0);
+    if (played.size() != 2 + 48 + 5 || played[0] != std::byte{0xff} || played[1] != std::byte{13} ||
+        played[2] != std::byte{0x89} || played[18] != std::byte{0x11} || played[34] != std::byte{0x22} ||
+        played[53] != std::byte{0x3F} || played[54] != std::byte{0})
+        return false;
+    const auto louder = homeworldz::viewer::encode_attached_sound_gain(object_id, 0.5F);
+    if (louder.size() != 2 + 16 + 4 || louder[1] != std::byte{14} || louder[21] != std::byte{0x3F})
+        return false;
+    const auto left = homeworldz::viewer::encode_sound_trigger(
+        lively.sound_id, owner_id, object_id, {}, 0x0102030405060708ULL, {1.0F, 2.0F, 3.0F}, 1.0F);
+    if (left.size() != 1 + 64 + 8 + 12 + 4 || left[0] != std::byte{29} || left[17] != std::byte{0x22} ||
+        left[33] != std::byte{0x11} || left[65] != std::byte{0x08} || left[72] != std::byte{0x01})
+        return false;
+    const auto fetched = homeworldz::viewer::encode_preload_sound(object_id, owner_id, lively.sound_id);
+    if (fetched.size() != 3 + 48 || fetched[1] != std::byte{15} || fetched[2] != std::byte{1} ||
+        fetched[35] != std::byte{0x89})
+        return false;
     return true;
 }
 

@@ -1431,6 +1431,15 @@ std::optional<homeworldz::viewer::StaticObject> static_object_from_entity(
     object.click_action = entity.click_action;
     object.text = entity.hover_text;
     object.text_color = entity.hover_color;
+    object.angular_velocity = {static_cast<float>(entity.omega.x), static_cast<float>(entity.omega.y),
+                               static_cast<float>(entity.omega.z)};
+    object.particle_system = entity.particle_system;
+    if (const auto sound = homeworldz::viewer::parse_uuid(entity.sound_id)) {
+        object.sound_id = *sound;
+        object.sound_gain = static_cast<float>(entity.sound_gain);
+        object.sound_flags = entity.sound_flags;
+        object.sound_radius = static_cast<float>(entity.sound_radius);
+    }
     object.path_curve = entity.path_curve;
     object.profile_curve = entity.profile_curve;
     object.path_begin = entity.path_begin;
@@ -1498,6 +1507,12 @@ void apply_object_asset(
     entity.sit_text = asset.sit_text;
     entity.hover_text = asset.hover_text;
     entity.hover_color = asset.hover_color;
+    entity.omega = asset.omega;
+    entity.particle_system = asset.particle_system;
+    entity.sound_id = asset.sound_id;
+    entity.sound_gain = asset.sound_gain;
+    entity.sound_flags = asset.sound_flags;
+    entity.sound_radius = asset.sound_radius;
     entity.click_action = asset.click_action;
     entity.camera_eye_offset = asset.camera_eye_offset;
     entity.camera_at_offset = asset.camera_at_offset;
@@ -6722,6 +6737,198 @@ int main(int argc, char* argv[]) {
             });
             return std::nullopt;
         }
+        // What a viewer draws or plays for itself once it is told: a spin,
+        // particles, sound.
+        if (name == "llTargetOmega" && args.size() == 3) {
+            const double rate = args[2].number() == 0.0 ? 0.0 : args[1].number();
+            const homeworldz::scene::Vector3 spin{args[0].components[0] * rate,
+                args[0].components[1] * rate, args[0].components[2] * rate};
+            if (prim->omega.x != spin.x || prim->omega.y != spin.y || prim->omega.z != spin.z) {
+                prim->omega = spin;
+                prims_changed({{prim_id, homeworldz::region::prim_changed}});
+            }
+            return std::nullopt;
+        }
+        if (name == "llGetOmega") return vector_of(prim->omega);
+        if ((name == "llParticleSystem" && args.size() == 1) ||
+            (name == "llLinkParticleSystem" && args.size() == 2)) {
+            const bool by_link = name == "llLinkParticleSystem";
+            homeworldz::region::PrimChanges changes;
+            for (auto* target : by_link ? prim_host.linked(args[0].integer) : this_prim) {
+                auto block = homeworldz::region::pack_particle_system(
+                    args[by_link ? 1 : 0].items(), prim_host.texture, target->object_id);
+                if (target->particle_system == block) continue;
+                target->particle_system = std::move(block);
+                changes[target->id] |= homeworldz::region::prim_changed;
+            }
+            prims_changed(changes);
+            return std::nullopt;
+        }
+        // Sounds, by the name of one in the prim's contents or by key. One
+        // that loops is the prim's own and is kept with it; one played once
+        // is only told to the viewers here now.
+        const auto sound_named = [&](const std::string& wanted) -> std::optional<homeworldz::viewer::Uuid> {
+            for (const auto& item : prim->task_inventory)
+                if (item.asset_type == 1 && item.name == wanted)
+                    return homeworldz::viewer::parse_uuid(item.asset_id);
+            return homeworldz::viewer::parse_uuid(wanted);
+        };
+        const auto tell_viewers_of = [&](const homeworldz::scene::Entity& source,
+                                         const std::function<std::vector<std::byte>(int)>& payload_for) {
+            const auto facet = entity_facet(source);
+            const auto payload = payload_for(facet);
+            if (payload.empty()) return;
+            for (const auto& [recipient_endpoint, recipient] : avatars) {
+                static_cast<void>(recipient);
+                const auto route = facet_route_for(recipient_endpoint, facet);
+                if (route.empty()) continue;
+                if (const auto outgoing = circuits.send(route, payload, false, now_point))
+                    static_cast<void>(send_udp(viewer_server, route, *outgoing));
+            }
+        };
+        const auto clamped_volume = [](const Value& volume) {
+            return (std::clamp)(volume.type == Type::Integer ? static_cast<double>(volume.integer)
+                                                             : volume.number(), 0.0, 1.0);
+        };
+        const auto play_on = [&](homeworldz::scene::Entity& target, const homeworldz::viewer::Uuid& sound,
+                                 double volume, std::uint8_t flags) {
+            constexpr std::uint8_t loops = 0x01;
+            if ((flags & loops) != 0) {
+                target.sound_id = homeworldz::viewer::format_uuid(sound);
+                target.sound_gain = volume;
+                target.sound_flags = flags;
+                if (target.sound_radius <= 0.0) target.sound_radius = 20.0;
+                prims_changed({{target.id, homeworldz::region::prim_changed}});
+                return;
+            }
+            const auto object_uuid = homeworldz::viewer::parse_uuid(target.object_id);
+            const auto owner_uuid = homeworldz::viewer::parse_uuid(target.owner_id);
+            if (!object_uuid || !owner_uuid) return;
+            tell_viewers_of(target, [&](int) {
+                return homeworldz::viewer::encode_attached_sound(
+                    sound, *object_uuid, *owner_uuid, static_cast<float>(volume), flags);
+            });
+        };
+        const auto stop_on = [&](homeworldz::scene::Entity& target) {
+            const auto object_uuid = homeworldz::viewer::parse_uuid(target.object_id);
+            const auto owner_uuid = homeworldz::viewer::parse_uuid(target.owner_id);
+            if (object_uuid && owner_uuid)
+                tell_viewers_of(target, [&](int) {
+                    constexpr std::uint8_t stop = 0x20;
+                    return homeworldz::viewer::encode_attached_sound(
+                        homeworldz::viewer::Uuid{}, *object_uuid, *owner_uuid, 0.0F, stop);
+                });
+            if (target.sound_id.empty()) return;
+            target.sound_id.clear();
+            target.sound_gain = 0.0;
+            target.sound_flags = 0;
+            prims_changed({{target.id, homeworldz::region::prim_changed}});
+        };
+        {
+            // Second Life's sound flags: 1 loops, 2 leads others in time and
+            // 4 follows the leader.
+            const std::int32_t flags = name == "llPlaySound" ? 0 : name == "llLoopSound" ? 1
+                : name == "llLoopSoundMaster" ? 3 : name == "llLoopSoundSlave" ? 5
+                : name == "llPlaySoundSlave" ? 4 : -1;
+            if (flags >= 0 && args.size() == 2) {
+                if (const auto sound = sound_named(args[0].str))
+                    play_on(*prim, *sound, clamped_volume(args[1]), static_cast<std::uint8_t>(flags));
+                return std::nullopt;
+            }
+        }
+        if (name == "llSound" && args.size() == 4) {
+            if (const auto sound = sound_named(args[0].str))
+                play_on(*prim, *sound, clamped_volume(args[1]),
+                        static_cast<std::uint8_t>(args[3].integer != 0 ? 1 : 0));
+            return std::nullopt;
+        }
+        if (name == "llLinkPlaySound" && args.size() == 4) {
+            // SOUND_PLAY 0, SOUND_LOOP 1, SOUND_TRIGGER 2, SOUND_SYNC 4.
+            const auto sound = sound_named(args[1].str);
+            if (!sound) return std::nullopt;
+            for (auto* target : prim_host.linked(args[0].integer)) {
+                if ((args[3].integer & 2) != 0) {
+                    const auto owner_uuid = homeworldz::viewer::parse_uuid(target->owner_id);
+                    const auto object_uuid = homeworldz::viewer::parse_uuid(target->object_id);
+                    if (owner_uuid && object_uuid)
+                        tell_viewers_of(*target, [&](int facet) {
+                            return homeworldz::viewer::encode_sound_trigger(
+                                *sound, *owner_uuid, *object_uuid, homeworldz::viewer::Uuid{},
+                                facet_handle(facet),
+                                {static_cast<float>(target->position.x - facet_origin_x(facet)),
+                                 static_cast<float>(target->position.y - facet_origin_y(facet)),
+                                 static_cast<float>(target->position.z)},
+                                static_cast<float>(clamped_volume(args[2])));
+                        });
+                    continue;
+                }
+                play_on(*target, *sound, clamped_volume(args[2]),
+                        static_cast<std::uint8_t>(args[3].integer & 0x05));
+            }
+            return std::nullopt;
+        }
+        if (name == "llStopSound") {
+            stop_on(*prim);
+            return std::nullopt;
+        }
+        if (name == "llLinkStopSound" && args.size() == 1) {
+            for (auto* target : prim_host.linked(args[0].integer)) stop_on(*target);
+            return std::nullopt;
+        }
+        if ((name == "llTriggerSound" && args.size() == 2) ||
+            (name == "llTriggerSoundLimited" && args.size() == 4)) {
+            // Played where the prim is now and left there. The limited form's
+            // box is not kept to: everyone in earshot hears it.
+            const auto sound = sound_named(args[0].str);
+            const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
+            const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
+            if (!sound || !owner_uuid || !object_uuid) return std::nullopt;
+            const auto spot = wearer ? wearer->position : prim->position;
+            tell_viewers_of(*prim, [&](int facet) {
+                return homeworldz::viewer::encode_sound_trigger(
+                    *sound, *owner_uuid, *object_uuid, homeworldz::viewer::Uuid{}, facet_handle(facet),
+                    {static_cast<float>(spot.x - facet_origin_x(facet)),
+                     static_cast<float>(spot.y - facet_origin_y(facet)), static_cast<float>(spot.z)},
+                    static_cast<float>(clamped_volume(args[1])));
+            });
+            return std::nullopt;
+        }
+        if ((name == "llPreloadSound" || name == "llSoundPreload") && args.size() == 1) {
+            const auto sound = sound_named(args[0].str);
+            const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
+            const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
+            if (sound && owner_uuid && object_uuid)
+                tell_viewers_of(*prim, [&](int) {
+                    return homeworldz::viewer::encode_preload_sound(*object_uuid, *owner_uuid, *sound);
+                });
+            return std::nullopt;
+        }
+        if ((name == "llAdjustSoundVolume" && args.size() == 1) ||
+            (name == "llLinkAdjustSoundVolume" && args.size() == 2)) {
+            const bool by_link = name == "llLinkAdjustSoundVolume";
+            const double volume = clamped_volume(args[by_link ? 1 : 0]);
+            for (auto* target : by_link ? prim_host.linked(args[0].integer) : this_prim) {
+                const auto object_uuid = homeworldz::viewer::parse_uuid(target->object_id);
+                if (!object_uuid) continue;
+                if (!target->sound_id.empty()) target->sound_gain = volume;
+                tell_viewers_of(*target, [&](int) {
+                    return homeworldz::viewer::encode_attached_sound_gain(
+                        *object_uuid, static_cast<float>(volume));
+                });
+            }
+            return std::nullopt;
+        }
+        if ((name == "llSetSoundRadius" && args.size() == 1) ||
+            (name == "llLinkSetSoundRadius" && args.size() == 2)) {
+            const bool by_link = name == "llLinkSetSoundRadius";
+            for (auto* target : by_link ? prim_host.linked(args[0].integer) : this_prim)
+                target->sound_radius = (std::max)(0.0, args[by_link ? 1 : 0].number());
+            return std::nullopt;
+        }
+        // Sounds are not queued one behind another here; each starts at once.
+        if ((name == "llSetSoundQueueing" && args.size() == 1) ||
+            (name == "llLinkSetSoundQueueing" && args.size() == 2))
+            return std::nullopt;
         // The land. A point is given as an offset from where the prim is.
         const auto here = wearer ? wearer->position : prim->position;
         const auto ground_at = [&](double x, double y) {

@@ -106,6 +106,13 @@ int main() {
             // Floating text outlives a restart too; the prim beside it has none.
             entity->hover_text = "Open\n9 to 5";
             entity->hover_color = {255, 128, 0, 204};
+            // And what a script set going on it: spin, particles, a sound.
+            entity->omega = {0.0, 0.0, 1.5};
+            entity->particle_system = {std::byte{0x00}, std::byte{0xAB}, std::byte{0xFF}};
+            entity->sound_id = "89556747-24cb-43ed-920b-47caed15465f";
+            entity->sound_gain = 0.5;
+            entity->sound_flags = 1;
+            entity->sound_radius = 20.0;
             // The prim beside it has a sit camera and no seat: the seat field is
             // written as zero to keep the order, and must not become a seat.
             if (auto* beside = scene.find(second)) {
@@ -130,6 +137,14 @@ int main() {
                 restored_first->sit_text != "Relax \"here\"" || restored_first->click_action != 1 ||
                 restored_first->hover_text != "Open\n9 to 5" ||
                 restored_first->hover_color != std::array<std::uint8_t, 4>{255, 128, 0, 204} ||
+                restored_first->omega.z != 1.5 ||
+                restored_first->particle_system !=
+                    std::vector<std::byte>{std::byte{0x00}, std::byte{0xAB}, std::byte{0xFF}} ||
+                restored_first->sound_id != "89556747-24cb-43ed-920b-47caed15465f" ||
+                restored_first->sound_gain != 0.5 || restored_first->sound_flags != 1 ||
+                restored_first->sound_radius != 20.0 ||
+                (restored_second != nullptr && (!restored_second->particle_system.empty() ||
+                                                !restored_second->sound_id.empty())) ||
                 (restored_second != nullptr && !restored_second->hover_text.empty()) ||
                 restored_second == nullptr || restored_second->camera_eye_offset.x != -2.0 ||
                 restored_second->camera_eye_offset.z != 1.5 ||

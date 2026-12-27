@@ -58,3 +58,8 @@ Choices made while building Falcon and its region functions without the operator
 54. llDie removes the object at the end of the tick, the way a temporary object expires; anyone seated is stood up first; a worn object ignores it.
 55. llSetStatus honours STATUS_PHYSICS and STATUS_PHANTOM only.
 56. llGetTexture answers the name of a texture in the prim's contents, and the key otherwise whatever its permissions.
+57. llTargetOmega spins the prim in the viewer only (each viewer turns it for itself), for physical objects too; a gain of zero stops it, any other gain is the same spin. PRIM_OMEGA is the same setting. The spin is saved with the prim.
+58. llParticleSystem is saved with the prim and survives a restart, a take and a crossing. A malformed rule list, or an unknown rule, turns the particles off rather than raising a script error.
+59. A looping sound (llLoopSound and kin) belongs to the prim and is saved with it; its reach defaults to 20 m. Sounds played once are sent to every viewer in the region with no distance cut-off, and llTriggerSoundLimited ignores its box.
+60. llSetSoundQueueing does nothing: each sound starts at once.
+61. Spin, particles and sounds reach viewers only; the Homeworldz client's session protocol does not carry them yet.

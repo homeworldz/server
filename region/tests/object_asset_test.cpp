@@ -72,6 +72,12 @@ int main() {
     child.click_action = 1;
     child.hover_text = "Sit \"here\"";
     child.hover_color = {10, 20, 30, 255};
+    child.omega = {0.0, 0.5, -2.0};
+    child.particle_system = {std::byte{0x01}, std::byte{0xFE}};
+    child.sound_id = "89556747-24cb-43ed-920b-47caed15465f";
+    child.sound_gain = 0.25;
+    child.sound_flags = 1;
+    child.sound_radius = 12.0;
     child.camera_eye_offset = {-1.5, 0.0, 1.0};
     child.camera_at_offset = {1.0, 0.0, 0.25};
     const std::array<const homeworldz::scene::Entity*, 1> children{&child};
@@ -164,6 +170,13 @@ int main() {
         linkset->children[0].sit_text != "Lounge" || linkset->children[0].click_action != 1 ||
         linkset->children[0].hover_text != "Sit \"here\"" ||
         linkset->children[0].hover_color != std::array<std::uint8_t, 4>{10, 20, 30, 255} ||
+        linkset->children[0].omega.y != 0.5 || linkset->children[0].omega.z != -2.0 ||
+        linkset->children[0].particle_system != std::vector<std::byte>{std::byte{0x01}, std::byte{0xFE}} ||
+        linkset->children[0].sound_id != "89556747-24cb-43ed-920b-47caed15465f" ||
+        linkset->children[0].sound_gain != 0.25 || linkset->children[0].sound_flags != 1 ||
+        linkset->children[0].sound_radius != 12.0 ||
+        linkset->root.omega.z != 0.0 || !linkset->root.particle_system.empty() ||
+        !linkset->root.sound_id.empty() ||
         !linkset->root.hover_text.empty() ||
         linkset->children[0].camera_eye_offset.x != -1.5 ||
         linkset->children[0].camera_at_offset.z != 0.25 || !linkset->root.sit_text.empty() ||
