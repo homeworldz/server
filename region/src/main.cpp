@@ -43,6 +43,8 @@
 #include "homeworldz/falcon_runtime.h"
 #include "homeworldz/script/library.h"
 #include "homeworldz/linkset_data.h"
+#include "homeworldz/script_crypto.h"
+#include "homeworldz/script_http.h"
 #include "homeworldz/script_prim.h"
 #include "homeworldz/grid_client.h"
 #include "homeworldz/session_server.h"
@@ -1507,6 +1509,8 @@ void apply_object_asset(
     entity.sit_target_position = asset.sit_target_position;
     entity.sit_target_rotation = asset.sit_target_rotation;
     entity.sit_text = asset.sit_text;
+    entity.touch_text = asset.touch_text;
+    entity.pass_touches = asset.pass_touches;
     entity.hover_text = asset.hover_text;
     entity.hover_color = asset.hover_color;
     entity.omega = asset.omega;
@@ -1545,6 +1549,7 @@ std::optional<homeworldz::viewer::ObjectProperties> object_properties_from_entit
     properties.name = entity.name;
     properties.description = entity.description;
     properties.sit_name = entity.sit_text;
+    properties.touch_name = entity.touch_text;
     return properties;
 }
 
@@ -3784,6 +3789,14 @@ int main(int argc, char* argv[]) {
         std::int32_t mask{};
     };
     std::unordered_map<std::string, ScriptPermission> script_permissions;
+    // What a script has asked an avatar for by dialog and not yet heard
+    // back about, with whatever came without asking.
+    struct ScriptPermissionRequest {
+        std::string agent_id;
+        std::int32_t asked{};
+        std::int32_t unasked{};
+    };
+    std::unordered_map<std::string, ScriptPermissionRequest> script_permission_requests;
     std::function<std::optional<homeworldz::script::Value>(
         const homeworldz::script::Identity&, const std::string&,
         const std::vector<homeworldz::script::Value>&)> script_region_call;
@@ -5686,6 +5699,7 @@ int main(int argc, char* argv[]) {
     // --- Sitting (ADR 0040).
     constexpr std::int32_t changed_link = 0x20;
     constexpr std::int32_t permission_trigger_animation = 0x10;
+    constexpr std::int32_t permission_change_links = 0x80;
     const auto entity_id_by_object_id = [&](std::string_view object_id) {
         for (const auto& [entity_id, candidate] : scene.entities())
             if (candidate.object_id == object_id) return entity_id;
@@ -5808,9 +5822,13 @@ int main(int argc, char* argv[]) {
                    (ground_sit && entry.animation_id == *ground_sit) ||
                    seat_objects.contains(homeworldz::viewer::format_uuid(entry.source_id));
         });
-        std::erase_if(script_permissions, [&](const auto& entry) {
-            return entry.second.agent_id == live.user_id &&
-                   seat_objects.contains(entry.first.substr(0, entry.first.find('|')));
+        // Standing takes back what sitting gave, and nothing that was asked for.
+        std::erase_if(script_permissions, [&](auto& entry) {
+            if (entry.second.agent_id != live.user_id ||
+                !seat_objects.contains(entry.first.substr(0, entry.first.find('|'))))
+                return false;
+            entry.second.mask &= ~permission_trigger_animation;
+            return entry.second.mask == 0;
         });
         if (seat.prim != 0) tell_linkset_changed(seat.root);
         if (!departing) publish_avatar_animations(key, when);
@@ -6000,6 +6018,15 @@ int main(int argc, char* argv[]) {
         std::chrono::steady_clock::time_point due{};
     };
     std::unordered_map<std::string, ScriptSensor> script_sensors;
+    // Where scripts may send HTTP requests, from the region's settings: the
+    // hosts named, and whether an address that is not a public one is
+    // refused. With no host named, none is reached. The thread that carries
+    // the requests starts with the first of them.
+    const auto script_http_policy = homeworldz::region::parse_http_egress(
+        configured_value("region.script_http_allow"),
+        configured_value("region.script_http_reject_local", "true") != "false");
+    std::unique_ptr<homeworldz::region::ScriptHttp> script_http;
+    std::unordered_map<std::string, std::deque<std::chrono::steady_clock::time_point>> script_http_recent;
     // One look. False when the script that asked is no longer there to tell.
     const auto run_script_sensor = [&](const ScriptSensor& sensor) {
         using homeworldz::script::Value;
@@ -6186,6 +6213,16 @@ int main(int argc, char* argv[]) {
             }
             return std::nullopt;
         }
+        // llSetTouchText and llPassTouches: kept by the next scene save.
+        if (name == "llSetTouchText" && args.size() == 1) {
+            prim->touch_text = args[0].str.substr(0, 9);
+            return std::nullopt;
+        }
+        if (name == "llPassTouches" && args.size() == 1) {
+            prim->pass_touches = static_cast<std::uint8_t>(
+                args[0].integer == 1 ? 1 : args[0].integer == 2 ? 2 : 0);
+            return std::nullopt;
+        }
         // llSetText: viewers are told now, and the text is kept by the next
         // scene save rather than one of its own, since a script may change
         // it every second.
@@ -6273,24 +6310,56 @@ int main(int argc, char* argv[]) {
             return std::nullopt;
         }
         if (name == "llRequestPermissions" && args.size() == 2) {
-            // Granted without asking to the avatar sitting on this linkset,
-            // which is the only grant there is (ADR 0040). Anyone else would
-            // be asked, and asking does not exist yet, so they are not
-            // answered — as a dialog nobody clicks is not.
+            // PERMISSION_TRIGGER_ANIMATION comes without asking to the avatar
+            // sitting on this linkset (ADR 0040). Anyone else is asked for it
+            // by a dialog, as the owner is for PERMISSION_CHANGE_LINKS, and
+            // the answer grants it. No other permission exists.
             script_permissions.erase(script_key);
+            script_permission_requests.erase(script_key);
             const auto sitter = sitter_on_linkset();
-            if (sitter.empty() || avatars.at(sitter).user_id != args[0].str) {
+            const bool seated = !sitter.empty() && avatars.at(sitter).user_id == args[0].str;
+            auto wanted = args[1].integer & (permission_trigger_animation | permission_change_links);
+            if (args[0].str != prim->owner_id) wanted &= ~permission_change_links;
+            const auto unasked = seated ? wanted & permission_trigger_animation : 0;
+            const auto asked = wanted & ~unasked;
+            if (asked != 0) {
+                const auto task = homeworldz::viewer::parse_uuid(caller.object_id);
+                const auto item = homeworldz::viewer::parse_uuid(caller.inventory_item_id);
+                std::string owner_name;
+                for (const auto& [key, live] : avatars) {
+                    static_cast<void>(key);
+                    if (live.user_id != prim->owner_id) continue;
+                    if (const auto* owner = scene.find(live.entity_id)) owner_name = owner->name;
+                }
+                bool put = false;
+                if (task && item) {
+                    const auto question = homeworldz::viewer::encode_script_question(
+                        *task, *item, prim->name.empty() ? "Object" : prim->name, owner_name, asked);
+                    for (const auto& [recipient_endpoint, recipient] : avatars) {
+                        if (recipient.user_id != args[0].str || question.empty()) continue;
+                        if (const auto outgoing =
+                                circuits.send(recipient_endpoint, question, true, now_point)) {
+                            static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
+                            put = true;
+                        }
+                    }
+                }
+                if (put) {
+                    script_permission_requests[script_key] = {args[0].str, asked, unasked};
+                    return std::nullopt;
+                }
+            }
+            if (!seated) {
                 std::cout << "{\"level\":\"info\",\"message\":\"script permission request "
                              "unanswered\",\"objectId\":" << homeworldz::api::json_string(caller.object_id)
                           << "}" << std::endl;
                 return std::nullopt;
             }
-            const auto granted = args[1].integer & permission_trigger_animation;
-            script_permissions[script_key] = {args[0].str, granted};
+            script_permissions[script_key] = {args[0].str, unasked};
             const bool queued = falcon.dispatch_to_script(caller.object_id, caller.inventory_item_id,
-                "run_time_permissions", {Value::make_integer(granted)});
+                "run_time_permissions", {Value::make_integer(unasked)});
             std::cout << "{\"level\":\"info\",\"message\":\"script permission granted\",\"mask\":"
-                      << granted << ",\"eventQueued\":" << (queued ? "true" : "false") << "}"
+                      << unasked << ",\"eventQueued\":" << (queued ? "true" : "false") << "}"
                       << std::endl;
             return std::nullopt;
         }
@@ -7350,10 +7419,11 @@ int main(int argc, char* argv[]) {
             });
             return std::nullopt;
         }
-        if (name == "llRemoveInventory" && args.size() == 1) {
+        // Takes one thing out of the prim's contents by name.
+        const auto drop_content = [&](const std::string& content_name) {
             const auto item = std::find_if(prim->task_inventory.begin(), prim->task_inventory.end(),
-                [&](const auto& candidate) { return candidate.name == args[0].str; });
-            if (item == prim->task_inventory.end()) return std::nullopt;
+                [&](const auto& candidate) { return candidate.name == content_name; });
+            if (item == prim->task_inventory.end()) return;
             const auto object_id = prim->object_id;
             const auto item_id = item->item_id;
             const bool was_script = item->asset_type == 10;
@@ -7367,6 +7437,9 @@ int main(int argc, char* argv[]) {
                     if (const auto* left = scene.find(prim_id))
                         broadcast_object_update(*left, std::chrono::steady_clock::now());
                 });
+        };
+        if (name == "llRemoveInventory" && args.size() == 1) {
+            drop_content(args[0].str);
             return std::nullopt;
         }
         if (name == "llGetInventoryAcquireTime" && args.size() == 1) {
@@ -7515,25 +7588,22 @@ int main(int argc, char* argv[]) {
                  static_cast<float>(args[2].components[2])}));
             return std::nullopt;
         }
-        // llGiveInventory: a copy of something in the prim's contents, to a
-        // person's inventory or to another of the owner's objects here. Only
-        // what may be copied is given, and to someone else only what may be
-        // passed on.
-        if (name == "llGiveInventory" && args.size() == 2) {
-            const homeworldz::scene::TaskInventoryItem* given = nullptr;
-            for (const auto& item : prim->task_inventory)
-                if (item.name == args[1].str) given = &item;
-            if (!given || (given->current_permissions & homeworldz::scene::permission_copy) == 0)
+        // llGiveInventory and llGiveInventoryList: from the prim's contents to
+        // a person's inventory or to another of the owner's objects here. To
+        // someone else goes only what may be passed on. What may not be copied
+        // is handed over rather than copied, and only one at a time.
+        const auto owned_by_another = [&](const std::string& destination) {
+            if (avatar_keyed(destination)) return destination != prim->owner_id;
+            if (const auto* target = entity_keyed(destination)) return target->owner_id != prim->owner_id;
+            return destination != prim->owner_id;
+        };
+        const auto readied = [&](const homeworldz::scene::TaskInventoryItem& given, bool other_owner,
+                                 bool hand_over) -> std::optional<homeworldz::scene::TaskInventoryItem> {
+            if ((given.current_permissions & homeworldz::scene::permission_copy) == 0 && !hand_over)
                 return std::nullopt;
-            const std::string destination = args[0].str;
-            const bool other_owner = [&] {
-                if (avatar_keyed(destination)) return destination != prim->owner_id;
-                if (const auto* target = entity_keyed(destination)) return target->owner_id != prim->owner_id;
-                return destination != prim->owner_id;
-            }();
-            if (other_owner && (given->current_permissions & homeworldz::scene::permission_transfer) == 0)
+            if (other_owner && (given.current_permissions & homeworldz::scene::permission_transfer) == 0)
                 return std::nullopt;
-            auto copy = *given;
+            auto copy = given;
             copy.item_id = homeworldz::viewer::random_uuid();
             copy.script_state.clear();
             if (other_owner) {
@@ -7541,67 +7611,144 @@ int main(int argc, char* argv[]) {
                 copy.current_permissions &= copy.next_permissions;
                 copy.everyone_permissions &= copy.next_permissions;
             }
-            if (const auto* target = avatar_keyed(destination) ? nullptr : entity_keyed(destination)) {
-                if (other_owner) return std::nullopt;
-                auto* into = scene.find(target->id);
-                if (!into || into->id == prim_id) return std::nullopt;
+            return copy;
+        };
+        // Into a person's inventory, and as their viewer would be shown it.
+        const auto to_person = [&](const homeworldz::scene::TaskInventoryItem& copy,
+                                   const std::string& destination, const std::string& folder)
+            -> std::optional<homeworldz::viewer::InventoryItem> {
+            const homeworldz::grid::InventoryItem personal{
+                copy.item_id, copy.creator_id, destination, folder, copy.asset_id, copy.asset_type,
+                copy.inventory_type, copy.name, copy.description, copy.flags, copy.base_permissions,
+                copy.current_permissions, copy.everyone_permissions, copy.next_permissions,
+                copy.sale_type, copy.sale_price};
+            const auto item_id = homeworldz::viewer::parse_uuid(copy.item_id);
+            const auto owner_id = homeworldz::viewer::parse_uuid(destination);
+            const auto folder_id = homeworldz::viewer::parse_uuid(folder);
+            const auto asset_id = homeworldz::viewer::parse_uuid(copy.asset_id);
+            if (!item_id || !owner_id || !folder_id || !asset_id) return std::nullopt;
+            if (!viewer_grid->create_inventory_item(destination, personal)) return std::nullopt;
+            homeworldz::viewer::InventoryItem shown;
+            shown.item_id = *item_id;
+            shown.creator_id = homeworldz::viewer::parse_uuid(copy.creator_id)
+                                   .value_or(homeworldz::viewer::Uuid{});
+            shown.owner_id = *owner_id;
+            shown.folder_id = *folder_id;
+            shown.asset_id = *asset_id;
+            shown.asset_type = copy.asset_type;
+            shown.inventory_type = copy.inventory_type;
+            shown.name = copy.name;
+            shown.description = copy.description;
+            shown.flags = copy.flags;
+            shown.base_permissions = copy.base_permissions;
+            shown.current_permissions = copy.current_permissions;
+            shown.everyone_permissions = copy.everyone_permissions;
+            shown.next_permissions = copy.next_permissions;
+            shown.sale_type = copy.sale_type;
+            shown.sale_price = copy.sale_price;
+            shown.creation_date = static_cast<std::int32_t>(
+                std::chrono::duration_cast<std::chrono::seconds>(
+                    std::chrono::system_clock::now().time_since_epoch()).count());
+            return shown;
+        };
+        // Into another of the owner's objects here.
+        const auto to_object = [&](std::vector<homeworldz::scene::TaskInventoryItem> copies,
+                                   const std::string& destination) {
+            const auto* target = entity_keyed(destination);
+            auto* into = target ? scene.find(target->id) : nullptr;
+            if (!into || into->id == prim_id || into->owner_id != prim->owner_id) return false;
+            for (auto& copy : copies) {
                 copy.owner_id = into->owner_id;
                 into->task_inventory.push_back(std::move(copy));
-                ++into->task_inventory_serial;
-                static_cast<void>(falcon.dispatch_event(into->object_id, "changed", {Value::make_integer(1)}));
+            }
+            ++into->task_inventory_serial;
+            static_cast<void>(falcon.dispatch_event(into->object_id, "changed", {Value::make_integer(1)}));
+            return true;
+        };
+        if (name == "llGiveInventory" && args.size() == 2) {
+            const homeworldz::scene::TaskInventoryItem* given = nullptr;
+            for (const auto& item : prim->task_inventory)
+                if (item.name == args[1].str) given = &item;
+            if (!given) return std::nullopt;
+            const std::string destination = args[0].str;
+            const auto copy = readied(*given, owned_by_another(destination), true);
+            if (!copy) return std::nullopt;
+            const bool handed_over =
+                (given->current_permissions & homeworldz::scene::permission_copy) == 0;
+            const auto asset_type = given->asset_type;
+            if (!avatar_keyed(destination) && entity_keyed(destination)) {
+                if (to_object({*copy}, destination) && handed_over) drop_content(args[1].str);
                 return std::nullopt;
             }
             if (!homeworldz::viewer::parse_uuid(destination) || !viewer_grid) return std::nullopt;
             try {
-                const auto folder = viewer_grid->find_system_inventory_folder(destination, given->asset_type);
+                const auto folder = viewer_grid->find_system_inventory_folder(destination, asset_type);
                 if (!folder) return std::nullopt;
-                const homeworldz::grid::InventoryItem personal{
-                    copy.item_id, copy.creator_id, destination, *folder, copy.asset_id, copy.asset_type,
-                    copy.inventory_type, copy.name, copy.description, copy.flags, copy.base_permissions,
-                    copy.current_permissions, copy.everyone_permissions, copy.next_permissions,
-                    copy.sale_type, copy.sale_price};
-                if (!viewer_grid->create_inventory_item(destination, personal)) return std::nullopt;
+                const auto shown = to_person(*copy, destination, *folder);
+                if (!shown) return std::nullopt;
                 // Their viewer is shown the item if they are here, and told
                 // where it came from.
-                const auto item_id = homeworldz::viewer::parse_uuid(copy.item_id);
-                const auto creator_id = homeworldz::viewer::parse_uuid(copy.creator_id);
-                const auto owner_id = homeworldz::viewer::parse_uuid(destination);
-                const auto folder_id = homeworldz::viewer::parse_uuid(*folder);
-                const auto asset_id = homeworldz::viewer::parse_uuid(copy.asset_id);
-                if (item_id && owner_id && folder_id && asset_id) {
-                    homeworldz::viewer::InventoryItem shown;
-                    shown.item_id = *item_id;
-                    shown.creator_id = creator_id.value_or(homeworldz::viewer::Uuid{});
-                    shown.owner_id = *owner_id;
-                    shown.folder_id = *folder_id;
-                    shown.asset_id = *asset_id;
-                    shown.asset_type = copy.asset_type;
-                    shown.inventory_type = copy.inventory_type;
-                    shown.name = copy.name;
-                    shown.description = copy.description;
-                    shown.flags = copy.flags;
-                    shown.base_permissions = copy.base_permissions;
-                    shown.current_permissions = copy.current_permissions;
-                    shown.everyone_permissions = copy.everyone_permissions;
-                    shown.next_permissions = copy.next_permissions;
-                    shown.sale_type = copy.sale_type;
-                    shown.sale_price = copy.sale_price;
-                    shown.creation_date = static_cast<std::int32_t>(
-                        std::chrono::duration_cast<std::chrono::seconds>(
-                            std::chrono::system_clock::now().time_since_epoch()).count());
+                for (const auto& [recipient_endpoint, recipient] : avatars) {
+                    if (recipient.user_id != destination) continue;
+                    const auto identity = circuits.identity(recipient_endpoint);
+                    if (!identity) continue;
+                    const homeworldz::viewer::AgentMessage reply{identity->agent_id, identity->session_id};
+                    if (const auto outgoing = circuits.send(
+                            recipient_endpoint,
+                            homeworldz::viewer::encode_update_create_inventory_item(reply, 0, *shown),
+                            true, now_point, true))
+                        static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
+                }
+                instant_message(destination, shown_name + " gave you '" + copy->name + "'.");
+                if (handed_over) drop_content(args[1].str);
+            } catch (const std::exception& error) {
+                std::cout << "{\"level\":\"error\",\"message\":\"script inventory give failed\",\"error\":"
+                          << homeworldz::api::json_string(error.what()) << "}" << std::endl;
+            }
+            return std::nullopt;
+        }
+        if (name == "llGiveInventoryList" && args.size() == 3) {
+            const std::string destination = args[0].str;
+            const bool other_owner = owned_by_another(destination);
+            std::vector<homeworldz::scene::TaskInventoryItem> copies;
+            for (const auto& wanted : args[2].items())
+                for (const auto& item : prim->task_inventory)
+                    if (item.name == wanted.str) {
+                        if (auto copy = readied(item, other_owner, false)) copies.push_back(std::move(*copy));
+                        break;
+                    }
+            if (copies.empty() || copies.size() > 255) return std::nullopt;
+            if (!avatar_keyed(destination) && entity_keyed(destination)) {
+                static_cast<void>(to_object(std::move(copies), destination));
+                return std::nullopt;
+            }
+            const auto owner_id = homeworldz::viewer::parse_uuid(destination);
+            if (!owner_id || !viewer_grid) return std::nullopt;
+            script_forced_delay = 3.0;
+            try {
+                // A new folder at the top of their inventory.
+                const auto top = viewer_grid->find_system_inventory_folder(destination, 8);
+                const auto folder = homeworldz::viewer::random_uuid();
+                const auto folder_name = args[1].str.substr(0, 63);
+                if (!top || folder_name.empty() ||
+                    !viewer_grid->create_inventory_folder(destination, folder, *top, folder_name, -1))
+                    return std::nullopt;
+                std::vector<homeworldz::viewer::InventoryItem> shown;
+                for (const auto& copy : copies)
+                    if (auto item = to_person(copy, destination, folder)) shown.push_back(std::move(*item));
+                const auto folder_id = homeworldz::viewer::parse_uuid(folder);
+                const auto top_id = homeworldz::viewer::parse_uuid(*top);
+                if (folder_id && top_id)
                     for (const auto& [recipient_endpoint, recipient] : avatars) {
                         if (recipient.user_id != destination) continue;
-                        const auto identity = circuits.identity(recipient_endpoint);
-                        if (!identity) continue;
-                        const homeworldz::viewer::AgentMessage reply{identity->agent_id, identity->session_id};
                         if (const auto outgoing = circuits.send(
                                 recipient_endpoint,
-                                homeworldz::viewer::encode_update_create_inventory_item(reply, 0, shown),
+                                homeworldz::viewer::encode_bulk_update_inventory(
+                                    *owner_id, *folder_id, *top_id, folder_name, shown),
                                 true, now_point, true))
                             static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
                     }
-                }
-                instant_message(destination, shown_name + " gave you '" + copy.name + "'.");
+                instant_message(destination, shown_name + " gave you the folder '" + folder_name + "'.");
             } catch (const std::exception& error) {
                 std::cout << "{\"level\":\"error\",\"message\":\"script inventory give failed\",\"error\":"
                           << homeworldz::api::json_string(error.what()) << "}" << std::endl;
@@ -7933,6 +8080,239 @@ int main(int argc, char* argv[]) {
             if (wanted == "region_size_x") return Value::make_string(std::to_string(region_size_x));
             if (wanted == "region_size_y") return Value::make_string(std::to_string(region_size_y));
             return Value::make_string({});
+        }
+        // llCreateLink, llBreakLink and llBreakAllLinks: for a script its
+        // owner has granted PERMISSION_CHANGE_LINKS, on objects that are the
+        // owner's to modify and are not worn. The links change when the
+        // tick's scripts have run, and every prim concerned hears of it.
+        if (name == "llCreateLink" || name == "llBreakLink" || name == "llBreakAllLinks") {
+            const auto granted = script_permissions.find(script_key);
+            const auto modifiable = [&](const homeworldz::scene::Entity& part) {
+                return part.owner_id == prim->owner_id && part.attachment_point == 0 &&
+                       (part.owner_permissions & homeworldz::scene::permission_modify) != 0;
+            };
+            if (granted == script_permissions.end() ||
+                (granted->second.mask & permission_change_links) == 0 ||
+                granted->second.agent_id != prim->owner_id || !modifiable(*own_root))
+                return std::nullopt;
+            const auto own_root_id = own_root->id;
+            const auto settle = [&](const std::vector<homeworldz::scene::EntityId>& roots) {
+                for (const auto root_id : roots) {
+                    const auto* root = scene.find(root_id);
+                    if (!root) continue;
+                    synchronize_physics_object(*root);
+                    for (const auto part_id : linkset_of(root_id))
+                        if (const auto* part = scene.find(part_id)) {
+                            broadcast_object_update(*part, std::chrono::steady_clock::now());
+                            if (session_object_visible(*part))
+                                deliver_to_embodied(session_object_envelope(*part));
+                        }
+                    tell_linkset_changed(root_id);
+                }
+            };
+            if (name == "llCreateLink" && args.size() == 2) {
+                script_forced_delay = 1.0;
+                const auto* target = avatar_keyed(args[0].str) ? nullptr : entity_keyed(args[0].str);
+                const auto target_root_id = target ? root_of(target->id) : homeworldz::scene::EntityId{};
+                const auto* target_root = scene.find(target_root_id);
+                if (!target_root || target_root_id == own_root_id || !modifiable(*target_root))
+                    return std::nullopt;
+                const auto apart = [&] {
+                    const auto dx = target_root->position.x - own_root->position.x;
+                    const auto dy = target_root->position.y - own_root->position.y;
+                    const auto dz = target_root->position.z - own_root->position.z;
+                    return std::sqrt(dx * dx + dy * dy + dz * dz);
+                }();
+                if (apart > 54.0 || linkset_of(own_root_id).size() + linkset_of(target_root_id).size() > 256)
+                    return std::nullopt;
+                const bool parent = args[1].integer != 0;
+                script_after_tick.push_back([&, own_root_id, target_root_id, parent, settle] {
+                    auto* keeps = scene.find(parent ? own_root_id : target_root_id);
+                    const auto* joins = scene.find(parent ? target_root_id : own_root_id);
+                    if (!keeps || !joins || keeps->parent_id != 0 || joins->parent_id != 0) return;
+                    for (const auto part_id : linkset_of(joins->id))
+                        if (auto* part = scene.find(part_id)) {
+                            homeworldz::scene::establish_link(*part, *keeps);
+                            part->velocity = {};
+                        }
+                    remove_physics_object(parent ? target_root_id : own_root_id);
+                    settle({keeps->id});
+                });
+                return std::nullopt;
+            }
+            if (name == "llBreakLink" && args.size() == 1) {
+                const auto order = linkset_of(own_root_id);
+                const auto link = args[0].integer;
+                if (order.size() < 2 || link < 1 || static_cast<std::size_t>(link) > order.size())
+                    return std::nullopt;
+                const auto leaving = order[static_cast<std::size_t>(link) - 1];
+                script_after_tick.push_back([&, own_root_id, leaving, settle] {
+                    auto* freed = scene.find(leaving);
+                    if (!freed) return;
+                    auto rest = linkset_of(own_root_id);
+                    std::erase(rest, leaving);
+                    if (leaving == own_root_id) {
+                        // The root leaves: the next prim is the root of what
+                        // is left.
+                        auto* heir = rest.empty() ? nullptr : scene.find(rest.front());
+                        if (!heir) return;
+                        heir->parent_id = 0;
+                        heir->local_position = {};
+                        heir->local_rotation = {};
+                        for (const auto part_id : rest)
+                            if (auto* part = scene.find(part_id); part && part != heir)
+                                homeworldz::scene::establish_link(*part, *heir);
+                        settle({leaving, heir->id});
+                        return;
+                    }
+                    if (freed->parent_id != own_root_id) return;
+                    freed->parent_id = 0;
+                    freed->local_position = {};
+                    freed->local_rotation = {};
+                    settle({own_root_id, leaving});
+                });
+                return std::nullopt;
+            }
+            if (name == "llBreakAllLinks" && args.empty()) {
+                script_after_tick.push_back([&, own_root_id, settle] {
+                    const auto order = linkset_of(own_root_id);
+                    if (order.size() < 2) return;
+                    for (const auto part_id : order)
+                        if (auto* part = scene.find(part_id); part && part->parent_id != 0) {
+                            part->parent_id = 0;
+                            part->local_position = {};
+                            part->local_rotation = {};
+                        }
+                    settle(order);
+                });
+                return std::nullopt;
+            }
+            return std::nullopt;
+        }
+        if (name == "llSignRSA" && args.size() == 3)
+            return Value::make_string(homeworldz::region::rsa_sign(args[0].str, args[1].str, args[2].str));
+        if (name == "llVerifyRSA" && args.size() == 4)
+            return Value::make_integer(
+                homeworldz::region::rsa_verify(args[0].str, args[1].str, args[2].str, args[3].str) ? 1 : 0);
+        // llHTTPRequest: sent from a thread of its own to where the region's
+        // settings let scripts reach, and answered by http_response. An
+        // object may make 25 requests in 20 seconds; past that it is given
+        // the null key and nothing is sent.
+        if (name == "llHTTPRequest" && args.size() == 3) {
+            auto& recent = script_http_recent[caller.object_id];
+            while (!recent.empty() && now_point - recent.front() > std::chrono::seconds(20))
+                recent.pop_front();
+            if (recent.size() >= 25) return null_key;
+            recent.push_back(now_point);
+            // A header's name and value, neither able to begin another line.
+            const auto plain = [](std::string text) {
+                std::erase_if(text, [](char character) {
+                    return static_cast<unsigned char>(character) < 0x20 || character == 0x7F;
+                });
+                return text;
+            };
+            const auto whole = [](const Value& value) {
+                return value.type == Type::Integer ? value.integer : static_cast<std::int32_t>(value.number());
+            };
+            homeworldz::region::ScriptHttpRequest request;
+            request.id = homeworldz::viewer::random_uuid();
+            request.object_id = caller.object_id;
+            request.item_id = caller.inventory_item_id;
+            request.url = args[0].str;
+            request.body = args[2].str;
+            std::string mime_type = "text/plain;charset=utf-8", agent, accept;
+            bool no_cache = true;
+            std::size_t custom = 0;
+            const auto& options = args[1].items();
+            for (std::size_t at = 0; at + 1 < options.size(); at += 2) {
+                const auto& value = options[at + 1];
+                const auto text = homeworldz::script::element_string(value);
+                switch (whole(options[at])) {
+                case 0: { // HTTP_METHOD
+                    std::string method = text;
+                    for (auto& character : method)
+                        character = static_cast<char>(std::toupper(static_cast<unsigned char>(character)));
+                    if (method == "GET" || method == "POST" || method == "PUT" || method == "DELETE" ||
+                        method == "PATCH" || method == "HEAD")
+                        request.method = std::move(method);
+                    break;
+                }
+                case 1: mime_type = plain(text); break; // HTTP_MIMETYPE
+                case 2: // HTTP_BODY_MAXLENGTH
+                    request.body_limit = static_cast<std::size_t>(std::clamp(whole(value), 0, 16384));
+                    break;
+                case 3: request.verify_certificate = whole(value) != 0; break; // HTTP_VERIFY_CERT
+                case 5: { // HTTP_CUSTOM_HEADER, which takes a name and a value
+                    if (at + 2 >= options.size()) break;
+                    const auto header = plain(text);
+                    const auto content = plain(homeworldz::script::element_string(options[at + 2]));
+                    ++at;
+                    std::string lowered = header;
+                    for (auto& character : lowered)
+                        character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+                    const bool token = !header.empty() && std::all_of(header.begin(), header.end(),
+                        [](char character) {
+                            return std::isalnum(static_cast<unsigned char>(character)) || character == '-' ||
+                                   character == '_';
+                        });
+                    // What the region states of the request is not the
+                    // script's to restate.
+                    const bool reserved = lowered.starts_with("x-secondlife-") || lowered == "host" ||
+                        lowered == "content-length" || lowered == "transfer-encoding" ||
+                        lowered == "connection" || lowered == "user-agent" || lowered == "content-type" ||
+                        lowered == "expect" || lowered == "via" || lowered.starts_with("proxy-") ||
+                        lowered == "upgrade" || lowered == "te" || lowered == "trailer";
+                    if (token && !reserved && custom < 8 && header.size() + content.size() <= 4096) {
+                        request.headers.push_back(header + ": " + content);
+                        ++custom;
+                    }
+                    break;
+                }
+                case 6: no_cache = whole(value) != 0; break; // HTTP_PRAGMA_NO_CACHE
+                case 7: agent = plain(text).substr(0, 128); break; // HTTP_USER_AGENT
+                case 8: accept = plain(text).substr(0, 255); break; // HTTP_ACCEPT
+                default: break; // HTTP_VERBOSE_THROTTLE, HTTP_EXTENDED_ERROR
+                }
+            }
+            const auto numbers = [](std::initializer_list<double> parts) {
+                std::string written = "(";
+                for (const auto part : parts) {
+                    char text[32];
+                    std::snprintf(text, sizeof(text), "%.6f", part);
+                    if (written.size() > 1) written += ", ";
+                    written += text;
+                }
+                return written + ')';
+            };
+            request.headers.push_back("User-Agent: Homeworldz LSL/" + std::string(HOMEWORLDZ_VERSION) +
+                                      (agent.empty() ? std::string{} : ' ' + agent));
+            if (!request.body.empty() || (request.method != "GET" && request.method != "HEAD"))
+                request.headers.push_back("Content-Type: " + mime_type);
+            if (!accept.empty()) request.headers.push_back("Accept: " + accept);
+            if (no_cache) request.headers.push_back("Pragma: no-cache");
+            request.headers.push_back("X-SecondLife-Shard: Homeworldz");
+            request.headers.push_back("X-SecondLife-Region: " + plain(region_name) + " (" +
+                                      std::to_string(region_grid_x * 256) + ", " +
+                                      std::to_string(region_grid_y * 256) + ')');
+            request.headers.push_back("X-SecondLife-Object-Name: " + plain(prim->name));
+            request.headers.push_back("X-SecondLife-Object-Key: " + prim->object_id);
+            request.headers.push_back("X-SecondLife-Owner-Key: " + prim->owner_id);
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                if (live.user_id != prim->owner_id) continue;
+                if (const auto* owner = scene.find(live.entity_id))
+                    request.headers.push_back("X-SecondLife-Owner-Name: " + plain(owner->name));
+                break;
+            }
+            request.headers.push_back("X-SecondLife-Local-Position: " +
+                                      numbers({prim->position.x, prim->position.y, prim->position.z}));
+            request.headers.push_back("X-SecondLife-Local-Velocity: " +
+                                      numbers({prim->velocity.x, prim->velocity.y, prim->velocity.z}));
+            const auto id = request.id;
+            if (!script_http)
+                script_http = std::make_unique<homeworldz::region::ScriptHttp>(script_http_policy);
+            script_http->submit(std::move(request));
+            return Value::make_key(id);
         }
         if (name == "llGetObjectLinkKey" && args.size() == 2) {
             const auto* other = entity_keyed(args[0].str);
@@ -17677,9 +18057,10 @@ int main(int argc, char* argv[]) {
                                 // Second Life's rule: a touch reaches the root's
                                 // scripts only when no script in the touched prim
                                 // handles touches.
-                                if (root_id != clicked->id &&
-                                    !falcon.object_script_status(clicked->object_id)
-                                         .handles_touch) {
+                                if (root_id != clicked->id && clicked->pass_touches != 2 &&
+                                    (clicked->pass_touches == 1 ||
+                                     !falcon.object_script_status(clicked->object_id)
+                                          .handles_touch)) {
                                     if (const auto* root = scene.find(root_id))
                                         fired += falcon.dispatch_event(
                                             root->object_id, touch_event, touch_count, toucher);
@@ -17708,6 +18089,31 @@ int main(int argc, char* argv[]) {
                                             [&](const homeworldz::script::Identity& listener) {
                                                 return script_hears(listener, origin, 20.0, {});
                                             });
+                            }
+                        }
+                        // What an avatar answered a script's request for
+                        // permissions with: only what was asked of that
+                        // avatar is granted, and a refusal grants nothing.
+                        if (const auto answer = homeworldz::viewer::decode_script_answer(packet->payload);
+                            answer && answer->agent_id == identity->agent_id &&
+                            answer->session_id == identity->session_id) {
+                            const auto object_id = homeworldz::viewer::format_uuid(answer->task_id);
+                            const auto item_id = homeworldz::viewer::format_uuid(answer->item_id);
+                            const auto pending = script_permission_requests.find(object_id + '|' + item_id);
+                            if (pending != script_permission_requests.end() &&
+                                pending->second.agent_id ==
+                                    homeworldz::viewer::format_uuid(identity->agent_id)) {
+                                const auto granted = (answer->questions & pending->second.asked) |
+                                                     pending->second.unasked;
+                                if (granted != 0)
+                                    script_permissions[pending->first] = {pending->second.agent_id, granted};
+                                script_permission_requests.erase(pending);
+                                const bool queued = falcon.dispatch_to_script(
+                                    object_id, item_id, "run_time_permissions",
+                                    {homeworldz::script::Value::make_integer(granted)});
+                                std::cout << "{\"level\":\"info\",\"message\":\"script permission answered\","
+                                             "\"mask\":" << granted << ",\"eventQueued\":"
+                                          << (queued ? "true" : "false") << "}" << std::endl;
                             }
                         }
                         const auto grab_update =
@@ -19978,6 +20384,17 @@ int main(int argc, char* argv[]) {
             script_after_tick.clear();
             for (const auto& act : deferred) act();
         }
+        // What the web has answered scripts with.
+        if (script_http)
+            for (auto& answer : script_http->take())
+                static_cast<void>(falcon.dispatch_to_script(
+                    answer.object_id, answer.item_id, "http_response",
+                    {homeworldz::script::Value::make_key(answer.id),
+                     homeworldz::script::Value::make_integer(answer.status),
+                     homeworldz::script::Value::make_list(
+                         {homeworldz::script::Value::make_integer(0),
+                          homeworldz::script::Value::make_integer(answer.truncated ? 1 : 0)}),
+                     homeworldz::script::Value::make_string(std::move(answer.body))}));
         // The repeating sensors whose time has come.
         for (auto sensor = script_sensors.begin(); sensor != script_sensors.end();) {
             const auto sweep_time = std::chrono::steady_clock::now();

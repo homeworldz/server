@@ -597,6 +597,17 @@ private:
         expect_string("soundRadius");
         expect(":");
         result.sound_radius = number();
+        if (consume("}")) return result;
+        expect(",");
+        expect_string("touchText");
+        expect(":");
+        result.touch_text = string();
+        expect(",");
+        expect_string("passTouches");
+        expect(":");
+        const auto pass_touches = unsigned_integer();
+        if (pass_touches > 2) fail("pass touches is outside the supported range");
+        result.pass_touches = static_cast<std::uint8_t>(pass_touches);
         expect("}");
         return result;
     }
@@ -728,7 +739,8 @@ std::string snapshot_json(const scene::Scene& scene) {
         };
         // What a script has set going: written together, and the hover text
         // before it whenever it is, since only the tail may be left off.
-        const bool effects = entity->omega.x != 0.0 || entity->omega.y != 0.0 ||
+        const bool touch = !entity->touch_text.empty() || entity->pass_touches != 0;
+        const bool effects = touch || entity->omega.x != 0.0 || entity->omega.y != 0.0 ||
             entity->omega.z != 0.0 || !entity->particle_system.empty() || !entity->sound_id.empty() ||
             !entity->texture_animation.empty() || !entity->linkset_data.empty();
         const bool hover = effects || !entity->hover_text.empty();
@@ -767,6 +779,9 @@ std::string snapshot_json(const scene::Scene& scene) {
                 std::to_string(entity->sound_gain) + ",\"soundFlags\":" +
                 std::to_string(entity->sound_flags) + ",\"soundRadius\":" +
                 std::to_string(entity->sound_radius);
+            if (touch)
+                json += ",\"touchText\":" + api::json_string(entity->touch_text) +
+                    ",\"passTouches\":" + std::to_string(entity->pass_touches);
         }
         json += "}";
     }

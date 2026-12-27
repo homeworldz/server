@@ -403,6 +403,9 @@ std::string object_json(const scene::Entity& entity, bool child, const ScriptSta
                   std::to_string(entity.sound_gain) + ",\"soundFlags\":" +
                   std::to_string(entity.sound_flags) + ",\"soundRadius\":" +
                   std::to_string(entity.sound_radius);
+    if (!entity.touch_text.empty()) result += ",\"touchText\":" + json_string(entity.touch_text);
+    if (entity.pass_touches != 0)
+        result += ",\"passTouches\":" + std::to_string(entity.pass_touches);
     if (entity.click_action != 0)
         result += ",\"clickAction\":" + std::to_string(entity.click_action);
     if (entity.camera_eye_offset.x != 0.0 || entity.camera_eye_offset.y != 0.0 ||
@@ -659,6 +662,9 @@ std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content
         from = 0;
         result.sound_radius = number_after(text, R"("soundRadius":)", from).value_or(0.0);
     }
+    result.touch_text = string_after(text, R"("touchText":")").value_or(std::string{});
+    if (const auto pass = integer_after<unsigned>(text, R"("passTouches":)"); pass && *pass <= 2)
+        result.pass_touches = static_cast<std::uint8_t>(*pass);
     if (const auto click = integer_after<unsigned>(text, R"("clickAction":)"); click && *click <= 255)
         result.click_action = static_cast<std::uint8_t>(*click);
     result.camera_eye_offset =

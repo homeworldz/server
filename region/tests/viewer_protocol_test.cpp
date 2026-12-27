@@ -1403,6 +1403,38 @@ bool render_material_extra_params() {
     if (place.size() != 4 + 5 + 6 + 24 + 1 || place[3] != std::byte{0xc3} ||
         place[9] != std::byte{5} || place[10] != std::byte{'N'} || place.back() != std::byte{0})
         return false;
+    // A script's request for permissions, and the avatar's answer.
+    const auto question = homeworldz::viewer::encode_script_question(object_id, owner_id, "Box", "Jo", 0x80);
+    if (question.size() != 4 + 32 + 5 + 4 + 4 + 16 || question[3] != std::byte{0xbc} ||
+        question[36] != std::byte{4} || question[37] != std::byte{'B'} || question[41] != std::byte{3} ||
+        question[45] != std::byte{0x80} || question[46] != std::byte{0})
+        return false;
+    std::vector<std::byte> answered{std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{0x84}};
+    answered.insert(answered.end(), owner_id.begin(), owner_id.end());
+    answered.insert(answered.end(), object_id.begin(), object_id.end());
+    answered.insert(answered.end(), object_id.begin(), object_id.end());
+    answered.insert(answered.end(), owner_id.begin(), owner_id.end());
+    for (const auto byte : {0x90, 0, 0, 0}) answered.push_back(static_cast<std::byte>(byte));
+    const auto answer = homeworldz::viewer::decode_script_answer(answered);
+    if (!answer || answer->agent_id != owner_id || answer->session_id != object_id ||
+        answer->task_id != object_id || answer->item_id != owner_id || answer->questions != 0x90)
+        return false;
+    answered.push_back(std::byte{0});
+    if (homeworldz::viewer::decode_script_answer(answered)) return false;
+    // A folder of things given, as the viewer that received it is shown it.
+    homeworldz::viewer::InventoryItem given;
+    given.item_id = object_id;
+    given.folder_id = owner_id;
+    given.name = "Hat";
+    const std::vector<homeworldz::viewer::InventoryItem> items{given, given};
+    const auto folder = homeworldz::viewer::encode_bulk_update_inventory(
+        owner_id, owner_id, object_id, "Gifts", items);
+    const std::size_t item_size = 16 + 4 + 16 * 4 + 20 + 1 + 16 + 2 + 4 + 1 + 4 + 5 + 2 + 8;
+    if (folder.size() != 4 + 32 + 1 + 32 + 1 + 7 + 1 + 2 * item_size || folder[2] != std::byte{0x01} ||
+        folder[3] != std::byte{0x19} || folder[36] != std::byte{1} || folder[69] != std::byte{0xff} ||
+        folder[70] != std::byte{6} || folder[77] != std::byte{2} ||
+        !std::equal(object_id.begin(), object_id.end(), folder.begin() + 78))
+        return false;
     return true;
 }
 

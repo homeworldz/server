@@ -84,6 +84,8 @@ struct ObjectAsset {
     std::uint8_t sound_flags{};
     double sound_radius{};
     std::string sit_text;
+    std::string touch_text;
+    std::uint8_t pass_touches{};
     std::uint8_t click_action{};
     scene::Vector3 camera_eye_offset;
     scene::Vector3 camera_at_offset;

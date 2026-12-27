@@ -416,6 +416,14 @@ struct ScriptDialogReply : AgentMessage {
     std::string label;
 };
 
+// What an avatar answered a script's request for permissions with
+// (ScriptAnswerYes): the permissions granted, none when it refused.
+struct ScriptAnswer : AgentMessage {
+    Uuid task_id{};
+    Uuid item_id{};
+    std::int32_t questions{};
+};
+
 struct ObjectGrabUpdate : AgentMessage {
     Uuid object_id{};
     std::array<float, 3> grab_offset_initial{};
@@ -594,6 +602,8 @@ struct ObjectProperties {
     // The pie menu's label for sitting here, from llSetSitText (ADR 0040).
     // Empty is the viewer's own "Sit Here".
     std::string sit_name;
+    // And for touching, from llSetTouchText; empty is the viewer's "Touch".
+    std::string touch_name;
 };
 
 struct InventoryItem {
@@ -1286,6 +1296,16 @@ std::vector<std::byte> encode_map_block_reply(const Uuid& agent_id, std::uint32_
 std::vector<std::byte> encode_update_create_inventory_item(const AgentMessage& message,
                                                            std::uint32_t callback_id,
                                                            const InventoryItem& item);
+// A new folder and what is in it, shown to the viewer whose inventory it
+// joined (BulkUpdateInventory): what llGiveInventoryList delivers.
+std::vector<std::byte> encode_bulk_update_inventory(const Uuid& agent_id, const Uuid& folder_id,
+                                                    const Uuid& parent_id, std::string_view folder_name,
+                                                    std::span<const InventoryItem> items);
+// A script asking an avatar for permissions (ScriptQuestion), and the answer.
+std::vector<std::byte> encode_script_question(const Uuid& task_id, const Uuid& item_id,
+                                              std::string_view object_name,
+                                              std::string_view owner_name, std::int32_t questions);
+std::optional<ScriptAnswer> decode_script_answer(std::span<const std::byte> payload);
 std::vector<std::byte> encode_logout_reply(const AgentMessage& message);
 std::optional<AgentCachedTexture> decode_agent_cached_texture(std::span<const std::byte> payload);
 std::vector<std::byte> encode_agent_cached_texture_response(const AgentCachedTexture& message);

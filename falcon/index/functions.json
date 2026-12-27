@@ -662,7 +662,7 @@
   "phlox_syscall": 143,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.BreakAllLinks"
  },
  {
@@ -692,7 +692,7 @@
   "phlox_syscall": 142,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.BreakLink"
  },
  {
@@ -1242,7 +1242,7 @@
   "phlox_syscall": 141,
   "area": "link",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.CreateLink"
  },
  {
@@ -6447,7 +6447,7 @@
   "phlox_syscall": 231,
   "area": "inventory",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GiveInventoryList"
  },
  {
@@ -6765,7 +6765,7 @@
   "phlox_syscall": 317,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.HTTPRequest"
  },
  {
@@ -9882,7 +9882,7 @@
   "phlox_syscall": 154,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.PassTouches"
  },
  {
@@ -13981,7 +13981,7 @@
   "phlox_syscall": 240,
   "area": "prim",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetTouchText"
  },
  {
@@ -14276,7 +14276,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SignRSA"
  },
  {
@@ -15717,7 +15717,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.VerifyRSA"
  },
  {

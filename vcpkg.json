@@ -11,6 +11,8 @@
     "cgltf",
     "zlib",
     "meshoptimizer",
-    "stb"
+    "stb",
+    "curl",
+    "openssl"
   ]
 }

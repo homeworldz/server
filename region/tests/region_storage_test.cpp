@@ -115,6 +115,8 @@ int main() {
             entity->sound_gain = 0.5;
             entity->sound_flags = 1;
             entity->sound_radius = 20.0;
+            entity->touch_text = "Open";
+            entity->pass_touches = 2;
             // The prim beside it has a sit camera and no seat: the seat field is
             // written as zero to keep the order, and must not become a seat.
             if (auto* beside = scene.find(second)) {
@@ -151,6 +153,7 @@ int main() {
                 restored_first->sound_id != "89556747-24cb-43ed-920b-47caed15465f" ||
                 restored_first->sound_gain != 0.5 || restored_first->sound_flags != 1 ||
                 restored_first->sound_radius != 20.0 ||
+                restored_first->touch_text != "Open" || restored_first->pass_touches != 2 ||
                 (restored_second != nullptr && (!restored_second->particle_system.empty() ||
                                                 !restored_second->sound_id.empty())) ||
                 (restored_second != nullptr && !restored_second->hover_text.empty()) ||

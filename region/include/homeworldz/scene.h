@@ -195,6 +195,11 @@ struct Entity {
     std::uint8_t sound_flags{};
     double sound_radius{};
     std::string sit_text;
+    // The pie menu's label for touching, from llSetTouchText, and where a
+    // touch on this prim goes, from llPassTouches: 0 to the root when no
+    // script here handles touches, 1 always, 2 never.
+    std::string touch_text;
+    std::uint8_t pass_touches{};
     std::uint8_t click_action{};
     Vector3 camera_eye_offset;
     Vector3 camera_at_offset;

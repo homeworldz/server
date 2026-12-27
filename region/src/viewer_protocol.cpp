@@ -1711,6 +1711,37 @@ std::vector<std::byte> encode_script_dialog(const Uuid& object_id, std::string_v
     return output;
 }
 
+std::vector<std::byte> encode_script_question(const Uuid& task_id, const Uuid& item_id,
+                                              std::string_view object_name,
+                                              std::string_view owner_name, std::int32_t questions) {
+    // ScriptQuestion (Low 188): TaskID, ItemID, ObjectName, ObjectOwner,
+    // Questions (S32); then the experience, of which there is none.
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                  std::byte{0xbc}};
+    append_uuid(output, task_id);
+    append_uuid(output, item_id);
+    if (!append_variable1(output, object_name) || !append_variable1(output, owner_name)) return {};
+    append_le_u32(output, static_cast<std::uint32_t>(questions));
+    append_uuid(output, Uuid{});
+    return output;
+}
+
+std::optional<ScriptAnswer> decode_script_answer(std::span<const std::byte> payload) {
+    // ScriptAnswerYes (Low 132): AgentID, SessionID, TaskID, ItemID,
+    // Questions (S32).
+    constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                          std::byte{0x84}};
+    if (payload.size() != 4 + 64 + 4 || !std::equal(id.begin(), id.end(), payload.begin()))
+        return std::nullopt;
+    ScriptAnswer result;
+    std::copy_n(payload.begin() + 4, 16, result.agent_id.begin());
+    std::copy_n(payload.begin() + 20, 16, result.session_id.begin());
+    std::copy_n(payload.begin() + 36, 16, result.task_id.begin());
+    std::copy_n(payload.begin() + 52, 16, result.item_id.begin());
+    result.questions = static_cast<std::int32_t>(read_le_u32(payload, 68));
+    return result;
+}
+
 std::optional<ScriptDialogReply> decode_script_dialog_reply(std::span<const std::byte> payload) {
     // ScriptDialogReply (Low 191): AgentID, SessionID, ObjectID, ChatChannel
     // (S32), ButtonIndex (S32), ButtonLabel (Variable 1).
@@ -2099,7 +2130,7 @@ std::vector<std::byte> encode_object_properties(std::span<const ObjectProperties
         for (int index = 0; index < 3; ++index) append_uuid(output, zero); // inventory IDs
         append_uuid(output, object.creator_id); // initial owner is also the last owner
         if (!append_variable1(output, object.name) || !append_variable1(output, object.description) ||
-            !append_variable1(output, {}) || !append_variable1(output, object.sit_name) ||
+            !append_variable1(output, object.touch_name) || !append_variable1(output, object.sit_name) ||
             !append_variable1(output, {}))
             return {};
     }
@@ -2248,6 +2279,48 @@ std::vector<std::byte> encode_update_create_inventory_item(const AgentMessage& m
     if (!append_variable1(output, item.name) || !append_variable1(output, item.description)) return {};
     append_le_u32(output, static_cast<std::uint32_t>(item.creation_date));
     append_le_u32(output, 0); // viewer does not validate inventory CRC
+    return output;
+}
+
+std::vector<std::byte> encode_bulk_update_inventory(const Uuid& agent_id, const Uuid& folder_id,
+                                                    const Uuid& parent_id, std::string_view folder_name,
+                                                    std::span<const InventoryItem> items) {
+    // BulkUpdateInventory (Low 281): AgentID, TransactionID; FolderData
+    // (FolderID, ParentID, Type S8, Name); ItemData as UpdateCreateInventoryItem
+    // orders it but with the callback before the folder.
+    if (items.size() > 255) return {};
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x01}, std::byte{0x19}};
+    append_uuid(output, agent_id);
+    append_uuid(output, Uuid{}); // no transaction
+    output.push_back(std::byte{1}); // FolderData block count
+    append_uuid(output, folder_id);
+    append_uuid(output, parent_id);
+    output.push_back(std::byte{0xff}); // an ordinary folder (type -1)
+    if (!append_variable1(output, folder_name)) return {};
+    output.push_back(static_cast<std::byte>(items.size()));
+    for (const auto& item : items) {
+        append_uuid(output, item.item_id);
+        append_le_u32(output, 0); // no callback
+        append_uuid(output, item.folder_id);
+        append_uuid(output, item.creator_id);
+        append_uuid(output, item.owner_id);
+        append_uuid(output, Uuid{}); // group ID
+        append_le_u32(output, item.base_permissions);
+        append_le_u32(output, item.current_permissions);
+        append_le_u32(output, 0); // group permissions
+        append_le_u32(output, item.everyone_permissions);
+        append_le_u32(output, item.next_permissions);
+        output.push_back(std::byte{0}); // not group owned
+        append_uuid(output, item.asset_id);
+        output.push_back(static_cast<std::byte>(item.asset_type));
+        output.push_back(static_cast<std::byte>(item.inventory_type));
+        append_le_u32(output, item.flags);
+        output.push_back(static_cast<std::byte>(item.sale_type));
+        append_le_u32(output, static_cast<std::uint32_t>(item.sale_price));
+        if (!append_variable1(output, item.name) || !append_variable1(output, item.description)) return {};
+        append_le_u32(output, static_cast<std::uint32_t>(item.creation_date));
+        append_le_u32(output, 0); // viewer does not validate inventory CRC
+    }
     return output;
 }
 

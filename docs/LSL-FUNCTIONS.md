@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 352 |
+| Functions Falcon runs today | 361 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -71,8 +71,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `rotation llAxisAngle2Rot(vector axis, float angle)` | lang | 6190 | yes |
 | `integer llBase64ToInteger(string str)` | lang | 12290 | yes |
 | `string llBase64ToString(string str)` | lang | 10565 | yes |
-| `void llBreakAllLinks()` | link | 4889 |  |
-| `void llBreakLink(integer link)` | link | 4807 |  |
+| `void llBreakAllLinks()` | link | 4889 | yes |
+| `void llBreakLink(integer link)` | link | 4807 | yes |
 | `list llCastRay(vector start_pos, vector end_pos, list options)` | sensor | 16960 | yes |
 | `integer llCeil(float val)` | lang | 816 | yes |
 | `string llChar(integer val)` | lang | none | yes |
@@ -90,7 +90,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llCos(float theta)` | lang | 739 | yes |
 | `void llCreateCharacter(list options)` | pathfinding | none |  |
 | `key llCreateKeyValue(string k, string v)` | experience | none |  |
-| `void llCreateLink(key target, integer parent)` | link | 4734 |  |
+| `void llCreateLink(key target, integer parent)` | link | 4734 | yes |
 | `list llCSV2List(string src)` | lang | 6681 | yes |
 | `void llDamage(key target, float damage, integer damage_type)` | combat | none |  |
 | `key llDataSizeKeyValue()` | experience | none |  |
@@ -281,7 +281,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llGetWallclock()` | script | 2656 | yes |
 | `integer llGiveAgentInventory(key agent, string folder, list items, list options)` | inventory | none |  |
 | `void llGiveInventory(key target, string item)` | inventory | 5467 | yes |
-| `void llGiveInventoryList(key target, string folder, list items)` | inventory | 8528 |  |
+| `void llGiveInventoryList(key target, string folder, list items)` | inventory | 8528 | yes |
 | `integer llGiveMoney(key destination, integer amount)` | money | 2978 |  |
 | `void llGodLikeRezObject(key id, vector pos)` | inventory | 4382 |  |
 | `float llGround(vector offset)` | motion | 1399 | yes |
@@ -291,7 +291,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `vector llGroundSlope(vector offset)` | motion | 8011 | yes |
 | `integer llHash(string val)` | lang | none | yes |
 | `string llHMAC(string private_key, string msg, string algorithm)` | lang | none | yes |
-| `key llHTTPRequest(string url, list parameters, string body)` | net | 13747 |  |
+| `key llHTTPRequest(string url, list parameters, string body)` | net | 13747 | yes |
 | `void llHTTPResponse(key request_id, integer status, string body)` | net | 13918 |  |
 | `string llInsertString(string dst, integer index, string src)` | lang | 2934 | yes |
 | `void llInstantMessage(key agent, string msg)` | chat | 3926 | yes |
@@ -383,7 +383,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llParseStringKeepNulls(string src, list separators, list spacers)` | lang | 12424 | yes |
 | `void llParticleSystem(list rules)` | prim | 8391 | yes |
 | `void llPassCollisions(integer pass)` | motion | 6059 |  |
-| `void llPassTouches(integer pass)` | prim | 5528 |  |
+| `void llPassTouches(integer pass)` | prim | 5528 | yes |
 | `void llPatrolPoints(list patrolPoints, list options)` | pathfinding | none |  |
 | `void llPlaySound(string sound, float volume)` | sound | 2713 | yes |
 | `void llPlaySoundSlave(string sound, float volume)` | sound | 2743 (stub) | yes |
@@ -513,7 +513,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llSetTextureAnim(integer mode, integer face, integer sizex, integer sizey, float start, float length, float rate)` | prim | 7326 | yes |
 | `void llSetTimerEvent(float sec)` | script | 3559 | yes |
 | `void llSetTorque(vector torque, integer is_local)` | motion | 2614 |  |
-| `void llSetTouchText(string text)` | prim | 8740 |  |
+| `void llSetTouchText(string text)` | prim | 8740 | yes |
 | `void llSetVehicleFlags(integer flags)` | motion | 8626 |  |
 | `void llSetVehicleFloatParam(integer param, float value)` | motion | 8560 |  |
 | `void llSetVehicleRotationParam(integer param, rotation rot)` | motion | 8608 |  |
@@ -523,7 +523,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llSHA1String(string src)` | lang | 9048 | yes |
 | `string llSHA256String(string src)` | lang | none | yes |
 | `void llShout(integer channel, string msg)` | chat | 1064 | yes |
-| `string llSignRSA(string private_key, string msg, string algorithm)` | lang | none |  |
+| `string llSignRSA(string private_key, string msg, string algorithm)` | lang | none | yes |
 | `float llSin(float theta)` | lang | 733 | yes |
 | `integer llSitOnLink(key agent_id, integer link)` | avatar | none |  |
 | `void llSitTarget(vector offset, rotation rot)` | avatar | 8665 | yes |
@@ -569,7 +569,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llVecDist(vector vec_a, vector vec_b)` | lang | 840 | yes |
 | `float llVecMag(vector vec)` | lang | 830 | yes |
 | `vector llVecNorm(vector vec)` | lang | 835 | yes |
-| `integer llVerifyRSA(string public_key, string msg, string signature, string algorithm)` | lang | none |  |
+| `integer llVerifyRSA(string public_key, string msg, string signature, string algorithm)` | lang | none | yes |
 | `void llVolumeDetect(integer detect)` | sensor | 8860 |  |
 | `void llWanderWithin(vector origin, vector dist, list options)` | pathfinding | none |  |
 | `float llWater(vector offset)` | environment | 5522 | yes |
