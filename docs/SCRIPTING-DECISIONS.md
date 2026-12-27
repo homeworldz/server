@@ -1,0 +1,39 @@
+# Scripting decisions awaiting review
+
+Choices made while building Falcon and its region functions without the operator present. Each stands until reviewed; strike an entry once it is confirmed or changed.
+
+1. A state may share its name with a global or function (Halcyon's rule). Tailslide's scope1.lsl expects a refusal; Falcon compiles it.
+2. Integer literals follow Second Life: decimal up to 4294967295 wraps to 32 bits, anything larger (decimal or hex) is -1. Was a compile error.
+3. (Superseded by 13.)
+4. Bytecode ABI 9 / snapshot v7: script state saved by older builds (inventory items, region.db) is not restored; those scripts start fresh once.
+5. `state x;` inside state_exit just ends state_exit (the change under way continues).
+6. A timer keeps running across a state change (as SL); only its queued event is dropped.
+7. (Superseded by 11.)
+8. The compiler accepts every function and event in the index. A function nothing answers yet returns its type's empty value; the owner is told once per script ("llSetText is not available on this grid yet; the script goes on without it."). Was: compile error.
+9. Non-constant global initializers run once before state_entry (InWorldz rule); SL refuses them.
+10. Local variables are block-scoped (inner block may redeclare a name).
+11. A label name may be reused in different blocks; a jump goes to the innermost enclosing one.
+12. Assignment inside a larger expression: `a + b = c` is `a + (b = c)` (LSL's own grammar).
+13. Vector literal: first two components are full expressions; from the third on, comparisons/shifts need brackets.
+14. llList2Vector/llList2Rot convert a string element (InWorldz); SL returns zero.
+15. llComputeHash/llHMAC with an unknown algorithm return "" rather than a script error.
+16. llEscapeURL escapes everything but letters and digits (SL rule).
+17. A handler may declare `string` where the event passes a key (InWorldz).
+18. One stray `)` before the `;` of an assignment statement is ignored (Halcyon).
+19. A function missing a return on some path is still a compile error (SL/Tailslide E10019), although tailslide's retval.lsl corpus script expects otherwise.
+20. Script memory limit: 128 KiB of variables per script (Falcon's own count: 16 bytes per value/list element + string bytes). SL gives Mono 64 KiB; 128 keeps a full script under the 256 KiB state cap. Past it: "Stack-Heap Collision".
+21. Any runtime error stops the script (already so) and now tells the owner: "Script run-time error: Math Error (line 12). The script has stopped."
+22. iwMatchString regex uses ECMAScript syntax (std::regex), not .NET's; an invalid pattern matches nothing. iwMatchList's unsupported modes return 0 instead of a script error.
+23. iwParseString2List, llSignRSA/llVerifyRSA are not implemented yet (compile; return empty).
+24. Script chat: llWhisper 10 m, llSay 20 m, llShout 100 m, llRegionSay region-wide (never channel 0), llRegionSayTo one avatar or object. Text over 1023 bytes is cut (was dropped).
+25. Avatars' chat on any channel reaches listening scripts (was channel 0 only, viewers only). A prim never hears itself; one listen event per script per message. Max 65 listens. Listens end on state change/reset and travel in carried state (runtime state version 2).
+26. Worn objects speak, hear and report llGetPos from the wearer's position (no attachment-point offset).
+27. llSetObjectName/Desc change the name in memory at once; it is persisted with the next scene save, not immediately.
+28. llDetectedTouchFace/UV/ST/Pos return SL's "not known" values; llDetectedGroup 0. llGetEnergy 1.0.
+29. llGetInventoryKey gives the asset id only for full-perm items (SL rule).
+30. llSetText: saved with the 30 s scene save, not immediately; text over 254 bytes is cut on the wire. Session (Homeworldz client) path does not carry hover text yet.
+31. llDialog/llTextBox: over-long message (511) or labels (24) are cut, >12 buttons dropped, empty list gives "OK" (SL raises a script error instead). The reply is heard within 20 m of the asking object. Viewer path only; the Homeworldz client has no dialog yet.
+32. Avatar queries (llGetAgentSize, llGetDisplayName, llGetUsername, llName2Key, llKey2Name) know only avatars in this region; display name = the avatar's name, username = lowercased with a dot.
+33. llGetAgentList answers the whole region for the parcel scopes too. llGetObjectDetails answers OBJECT_UNKNOWN_DETAIL (-1) for details the region does not keep (script counts, costs, mass, group...).
+34. llList2ListSlice counts strides from `start`. llXorBase64Strings = the Correct version. llGetStartParameter always 0 (no llRezObject yet); llMinEventDelay/llScriptProfiler are no-ops.
+35. Notecards: read synchronously on the region thread (cached by asset, 64 entries); a line over 1023 bytes is cut; a trailing newline does not make an extra line; embedded items are not special-cased; a missing notecard returns NULL_KEY and raises no event.
