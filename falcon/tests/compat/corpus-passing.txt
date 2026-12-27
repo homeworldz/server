@@ -4,6 +4,7 @@ bugs/0013.lsl
 bugs/0014.lsl
 bugs/0016.lsl
 bugs/mutable_global_rvalue.lsl
+constant_expressions.lsl
 global_list_refs.lsl
 hex.lsl
 lenient_salist.lsl

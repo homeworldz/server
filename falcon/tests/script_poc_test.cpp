@@ -630,6 +630,14 @@ int main() {
                                                 "1000000015047466219876688855040.000000 3.141593 1"},
                 "casts between float, integer and string follow Second Life");
 
+        run("", "llOwnerSay((string)0x100 + \" \" + (string)0XfF + \" \" + (string)0xFFFFFFFF + \" \""
+                " + (string)0x7fffffff + \" \" + (string)(768 & 0x200) + \" \" + (string)0x0);");
+        require(out == std::vector<std::string>{"256 255 -1 2147483647 512 0"},
+                "hex literals are the 32 bits they spell");
+        require(refused("integer i = 0x;") && refused("integer i = 0x100000000;") &&
+                    refused("integer i = 0xG;"),
+                "a hex literal needs one to eight digits");
+
         require(refused("integer i = 1.5;") && refused("integer i; i = 1.0;") &&
                     refused("llOwnerSay(\"x\" + 1.5);") && refused("float f = \"1.5\";") &&
                     refused("float f = 1.5 % 2;") && refused("key k = (key)1.5;") &&

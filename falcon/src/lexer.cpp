@@ -124,6 +124,27 @@ std::vector<Token> tokenize(const std::string& source) {
         if (std::isdigit(static_cast<unsigned char>(c)) != 0) {
             const auto literal_column = i - line_start + 1;
             const auto start = i;
+            // 0x1F: up to eight hex digits, read as the 32 bits they spell, so
+            // 0xFFFFFFFF is -1 as it is in LSL.
+            if (c == '0' && i + 1 < n && (source[i + 1] == 'x' || source[i + 1] == 'X')) {
+                i += 2;
+                const auto digits = i;
+                std::uint32_t bits = 0;
+                while (i < n && std::isxdigit(static_cast<unsigned char>(source[i])) != 0) {
+                    const auto d = source[i];
+                    bits = bits * 16 + static_cast<std::uint32_t>(
+                        is_digit(d) ? d - '0' : (d | 0x20) - 'a' + 10);
+                    ++i;
+                }
+                if (i == digits)
+                    throw located("hex literal has no digits", line, literal_column);
+                if (i - digits > 8)
+                    throw located("integer literal out of range", line, literal_column);
+                token.kind = TokenKind::IntLiteral;
+                token.integer = static_cast<std::int32_t>(bits);
+                tokens.push_back(std::move(token));
+                continue;
+            }
             while (i < n && is_digit(source[i])) ++i;
             // A dot, with or without digits after it, or an exponent makes
             // this a float: LSL writes 1.0, 1., 1e3 and 1.5e-3.
