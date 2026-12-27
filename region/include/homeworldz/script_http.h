@@ -23,11 +23,15 @@ struct HttpEgressPolicy {
     // name led to it. Judged on the address being connected to, so a public
     // name that resolves inward is refused like any other.
     bool reject_local{true};
+    // Refuse plain http, so that nothing a script sends or is sent crosses
+    // the network in the clear. A redirect to http is refused too.
+    bool https_only{false};
 };
 
 // The allow list as the region's settings give it: names parted by commas
 // or spaces.
-HttpEgressPolicy parse_http_egress(std::string_view allowed_hosts, bool reject_local);
+HttpEgressPolicy parse_http_egress(std::string_view allowed_hosts, bool reject_local,
+                                   bool https_only = false);
 
 bool http_host_allowed(const HttpEgressPolicy& policy, std::string_view host);
 
@@ -39,8 +43,8 @@ bool http_address_is_local(std::span<const std::uint8_t> address);
 
 // The host of an http or https URL as the transfer library reads it, in
 // lower case and without the brackets of an IPv6 literal; nullopt for
-// anything else.
-std::optional<std::string> http_url_host(std::string_view url);
+// anything else, and for http when only https will do.
+std::optional<std::string> http_url_host(std::string_view url, bool https_only = false);
 
 struct ScriptHttpRequest {
     std::string id;

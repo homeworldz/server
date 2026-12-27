@@ -227,6 +227,7 @@ confirm registration at the assigned coordinates before inviting viewers.
 | `region.lease_seconds` | Registration lease (10–300 seconds) | `60` |
 | `region.script_http_allow` | Hosts that scripts may reach with `llHTTPRequest`, parted by commas or spaces: `example.com` for that host alone, `*.example.com` for the hosts beneath it, `*` for any. With none named, scripts reach nothing | *(none)* |
 | `region.script_http_reject_local` | Refuse a script's request to any address that is not a public one (loopback, private, link-local, shared and the like), whatever name led to it and whatever the allow list says. Set to `false` only to let scripts reach services on the region's own network | `true` |
+| `region.script_http_https_only` | Refuse a script's request to a plain `http` address, and a redirect to one, so that nothing a script sends crosses the network in the clear | `false` |
 | `grid.url` | Grid API base URL | `http://localhost:42000` |
 | `grid.public_url` | Viewer-facing grid base URL | Grid URL |
 | `grid.service_token` | Transitional internal-API authentication secret | Required |

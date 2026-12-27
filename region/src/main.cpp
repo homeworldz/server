@@ -6020,11 +6020,12 @@ int main(int argc, char* argv[]) {
     std::unordered_map<std::string, ScriptSensor> script_sensors;
     // Where scripts may send HTTP requests, from the region's settings: the
     // hosts named, and whether an address that is not a public one is
-    // refused. With no host named, none is reached. The thread that carries
+    // refused, and whether plain http is. With no host named, none is reached. The thread that carries
     // the requests starts with the first of them.
     const auto script_http_policy = homeworldz::region::parse_http_egress(
         configured_value("region.script_http_allow"),
-        configured_value("region.script_http_reject_local", "true") != "false");
+        configured_value("region.script_http_reject_local", "true") != "false",
+        configured_value("region.script_http_https_only", "false") == "true");
     std::unique_ptr<homeworldz::region::ScriptHttp> script_http;
     std::unordered_map<std::string, std::deque<std::chrono::steady_clock::time_point>> script_http_recent;
     // One look. False when the script that asked is no longer there to tell.

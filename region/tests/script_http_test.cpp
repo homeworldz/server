@@ -248,6 +248,20 @@ int main() {
         check(named.status == 499 && listener.connections.load() == before,
               "as is a name that resolves to one");
     }
+    {
+        // The same server again, where only https will do: it speaks http.
+        region::ScriptHttp http(region::parse_http_egress("*", false, true));
+        const auto before = listener.connections.load();
+        region::ScriptHttpRequest request;
+        request.id = "three";
+        request.url = listener.url("/");
+        const auto plain = fetch(http, request);
+        check(plain.status == 499 && listener.connections.load() == before,
+              "plain http is refused where only https will do");
+        check(region::http_url_host("https://example.com/", true) == "example.com" &&
+              !region::http_url_host("http://example.com/", true) &&
+              !region::http_url_host("HTTP://example.com/", true), "and an https address is not");
+    }
     // Out to the real web, with certificates checked, only when asked: a
     // build machine may have no way out.
     if (std::getenv("HOMEWORLDZ_TEST_LIVE_HTTP")) {

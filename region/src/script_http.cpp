@@ -42,9 +42,11 @@ bool ipv4_is_local(const std::uint8_t* a) {
 
 } // namespace
 
-HttpEgressPolicy parse_http_egress(std::string_view allowed_hosts, bool reject_local) {
+HttpEgressPolicy parse_http_egress(std::string_view allowed_hosts, bool reject_local,
+                                   bool https_only) {
     HttpEgressPolicy policy;
     policy.reject_local = reject_local;
+    policy.https_only = https_only;
     std::string name;
     const auto finish = [&] {
         if (!name.empty()) policy.allowed_hosts.push_back(lowered(name));
@@ -92,7 +94,7 @@ bool http_address_is_local(std::span<const std::uint8_t> address) {
            a[0] == 0xFF;                            // multicast
 }
 
-std::optional<std::string> http_url_host(std::string_view url) {
+std::optional<std::string> http_url_host(std::string_view url, bool https_only) {
     CURLU* parsed = curl_url();
     if (!parsed) return std::nullopt;
     std::optional<std::string> host;
@@ -102,7 +104,7 @@ std::optional<std::string> http_url_host(std::string_view url) {
         curl_url_get(parsed, CURLUPART_SCHEME, &scheme, 0) == CURLUE_OK &&
         curl_url_get(parsed, CURLUPART_HOST, &name, 0) == CURLUE_OK) {
         const auto protocol = lowered(scheme);
-        if (protocol == "http" || protocol == "https") {
+        if (protocol == "https" || (protocol == "http" && !https_only)) {
             host = lowered(name);
             if (host->size() > 2 && host->front() == '[' && host->back() == ']')
                 host = host->substr(1, host->size() - 2);
@@ -197,11 +199,12 @@ struct ScriptHttp::State {
     }
 
     void begin(std::unique_ptr<Transfer> transfer) {
-        const auto host = http_url_host(transfer->request.url);
+        const auto host = http_url_host(transfer->request.url, policy.https_only);
         if (!host || !http_host_allowed(policy, *host)) {
             answer(transfer->request, 499, false,
                    host ? "This region does not let scripts reach " + *host
-                        : std::string("Not an http or https address"));
+                        : std::string(policy.https_only ? "This region lets scripts reach https addresses only"
+                                                        : "Not an http or https address"));
             return;
         }
         auto* easy = curl_easy_init();
@@ -213,7 +216,7 @@ struct ScriptHttp::State {
         transfer->policy = &policy;
         const auto& request = transfer->request;
         curl_easy_setopt(easy, CURLOPT_URL, request.url.c_str());
-        curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, "http,https");
+        curl_easy_setopt(easy, CURLOPT_PROTOCOLS_STR, policy.https_only ? "https" : "http,https");
         curl_easy_setopt(easy, CURLOPT_PROXY, "");
         curl_easy_setopt(easy, CURLOPT_FOLLOWLOCATION, 0L);
         curl_easy_setopt(easy, CURLOPT_NOSIGNAL, 1L);
