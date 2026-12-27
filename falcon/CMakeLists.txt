@@ -12,6 +12,9 @@ add_library(homeworldz-script
   src/parser.cpp
   src/compiler.cpp
   src/library.cpp
+  src/library_more.cpp
+  src/text.cpp
+  src/digest.cpp
   src/vm.cpp)
 target_include_directories(homeworldz-script PUBLIC include)
 target_compile_features(homeworldz-script PUBLIC cxx_std_20)

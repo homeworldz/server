@@ -25,7 +25,7 @@
   "phlox_syscall": 6,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Abs"
  },
  {
@@ -55,7 +55,7 @@
   "phlox_syscall": 172,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Acos"
  },
  {
@@ -354,7 +354,7 @@
   "phlox_syscall": 173,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Asin"
  },
  {
@@ -389,7 +389,7 @@
   "phlox_syscall": 3,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Atan2"
  },
  {
@@ -610,7 +610,7 @@
   "phlox_syscall": 278,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Base64ToInteger"
  },
  {
@@ -638,7 +638,7 @@
   "phlox_syscall": 259,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Base64ToString"
  },
  {
@@ -760,7 +760,7 @@
   "phlox_syscall": 10,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Ceil"
  },
  {
@@ -787,7 +787,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Char"
  },
  {
@@ -1118,7 +1118,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ComputeHash"
  },
  {
@@ -1148,7 +1148,7 @@
   "phlox_syscall": 1,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Cos"
  },
  {
@@ -1270,7 +1270,7 @@
   "phlox_syscall": 196,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.CSV2List"
  },
  {
@@ -1453,7 +1453,7 @@
   "phlox_syscall": 95,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.DeleteSubString"
  },
  {
@@ -2238,7 +2238,7 @@
   "phlox_syscall": 304,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.EscapeURL"
  },
  {
@@ -2355,7 +2355,7 @@
   "phlox_syscall": 7,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Fabs"
  },
  {
@@ -2505,7 +2505,7 @@
   "phlox_syscall": 9,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Floor"
  },
  {
@@ -2560,7 +2560,7 @@
   "phlox_syscall": 8,
   "area": "script",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Frand"
  },
  {
@@ -5941,7 +5941,7 @@
   "phlox_syscall": 94,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetSubString"
  },
  {
@@ -6729,7 +6729,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.HMAC"
  },
  {
@@ -6841,7 +6841,7 @@
   "phlox_syscall": 96,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.InsertString"
  },
  {
@@ -6899,7 +6899,7 @@
   "phlox_syscall": 277,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.IntegerToBase64"
  },
  {
@@ -7844,7 +7844,7 @@
   "phlox_syscall": 195,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2CSV"
  },
  {
@@ -8148,7 +8148,7 @@
   "phlox_syscall": 191,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2Rot"
  },
  {
@@ -8218,7 +8218,7 @@
   "phlox_syscall": 190,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.List2Vector"
  },
  {
@@ -8389,7 +8389,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListFindListNext"
  },
  {
@@ -8436,7 +8436,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListFindStrided"
  },
  {
@@ -8508,7 +8508,7 @@
   "phlox_syscall": 197,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListRandomize"
  },
  {
@@ -8590,7 +8590,7 @@
   "phlox_syscall": 184,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListSort"
  },
  {
@@ -8632,7 +8632,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListSortStrided"
  },
  {
@@ -8666,7 +8666,7 @@
   "phlox_syscall": 312,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ListStatistics"
  },
  {
@@ -8732,7 +8732,7 @@
   "phlox_syscall": 262,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Log"
  },
  {
@@ -8761,7 +8761,7 @@
   "phlox_syscall": 261,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Log10"
  },
  {
@@ -9272,7 +9272,7 @@
   "phlox_syscall": 256,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.MD5String"
  },
  {
@@ -9405,7 +9405,7 @@
   "phlox_syscall": 297,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ModPow"
  },
  {
@@ -9619,7 +9619,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Ord"
  },
  {
@@ -9767,7 +9767,7 @@
   "phlox_syscall": 214,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ParseString2List"
  },
  {
@@ -9805,7 +9805,7 @@
   "phlox_syscall": 282,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ParseStringKeepNulls"
  },
  {
@@ -10035,7 +10035,7 @@
   "phlox_syscall": 5,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Pow"
  },
  {
@@ -10721,7 +10721,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ReplaceSubString"
  },
  {
@@ -11695,7 +11695,7 @@
   "phlox_syscall": 11,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Round"
  },
  {
@@ -14180,7 +14180,7 @@
   "phlox_syscall": 340,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SHA1String"
  },
  {
@@ -14207,7 +14207,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SHA256String"
  },
  {
@@ -14306,7 +14306,7 @@
   "phlox_syscall": 0,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Sin"
  },
  {
@@ -14507,7 +14507,7 @@
   "phlox_syscall": 4,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Sqrt"
  },
  {
@@ -14780,7 +14780,7 @@
   "phlox_syscall": 128,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.StringLength"
  },
  {
@@ -14808,7 +14808,7 @@
   "phlox_syscall": 258,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.StringToBase64"
  },
  {
@@ -14841,7 +14841,7 @@
   "phlox_syscall": 327,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.StringTrim"
  },
  {
@@ -14874,7 +14874,7 @@
   "phlox_syscall": 181,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SubStringIndex"
  },
  {
@@ -14978,7 +14978,7 @@
   "phlox_syscall": 2,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Tan"
  },
  {
@@ -15288,7 +15288,7 @@
   "phlox_syscall": 98,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ToLower"
  },
  {
@@ -15317,7 +15317,7 @@
   "phlox_syscall": 97,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ToUpper"
  },
  {
@@ -15485,7 +15485,7 @@
   "phlox_syscall": 305,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.UnescapeURL"
  },
  {
@@ -15930,7 +15930,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.XorBase64"
  },
  {
@@ -16008,7 +16008,7 @@
   "phlox_syscall": 316,
   "area": "lang",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.XorBase64StringsCorrect"
  },
  {

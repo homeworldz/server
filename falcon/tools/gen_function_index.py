@@ -368,6 +368,8 @@ def read_falcon(path):
     # built-ins is in library.cpp, beside the compiler.
     with open(os.path.join(os.path.dirname(path), "library.cpp"), encoding="utf-8") as handle:
         library = handle.read()
+    with open(os.path.join(os.path.dirname(path), "library_more.cpp"), encoding="utf-8") as handle:
+        library += handle.read()
     builtins = re.findall(r'^\s*\{"(\w+)", \w+\},', library[library.index("Builtin builtins[]"):], re.M)
     return set(re.findall(r'"(\w+)"', functions)) | set(builtins), set(re.findall(r'"(\w+)"', events))
 

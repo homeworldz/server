@@ -1,3 +1,4 @@
+Base64 (Python base64)
 Halcyon: `state x;` in a function ends the event, then exit and entry
 Halcyon: a cast takes a prefix operator or another cast
 Halcyon: a function, a global and a state may share a name
@@ -19,14 +20,17 @@ changing to the current state acts as return
 comparisons and logic give 1 and 0, && and || without short circuit
 compound assignments, including integer *= float
 decimal literals up to 4294967295 wrap, as in Second Life
+digests match Python hashlib (llMD5String hashes src + ":" + nonce)
 float / 0.0 and integer % 0 raise Math Error (lines 10, 14); the script keeps running
 float casts: six decimals, Infinity, NaN
+float functions: llPow, llSqrt (negative is NaN), llLog (negative is 0.0)
 float to integer truncates; out of range is INT_MIN
 float32 at stores, function boundaries and list insertion
 implicit string conversion is refused, as in Second Life and InWorldz
 integer * wraps exactly (Python: 123456789*1000 -> -1097262584)
 integer + wraps at 2^31
 integer / 0 raises Math Error at its LSL line (5) and ends the event
+integer and rounding functions (Linden Lab's definitions)
 integer division truncates toward zero
 jump backward makes a loop
 jump forward skips code
@@ -35,11 +39,22 @@ key and string convert both ways; key truthiness needs a valid non-null UUID
 list == compares lengths, != gives the length difference
 list to string concatenates each element's cast
 lists have value semantics
+llDeleteSubString, llInsertString, llSubStringIndex
+llDumpList2String, llList2CSV and llCSV2List
 llGetListEntryType keeps every element's type, key included
+llHMAC (Python hmac), including a key longer than the block
+llList2* conversions
 llList2List and llDeleteSubList, with negative and inverted ranges
 llListFindList: types must match, an empty test is found at 0
 llListInsertList, llListReplaceList, llList2ListStrided
+llListSort ascending, descending and strided
+llListStatistics
+llParseString2List, llParseStringKeepNulls, spacers
+llReplaceSubString, llChar, llOrd
+llStringLength and llGetSubString count code points
+llToUpper, llToLower (Unicode), llStringTrim
 recursion, globals with initializers
+rotation library functions
 rotations: v * r turns +X to +Y for 90 degrees about Z; composition, division
 shifts mask the count and keep the sign
 state change runs state_exit of the old state, then state_entry of the new one

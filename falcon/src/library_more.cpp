@@ -1,0 +1,733 @@
+// The second part of the built-in library: strings, encodings, digests, list
+// sorting and statistics, and the maths functions. library.cpp holds the
+// first part and the table both are reached through.
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <limits>
+#include <random>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "digest.h"
+#include "homeworldz/script/library.h"
+#include "library_more.h"
+#include "text.h"
+
+namespace homeworldz::script {
+namespace {
+
+using Args = const std::vector<Value>&;
+
+Value integer(std::int64_t v) { return Value::make_integer(static_cast<std::int32_t>(v)); }
+Value real(double v) { return Value::make_float(v); }
+Value string(std::string v) { return Value::make_string(std::move(v)); }
+Value strings(std::vector<std::string> items) {
+    std::vector<Value> values;
+    values.reserve(items.size());
+    for (auto& item : items) values.push_back(Value::make_string(std::move(item)));
+    return Value::make_list(std::move(values));
+}
+
+// ---------------------------------------------------------------------------
+// Strings. An index counts code points, and a negative one counts from the
+// end, as Linden Lab defines them.
+
+std::string slice(const std::string& s, const std::vector<std::size_t>& offs, long from, long to) {
+    if (from >= to) return {};
+    return s.substr(offs[static_cast<std::size_t>(from)],
+                    offs[static_cast<std::size_t>(to)] - offs[static_cast<std::size_t>(from)]);
+}
+
+Value llStringLength(Args args) { return integer(static_cast<std::int64_t>(text::length(args[0].str))); }
+
+Value llGetSubString(Args args) {
+    const std::string& src = args[0].str;
+    long start = args[1].integer;
+    long end = args[2].integer;
+    const auto offs = text::offsets(src);
+    const long n = static_cast<long>(offs.size()) - 1;
+    if (start < 0) start += n;
+    if (end < 0) end += n;
+    if (start <= end) {
+        if (end < 0 || start >= n) return string({});
+        if (end >= n) end = n - 1;
+        if (start < 0) start = 0;
+        return string(slice(src, offs, start, end + 1));
+    }
+    // An inverted range is everything outside it.
+    if (start < 0 || end >= n) return string(src);
+    if (end < 0) return string(start < n ? slice(src, offs, start, n) : std::string());
+    if (start < n) return string(slice(src, offs, 0, end + 1) + slice(src, offs, start, n));
+    return string(slice(src, offs, 0, end + 1));
+}
+
+Value llDeleteSubString(Args args) {
+    const std::string& src = args[0].str;
+    long start = args[1].integer;
+    long end = args[2].integer;
+    const auto offs = text::offsets(src);
+    const long n = static_cast<long>(offs.size()) - 1;
+    if (start < 0) start += n;
+    if (end < 0) end += n;
+    if (start <= end) {
+        if (end < 0 || start >= n) return string(src);
+        if (start < 0) start = 0;
+        if (end >= n) end = n - 1;
+        return string(slice(src, offs, 0, start) + slice(src, offs, end + 1, n));
+    }
+    // Inverted: the start of the string to `end` and `start` to its end go.
+    if (start < 0 || end >= n) return string({});
+    return string(slice(src, offs, std::max(end + 1, 0L), std::min(start, n)));
+}
+
+Value llInsertString(Args args) {
+    const std::string& dest = args[0].str;
+    long index = args[1].integer;
+    const std::string& src = args[2].str;
+    const auto offs = text::offsets(dest);
+    const long n = static_cast<long>(offs.size()) - 1;
+    if (index < 0) {
+        index += n;
+        if (index < 0) return string(src + dest);
+    }
+    if (index >= n) return string(dest + src);
+    return string(slice(dest, offs, 0, index) + src + slice(dest, offs, index, n));
+}
+
+Value llSubStringIndex(Args args) {
+    const std::string& src = args[0].str;
+    const std::size_t hit = src.find(args[1].str);
+    if (hit == std::string::npos) return integer(-1);
+    return integer(static_cast<std::int64_t>(text::length(std::string_view(src).substr(0, hit))));
+}
+
+Value llToUpper(Args args) { return string(text::upper(args[0].str)); }
+Value llToLower(Args args) { return string(text::lower(args[0].str)); }
+
+// STRING_TRIM_HEAD is 1, STRING_TRIM_TAIL 2, STRING_TRIM both.
+Value llStringTrim(Args args) {
+    const std::int32_t type = args[1].integer;
+    return string(text::trim(args[0].str, (type & 1) != 0, (type & 2) != 0));
+}
+
+// A count of 0 replaces every match; a positive one counts from the left and
+// a negative one from the right.
+Value llReplaceSubString(Args args) {
+    const std::string& src = args[0].str;
+    const std::string& pattern = args[1].str;
+    const std::string& replacement = args[2].str;
+    const long count = args[3].integer;
+    if (pattern.empty()) return string(src);
+    std::vector<std::size_t> hits;
+    if (count >= 0) {
+        std::size_t pos = 0;
+        while (count == 0 || static_cast<long>(hits.size()) < count) {
+            const std::size_t hit = src.find(pattern, pos);
+            if (hit == std::string::npos) break;
+            hits.push_back(hit);
+            pos = hit + pattern.size();
+        }
+    } else {
+        std::size_t end = src.size();
+        while (static_cast<long>(hits.size()) < -count && end >= pattern.size()) {
+            const std::size_t hit = src.rfind(pattern, end - pattern.size());
+            if (hit == std::string::npos) break;
+            hits.push_back(hit);
+            end = hit;
+        }
+        std::reverse(hits.begin(), hits.end());
+    }
+    std::string out;
+    std::size_t pos = 0;
+    for (const std::size_t hit : hits) {
+        out.append(src, pos, hit - pos);
+        out.append(replacement);
+        pos = hit + pattern.size();
+    }
+    out.append(src, pos, std::string::npos);
+    return string(std::move(out));
+}
+
+Value llChar(Args args) {
+    std::string out;
+    if (args[0].integer > 0) text::append(out, static_cast<char32_t>(args[0].integer));
+    return string(std::move(out));
+}
+
+Value llOrd(Args args) {
+    const std::u32string points = text::decode(args[0].str);
+    long index = args[1].integer;
+    const long n = static_cast<long>(points.size());
+    if (index < 0) index += n;
+    if (index < 0 || index >= n) return integer(0);
+    return integer(static_cast<std::int64_t>(points[static_cast<std::size_t>(index)]));
+}
+
+std::vector<std::string> texts_of(const Value& list) {
+    std::vector<std::string> out;
+    for (const Value& item : list.items()) out.push_back(element_string(item));
+    return out;
+}
+
+// The first eight separators and the first eight spacers are used, and an
+// empty one never matches. Where two match at one place the earlier entry
+// wins, separators before spacers.
+Value parse_string(Args args, bool keep_nulls) {
+    const std::string& src = args[0].str;
+    struct Delimiter {
+        std::string text;
+        bool spacer;
+        std::size_t next;
+    };
+    std::vector<Delimiter> delimiters;
+    for (int which = 0; which < 2; ++which) {
+        auto entries = texts_of(args[static_cast<std::size_t>(which) + 1]);
+        if (entries.size() > 8) entries.resize(8);
+        for (auto& entry : entries) {
+            if (!entry.empty()) delimiters.push_back({std::move(entry), which == 1, 0});
+        }
+    }
+    for (auto& delimiter : delimiters) delimiter.next = src.find(delimiter.text);
+    std::vector<std::string> out;
+    std::size_t pos = 0;
+    for (;;) {
+        std::size_t best = std::string::npos;
+        std::size_t best_index = 0;
+        for (std::size_t k = 0; k < delimiters.size(); ++k) {
+            Delimiter& d = delimiters[k];
+            if (d.next != std::string::npos && d.next < pos) d.next = src.find(d.text, pos);
+            if (d.next != std::string::npos && d.next < best) {
+                best = d.next;
+                best_index = k;
+            }
+        }
+        if (best == std::string::npos) break;
+        std::string token = src.substr(pos, best - pos);
+        if (keep_nulls || !token.empty()) out.push_back(std::move(token));
+        if (delimiters[best_index].spacer) out.push_back(delimiters[best_index].text);
+        pos = best + delimiters[best_index].text.size();
+    }
+    std::string rest = src.substr(pos);
+    if (keep_nulls || !rest.empty()) out.push_back(std::move(rest));
+    return strings(std::move(out));
+}
+
+Value llParseString2List(Args args) { return parse_string(args, false); }
+Value llParseStringKeepNulls(Args args) { return parse_string(args, true); }
+
+// A comma inside <...> does not split, and each item loses the spaces round it.
+Value llCSV2List(Args args) {
+    const std::string& src = args[0].str;
+    std::vector<std::string> items;
+    int depth = 0;
+    std::size_t start = 0;
+    for (std::size_t i = 0; i < src.size(); ++i) {
+        const char c = src[i];
+        if (c == '<') {
+            ++depth;
+        } else if (c == '>') {
+            if (depth > 0) --depth;
+        } else if (c == ',' && depth == 0) {
+            items.push_back(text::trim(std::string_view(src).substr(start, i - start), true, true));
+            start = i + 1;
+        }
+    }
+    items.push_back(text::trim(std::string_view(src).substr(start), true, true));
+    return strings(std::move(items));
+}
+
+// Vectors and rotations are written with six decimals here, as floats are.
+Value llList2CSV(Args args) {
+    std::string out;
+    bool first = true;
+    for (const Value& item : args[0].items()) {
+        if (!first) out += ", ";
+        first = false;
+        if (item.type == Type::Vector || item.type == Type::Rotation) {
+            const std::size_t count = item.type == Type::Vector ? 3 : 4;
+            out += '<';
+            for (std::size_t i = 0; i < count; ++i) {
+                if (i != 0) out += ", ";
+                out += float_to_string(static_cast<float>(item.components[i]));
+            }
+            out += '>';
+        } else {
+            out += element_string(item);
+        }
+    }
+    return string(std::move(out));
+}
+
+bool is_alnum(char c) { return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z'); }
+
+// Every byte that is not a letter or a digit becomes %XX.
+Value llEscapeURL(Args args) {
+    static const char digits[] = "0123456789ABCDEF";
+    std::string out;
+    for (const char c : args[0].str) {
+        if (is_alnum(c)) {
+            out.push_back(c);
+        } else {
+            const auto byte = static_cast<unsigned char>(c);
+            out.push_back('%');
+            out.push_back(digits[byte >> 4]);
+            out.push_back(digits[byte & 0x0F]);
+        }
+    }
+    return string(std::move(out));
+}
+
+int hex_value(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+Value llUnescapeURL(Args args) {
+    const std::string& src = args[0].str;
+    std::string out;
+    for (std::size_t i = 0; i < src.size(); ++i) {
+        if (src[i] == '%' && i + 2 < src.size() && hex_value(src[i + 1]) >= 0 && hex_value(src[i + 2]) >= 0) {
+            out.push_back(static_cast<char>(hex_value(src[i + 1]) * 16 + hex_value(src[i + 2])));
+            i += 2;
+        } else {
+            out.push_back(src[i]);
+        }
+    }
+    return string(text::sanitize(out));
+}
+
+// ---------------------------------------------------------------------------
+// Base64 and digests.
+
+Value llStringToBase64(Args args) { return string(digest::base64_encode(args[0].str)); }
+Value llBase64ToString(Args args) { return string(text::sanitize(digest::base64_decode(args[0].str))); }
+
+Value llIntegerToBase64(Args args) {
+    const auto v = static_cast<std::uint32_t>(args[0].integer);
+    const char bytes[4] = {static_cast<char>(v >> 24), static_cast<char>(v >> 16), static_cast<char>(v >> 8),
+                           static_cast<char>(v)};
+    return string(digest::base64_encode(std::string_view(bytes, 4)));
+}
+
+// The first four bytes the text decodes to, most significant first, with
+// zeros for any that are missing. More than eight characters, or one that is
+// not Base64, gives 0.
+Value llBase64ToInteger(Args args) {
+    const std::string& src = args[0].str;
+    if (src.size() > 8) return integer(0);
+    for (const char c : src) {
+        if (!is_alnum(c) && c != '+' && c != '/' && c != '=') return integer(0);
+    }
+    std::string bytes = digest::base64_decode(src);
+    bytes.resize(4, '\0');
+    std::uint32_t number = 0;
+    for (const char c : bytes) number = (number << 8) | static_cast<unsigned char>(c);
+    return Value::make_integer(static_cast<std::int32_t>(number));
+}
+
+std::string xored(std::string a, const std::string& b) {
+    for (std::size_t i = 0; i < a.size(); ++i) a[i] = static_cast<char>(a[i] ^ b[i % b.size()]);
+    return a;
+}
+
+Value llXorBase64(Args args) {
+    const std::string key = digest::base64_decode(args[1].str);
+    if (key.empty()) return string(args[0].str);
+    return string(digest::base64_encode(xored(digest::base64_decode(args[0].str), key)));
+}
+
+// The older function works on strings, so a NUL ends each input and the result.
+Value llXorBase64StringsCorrect(Args args) {
+    if (args[0].str.empty() || args[1].str.empty()) return string(args[0].str);
+    const auto cut = [](std::string s) {
+        const std::size_t nul = s.find('\0');
+        if (nul != std::string::npos) s.resize(nul);
+        return s;
+    };
+    const std::string a = cut(digest::base64_decode(args[0].str));
+    const std::string b = cut(digest::base64_decode(args[1].str));
+    if (b.empty()) return string(args[0].str);
+    return string(digest::base64_encode(cut(xored(a, b))));
+}
+
+Value llMD5String(Args args) {
+    return string(digest::hex(digest::hash(digest::Kind::MD5, args[0].str + ":" + std::to_string(args[1].integer))));
+}
+Value llSHA1String(Args args) { return string(digest::hex(digest::hash(digest::Kind::SHA1, args[0].str))); }
+Value llSHA256String(Args args) { return string(digest::hex(digest::hash(digest::Kind::SHA256, args[0].str))); }
+
+// An algorithm that is not known gives the empty string.
+Value llComputeHash(Args args) {
+    const auto kind = digest::kind_named(args[1].str);
+    return string(kind ? digest::hex(digest::hash(*kind, args[0].str)) : std::string());
+}
+
+Value llHMAC(Args args) {
+    const auto kind = digest::kind_named(args[2].str);
+    return string(kind ? digest::base64_encode(digest::hmac(*kind, args[0].str, args[1].str)) : std::string());
+}
+
+// ---------------------------------------------------------------------------
+// Lists.
+
+const Value* element_at(Args args) {
+    const auto& items = args[0].items();
+    std::int64_t index = args[1].integer;
+    if (index < 0) index += static_cast<std::int64_t>(items.size());
+    if (index < 0 || index >= static_cast<std::int64_t>(items.size())) return nullptr;
+    return &items[static_cast<std::size_t>(index)];
+}
+
+// A string element is read as a vector or rotation, as InWorldz reads it.
+Value llList2Vector(Args args) {
+    const Value* item = element_at(args);
+    if (item != nullptr && item->type == Type::Vector) return *item;
+    if (item != nullptr && item->type == Type::String) return string_to_vector(item->str);
+    return Value::make_vector(0.0, 0.0, 0.0);
+}
+
+Value llList2Rot(Args args) {
+    const Value* item = element_at(args);
+    if (item != nullptr && item->type == Type::Rotation) return *item;
+    if (item != nullptr && item->type == Type::String) return string_to_rotation(item->str);
+    return Value::make_rotation(0.0, 0.0, 0.0, 1.0);
+}
+
+// llListSort's order: only two values of one type are ordered. Vectors go by
+// length, and rotations not at all.
+bool element_less(const Value& a, const Value& b) {
+    if (a.type != b.type) return false;
+    switch (a.type) {
+    case Type::Integer:
+        return a.integer < b.integer;
+    case Type::Float:
+        return a.number() < b.number();
+    case Type::String:
+    case Type::Key:
+        return a.str < b.str;
+    case Type::Vector: {
+        const auto square = [](const Value& v) {
+            return v.components[0] * v.components[0] + v.components[1] * v.components[1] +
+                   v.components[2] * v.components[2];
+        };
+        return square(a) < square(b);
+    }
+    default:
+        return false;
+    }
+}
+
+// A merge sort that keeps equal blocks in order. Written out because the
+// order above is not one std::stable_sort may be given: values of different
+// types are simply left where they are relative to each other.
+template <typename Less>
+void merge_sort(std::vector<std::size_t>& items, Less less) {
+    std::vector<std::size_t> other(items.size());
+    for (std::size_t width = 1; width < items.size(); width *= 2) {
+        for (std::size_t low = 0; low < items.size(); low += 2 * width) {
+            const std::size_t mid = std::min(low + width, items.size());
+            const std::size_t high = std::min(low + 2 * width, items.size());
+            std::size_t a = low, b = mid, k = low;
+            while (a < mid && b < high) other[k++] = less(items[b], items[a]) ? items[b++] : items[a++];
+            while (a < mid) other[k++] = items[a++];
+            while (b < high) other[k++] = items[b++];
+        }
+        items.swap(other);
+    }
+}
+
+Value sorted_blocks(const Value& list, std::int64_t stride, std::int64_t key, bool ascending) {
+    const auto& items = list.items();
+    if (stride < 1) stride = 1;
+    const auto size = static_cast<std::int64_t>(items.size());
+    if (size == 0 || size % stride != 0 || key < 0 || key >= stride) return list;
+    std::vector<std::size_t> blocks(static_cast<std::size_t>(size / stride));
+    for (std::size_t b = 0; b < blocks.size(); ++b) blocks[b] = b * static_cast<std::size_t>(stride);
+    const auto offset = static_cast<std::size_t>(key);
+    merge_sort(blocks, [&](std::size_t x, std::size_t y) {
+        return ascending ? element_less(items[x + offset], items[y + offset])
+                         : element_less(items[y + offset], items[x + offset]);
+    });
+    std::vector<Value> out;
+    out.reserve(items.size());
+    for (const std::size_t first : blocks) {
+        out.insert(out.end(), items.begin() + static_cast<std::ptrdiff_t>(first),
+                   items.begin() + static_cast<std::ptrdiff_t>(first + static_cast<std::size_t>(stride)));
+    }
+    return Value::make_list(std::move(out));
+}
+
+Value llListSort(Args args) { return sorted_blocks(args[0], args[1].integer, 0, args[2].integer != 0); }
+
+Value llListSortStrided(Args args) {
+    std::int64_t stride = args[1].integer < 1 ? 1 : args[1].integer;
+    std::int64_t key = args[2].integer;
+    if (key < 0) key += stride;
+    return sorted_blocks(args[0], stride, key, args[3].integer != 0);
+}
+
+std::mt19937_64& generator() {
+    thread_local std::mt19937_64 engine{std::random_device{}()};
+    return engine;
+}
+
+// Blocks of `stride` are shuffled when the length is a whole number of them;
+// otherwise the list comes back as it was.
+Value llListRandomize(Args args) {
+    const auto& items = args[0].items();
+    const std::size_t stride = args[1].integer < 1 ? 1 : static_cast<std::size_t>(args[1].integer);
+    if (items.empty() || items.size() == stride || items.size() % stride != 0) return args[0];
+    std::vector<std::size_t> order(items.size() / stride);
+    for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+    std::shuffle(order.begin(), order.end(), generator());
+    std::vector<Value> out;
+    out.reserve(items.size());
+    for (const std::size_t block : order) {
+        const auto first = items.begin() + static_cast<std::ptrdiff_t>(block * stride);
+        out.insert(out.end(), first, first + static_cast<std::ptrdiff_t>(stride));
+    }
+    return Value::make_list(std::move(out));
+}
+
+// The integers and floats of the list; anything else in it is passed over.
+Value llListStatistics(Args args) {
+    std::vector<double> numbers;
+    for (const Value& item : args[1].items()) {
+        if (item.type == Type::Integer) numbers.push_back(static_cast<double>(item.integer));
+        if (item.type == Type::Float) numbers.push_back(item.number());
+    }
+    const std::int32_t operation = args[0].integer;
+    const auto count = static_cast<double>(numbers.size());
+    if (operation == 8) return real(count);
+    if (numbers.empty()) return real(0.0);
+    double sum = 0.0, squares = 0.0;
+    double low = numbers[0], high = numbers[0];
+    for (const double v : numbers) {
+        sum += v;
+        squares += v * v;
+        low = std::min(low, v);
+        high = std::max(high, v);
+    }
+    switch (operation) {
+    case 0:
+        return real(high - low);
+    case 1:
+        return real(low);
+    case 2:
+        return real(high);
+    case 3:
+        return real(sum / count);
+    case 4: {
+        std::sort(numbers.begin(), numbers.end());
+        const std::size_t half = numbers.size() / 2;
+        return real(numbers.size() % 2 == 1 ? numbers[half] : (numbers[half - 1] + numbers[half]) / 2);
+    }
+    case 5: {
+        if (numbers.size() < 2) return real(0.0);
+        const double variance = (squares - sum * sum / count) / (count - 1);
+        return real(variance < 0 ? 0.0 : std::sqrt(variance));
+    }
+    case 6:
+        return real(sum);
+    case 7:
+        return real(squares);
+    case 9: {
+        double logs = 0.0;
+        for (const double v : numbers) {
+            if (v <= 0) return real(0.0);
+            logs += std::log(v);
+        }
+        return real(std::exp(logs / count));
+    }
+    case 100: {
+        double inverse = 0.0;
+        for (const double v : numbers) {
+            if (v == 0) return real(0.0);
+            inverse += 1 / v;
+        }
+        return real(count / inverse);
+    }
+    default:
+        return real(0.0);
+    }
+}
+
+bool same_value(const Value& a, const Value& b) {
+    if (a.type != b.type) return false;
+    switch (a.type) {
+    case Type::Integer:
+        return a.integer == b.integer;
+    case Type::Float:
+        return a.number() == b.number();
+    case Type::String:
+    case Type::Key:
+        return a.str == b.str;
+    default:
+        return a.components == b.components;
+    }
+}
+
+bool matches_at(const std::vector<Value>& items, const std::vector<Value>& test, std::size_t at) {
+    if (at + test.size() > items.size()) return false;
+    for (std::size_t i = 0; i < test.size(); ++i) {
+        if (!same_value(items[at + i], test[i])) return false;
+    }
+    return true;
+}
+
+// The place of the `instance`th match, counting from 0, or from the last
+// match backward when it is negative.
+Value llListFindListNext(Args args) {
+    const auto& items = args[0].items();
+    const auto& test = args[1].items();
+    std::vector<std::size_t> found;
+    for (std::size_t at = 0; at + test.size() <= items.size(); ++at) {
+        if (matches_at(items, test, at)) found.push_back(at);
+    }
+    std::int64_t instance = args[2].integer;
+    if (instance < 0) instance += static_cast<std::int64_t>(found.size());
+    if (instance < 0 || instance >= static_cast<std::int64_t>(found.size())) return integer(-1);
+    return integer(static_cast<std::int64_t>(found[static_cast<std::size_t>(instance)]));
+}
+
+// A match is looked for only at every `stride`th place from `start` to `end`.
+Value llListFindStrided(Args args) {
+    const auto& items = args[0].items();
+    const auto& test = args[1].items();
+    const auto size = static_cast<std::int64_t>(items.size());
+    std::int64_t start = args[2].integer;
+    std::int64_t end = args[3].integer;
+    const std::int64_t stride = args[4].integer < 1 ? 1 : args[4].integer;
+    if (start < 0) start += size;
+    if (end < 0) end += size;
+    if (start < 0) start = 0;
+    if (end >= size) end = size - 1;
+    for (std::int64_t at = start; at <= end; at += stride) {
+        if (matches_at(items, test, static_cast<std::size_t>(at))) return integer(at);
+    }
+    return integer(-1);
+}
+
+// ---------------------------------------------------------------------------
+// Maths.
+
+Value llAbs(Args args) {
+    const std::int32_t v = args[0].integer;
+    return Value::make_integer(v == std::numeric_limits<std::int32_t>::min() || v >= 0 ? v : -v);
+}
+Value llFabs(Args args) { return real(std::fabs(args[0].number())); }
+
+// A whole number as an integer, and INT_MIN for one an integer cannot hold.
+Value whole(double v) {
+    if (v >= -2147483648.0 && v <= 2147483647.0) return Value::make_integer(static_cast<std::int32_t>(v));
+    return Value::make_integer(std::numeric_limits<std::int32_t>::min());
+}
+Value llFloor(Args args) { return whole(std::floor(args[0].number())); }
+Value llCeil(Args args) { return whole(std::ceil(args[0].number())); }
+// A half goes up, toward positive infinity.
+Value llRound(Args args) { return whole(std::floor(args[0].number() + 0.5)); }
+
+Value llSin(Args args) { return real(std::sin(args[0].number())); }
+Value llCos(Args args) { return real(std::cos(args[0].number())); }
+Value llTan(Args args) { return real(std::tan(args[0].number())); }
+Value llAsin(Args args) { return real(std::asin(args[0].number())); }
+Value llAcos(Args args) { return real(std::acos(args[0].number())); }
+Value llAtan2(Args args) { return real(std::atan2(args[0].number(), args[1].number())); }
+// The root of a negative number is NaN, and its logarithm 0.
+Value llSqrt(Args args) { return real(std::sqrt(args[0].number())); }
+Value llPow(Args args) { return real(std::pow(args[0].number(), args[1].number())); }
+Value llLog(Args args) { return real(args[0].number() < 0 ? 0.0 : std::log(args[0].number())); }
+Value llLog10(Args args) { return real(args[0].number() < 0 ? 0.0 : std::log10(args[0].number())); }
+
+// The three numbers are read as unsigned and the answer as signed.
+Value llModPow(Args args) {
+    const auto base = static_cast<std::uint64_t>(static_cast<std::uint32_t>(args[0].integer));
+    auto exponent = static_cast<std::uint32_t>(args[1].integer);
+    const auto modulus = static_cast<std::uint64_t>(static_cast<std::uint32_t>(args[2].integer));
+    if (modulus == 0) return integer(0);
+    std::uint64_t result = 1 % modulus;
+    std::uint64_t b = base % modulus;
+    while (exponent != 0) {
+        if ((exponent & 1u) != 0) result = (result * b) % modulus;
+        b = (b * b) % modulus;
+        exponent >>= 1;
+    }
+    return Value::make_integer(static_cast<std::int32_t>(static_cast<std::uint32_t>(result)));
+}
+
+// From 0 up to, and not including, the magnitude; down to it when negative.
+Value llFrand(Args args) {
+    const double magnitude = args[0].number();
+    const double r = std::uniform_real_distribution<double>(0.0, 1.0)(generator()) * magnitude;
+    const Value result = real(r);
+    if (result.number() == magnitude && magnitude != 0.0) return real(0.0);
+    return result;
+}
+
+} // namespace
+
+// Add at the end: compiled bytecode holds these indexes, after library.cpp's.
+const Builtin more_builtins[] = {
+    {"llStringLength", llStringLength},
+    {"llGetSubString", llGetSubString},
+    {"llDeleteSubString", llDeleteSubString},
+    {"llInsertString", llInsertString},
+    {"llSubStringIndex", llSubStringIndex},
+    {"llToUpper", llToUpper},
+    {"llToLower", llToLower},
+    {"llStringTrim", llStringTrim},
+    {"llReplaceSubString", llReplaceSubString},
+    {"llChar", llChar},
+    {"llOrd", llOrd},
+    {"llParseString2List", llParseString2List},
+    {"llParseStringKeepNulls", llParseStringKeepNulls},
+    {"llCSV2List", llCSV2List},
+    {"llList2CSV", llList2CSV},
+    {"llEscapeURL", llEscapeURL},
+    {"llUnescapeURL", llUnescapeURL},
+    {"llStringToBase64", llStringToBase64},
+    {"llBase64ToString", llBase64ToString},
+    {"llIntegerToBase64", llIntegerToBase64},
+    {"llBase64ToInteger", llBase64ToInteger},
+    {"llXorBase64", llXorBase64},
+    {"llXorBase64StringsCorrect", llXorBase64StringsCorrect},
+    {"llMD5String", llMD5String},
+    {"llSHA1String", llSHA1String},
+    {"llSHA256String", llSHA256String},
+    {"llComputeHash", llComputeHash},
+    {"llHMAC", llHMAC},
+    {"llList2Vector", llList2Vector},
+    {"llList2Rot", llList2Rot},
+    {"llListSort", llListSort},
+    {"llListSortStrided", llListSortStrided},
+    {"llListRandomize", llListRandomize},
+    {"llListStatistics", llListStatistics},
+    {"llListFindListNext", llListFindListNext},
+    {"llListFindStrided", llListFindStrided},
+    {"llAbs", llAbs},
+    {"llFabs", llFabs},
+    {"llFloor", llFloor},
+    {"llCeil", llCeil},
+    {"llRound", llRound},
+    {"llSin", llSin},
+    {"llCos", llCos},
+    {"llTan", llTan},
+    {"llAsin", llAsin},
+    {"llAcos", llAcos},
+    {"llAtan2", llAtan2},
+    {"llSqrt", llSqrt},
+    {"llPow", llPow},
+    {"llLog", llLog},
+    {"llLog10", llLog10},
+    {"llModPow", llModPow},
+    {"llFrand", llFrand},
+};
+
+const std::size_t more_builtin_count = sizeof(more_builtins) / sizeof(more_builtins[0]);
+
+} // namespace homeworldz::script

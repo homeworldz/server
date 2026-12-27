@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 46 |
+| Functions Falcon runs today | 99 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -50,8 +50,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 
 | Function | Area | Halcyon | Falcon |
 |---|---|---|---|
-| `integer llAbs(integer val)` | lang | 769 |  |
-| `float llAcos(float val)` | lang | 6264 |  |
+| `integer llAbs(integer val)` | lang | 769 | yes |
+| `float llAcos(float val)` | lang | 6264 | yes |
 | `void llAddToLandBanList(key avatar, float hours)` | land | 13513 |  |
 | `void llAddToLandPassList(key avatar, float hours)` | land | 8720 |  |
 | `void llAdjustDamage(integer number, float new_damage)` | combat | none |  |
@@ -61,21 +61,21 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llAngleBetween(rotation start_rot, rotation end_rot)` | lang | 6274 | yes |
 | `void llApplyImpulse(vector momentum, integer is_local)` | motion | 2596 |  |
 | `void llApplyRotationalImpulse(vector force, integer is_local)` | motion | 2608 |  |
-| `float llAsin(float val)` | lang | 6269 |  |
-| `float llAtan2(float y, float x)` | lang | 751 |  |
+| `float llAsin(float val)` | lang | 6269 | yes |
+| `float llAtan2(float y, float x)` | lang | 751 | yes |
 | `void llAttachToAvatar(integer attach_point)` | avatar | 3768 |  |
 | `void llAttachToAvatarTemp(integer attach_point)` | avatar | 3773 |  |
 | `key llAvatarOnLinkSitTarget(integer link)` | avatar | 8705 | yes |
 | `key llAvatarOnSitTarget()` | avatar | 8701 | yes |
 | `rotation llAxes2Rot(vector fwd, vector left, vector up)` | lang | 939 | yes |
 | `rotation llAxisAngle2Rot(vector axis, float angle)` | lang | 6190 | yes |
-| `integer llBase64ToInteger(string str)` | lang | 12290 |  |
-| `string llBase64ToString(string str)` | lang | 10565 |  |
+| `integer llBase64ToInteger(string str)` | lang | 12290 | yes |
+| `string llBase64ToString(string str)` | lang | 10565 | yes |
 | `void llBreakAllLinks()` | link | 4889 |  |
 | `void llBreakLink(integer link)` | link | 4807 |  |
 | `list llCastRay(vector start_pos, vector end_pos, list options)` | sensor | 16960 |  |
-| `integer llCeil(float val)` | lang | 816 |  |
-| `string llChar(integer val)` | lang | none |  |
+| `integer llCeil(float val)` | lang | 816 | yes |
+| `string llChar(integer val)` | lang | none | yes |
 | `void llClearCameraParams()` | avatar | 13640 |  |
 | `void llClearExperience(key agentid, key experienceid)` | experience | none |  |
 | `void llClearExperiencePermissions(key agentid)` | experience | none |  |
@@ -86,18 +86,18 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llCollisionFilter(string name, key id, integer accept)` | motion | 3578 |  |
 | `void llCollisionSound(string impact_sound, float impact_volume)` | sound | 5812 |  |
 | `void llCollisionSprite(string impact_sprite)` | motion | 5833 (stub) |  |
-| `string llComputeHash(string message, string algorithm)` | lang | none |  |
-| `float llCos(float theta)` | lang | 739 |  |
+| `string llComputeHash(string message, string algorithm)` | lang | none | yes |
+| `float llCos(float theta)` | lang | 739 | yes |
 | `void llCreateCharacter(list options)` | pathfinding | none |  |
 | `key llCreateKeyValue(string k, string v)` | experience | none |  |
 | `void llCreateLink(key target, integer parent)` | link | 4734 |  |
-| `list llCSV2List(string src)` | lang | 6681 |  |
+| `list llCSV2List(string src)` | lang | 6681 | yes |
 | `void llDamage(key target, float damage, integer damage_type)` | combat | none |  |
 | `key llDataSizeKeyValue()` | experience | none |  |
 | `void llDeleteCharacter()` | pathfinding | none |  |
 | `key llDeleteKeyValue(string k)` | experience | none |  |
 | `list llDeleteSubList(list src, integer start_index, integer end_index)` | lang | 6607 | yes |
-| `string llDeleteSubString(string src, integer start_index, integer end_index)` | lang | 2854 |  |
+| `string llDeleteSubString(string src, integer start_index, integer end_index)` | lang | 2854 | yes |
 | `integer llDerezObject(key id, integer flags)` | inventory | none |  |
 | `void llDetachFromAvatar()` | avatar | 3832 |  |
 | `list llDetectedDamage(integer number)` | combat | none |  |
@@ -124,17 +124,17 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer llEdgeOfWorld(vector pos, vector dir)` | land | 6991 |  |
 | `void llEjectFromLand(key avatar)` | land | 7348 |  |
 | `void llEmail(string address, string subject, string msg)` | net | 3942 |  |
-| `string llEscapeURL(string url)` | net | 13459 |  |
+| `string llEscapeURL(string url)` | net | 13459 | yes |
 | `rotation llEuler2Rot(vector vec)` | lang | 918 | yes |
 | `void llEvade(key target, list options)` | pathfinding | none |  |
 | `void llExecCharacterCmd(integer command, list options)` | pathfinding | none |  |
-| `float llFabs(float val)` | lang | 779 |  |
+| `float llFabs(float val)` | lang | 779 | yes |
 | `key llFindNotecardTextCount(string name, string pattern, list options)` | inventory | none |  |
 | `list llFindNotecardTextSync(string name, string pattern, integer start, integer count, list options)` | inventory | none |  |
 | `void llFleeFrom(vector position, float distance, list options)` | pathfinding | none |  |
-| `integer llFloor(float val)` | lang | 810 |  |
+| `integer llFloor(float val)` | lang | 810 | yes |
 | `void llForceMouselook(integer mouselook)` | avatar | 12821 |  |
-| `float llFrand(float mag)` | script | 805 |  |
+| `float llFrand(float mag)` | script | 805 | yes |
 | `key llGenerateKey()` | script | 15005 |  |
 | `vector llGetAccel()` | motion | 2641 |  |
 | `integer llGetAgentInfo(key id)` | avatar | 7130 |  |
@@ -262,7 +262,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string llGetStartString()` | lang | none |  |
 | `list llGetStaticPath(vector start_pos, vector end_pos, float radius, list params)` | pathfinding | none |  |
 | `integer llGetStatus(integer status)` | motion | 1615 |  |
-| `string llGetSubString(string src, integer start_index, integer end_index)` | lang | 2761 |  |
+| `string llGetSubString(string src, integer start_index, integer end_index)` | lang | 2761 | yes |
 | `vector llGetSunDirection()` | environment | 6391 |  |
 | `rotation llGetSunRotation()` | environment | none |  |
 | `string llGetTexture(integer face)` | prim | 2319 |  |
@@ -290,12 +290,12 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llGroundRepel(float height, integer water, float tau)` | motion | 8405 |  |
 | `vector llGroundSlope(vector offset)` | motion | 8011 |  |
 | `integer llHash(string val)` | lang | none |  |
-| `string llHMAC(string private_key, string msg, string algorithm)` | lang | none |  |
+| `string llHMAC(string private_key, string msg, string algorithm)` | lang | none | yes |
 | `key llHTTPRequest(string url, list parameters, string body)` | net | 13747 |  |
 | `void llHTTPResponse(key request_id, integer status, string body)` | net | 13918 |  |
-| `string llInsertString(string dst, integer index, string src)` | lang | 2934 |  |
+| `string llInsertString(string dst, integer index, string src)` | lang | 2934 | yes |
 | `void llInstantMessage(key agent, string msg)` | chat | 3926 |  |
-| `string llIntegerToBase64(integer number)` | lang | 12230 |  |
+| `string llIntegerToBase64(integer number)` | lang | 12230 | yes |
 | `integer llIsFriend(key agent_id)` | avatar | none |  |
 | `integer llIsLinkGLTFMaterial(integer link, integer face)` | prim | none |  |
 | `list llJson2List(string src)` | lang | 15291 |  |
@@ -326,7 +326,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llLinkSetSoundRadius(integer link, float radius)` | sound | none |  |
 | `void llLinkSitTarget(integer link, vector offset, rotation rot)` | avatar | 8652 | yes |
 | `void llLinkStopSound(integer link)` | sound | none |  |
-| `string llList2CSV(list src)` | lang | 6655 |  |
+| `string llList2CSV(list src)` | lang | 6655 | yes |
 | `float llList2Float(list src, integer index)` | lang | 6543 | yes |
 | `integer llList2Integer(list src, integer index)` | lang | 6533 | yes |
 | `string llList2Json(string type, list values)` | lang | 15425 |  |
@@ -334,24 +334,24 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llList2List(list src, integer start_index, integer end_index)` | lang | 6602 | yes |
 | `list llList2ListSlice(list src, integer start_index, integer end_index, integer stride, integer slice_index)` | lang | none |  |
 | `list llList2ListStrided(list src, integer start_index, integer end_index, integer stride)` | lang | 6802 | yes |
-| `rotation llList2Rot(list src, integer index)` | lang | 6592 |  |
+| `rotation llList2Rot(list src, integer index)` | lang | 6592 | yes |
 | `string llList2String(list src, integer index)` | lang | 6553 | yes |
-| `vector llList2Vector(list src, integer index)` | lang | 6582 |  |
+| `vector llList2Vector(list src, integer index)` | lang | 6582 | yes |
 | `integer llListen(integer channel, string name, key id, string msg)` | chat | 1110 |  |
 | `void llListenControl(integer handle, integer active)` | chat | 1120 |  |
 | `void llListenRemove(integer handle)` | chat | 1127 |  |
 | `integer llListFindList(list src, list test)` | lang | 6934 | yes |
-| `integer llListFindListNext(list src, list test, integer instance)` | lang | none |  |
-| `integer llListFindStrided(list src, list test, integer start_index, integer end_index, integer stride)` | lang | none |  |
+| `integer llListFindListNext(list src, list test, integer instance)` | lang | none | yes |
+| `integer llListFindStrided(list src, list test, integer start_index, integer end_index, integer stride)` | lang | none | yes |
 | `list llListInsertList(list dest, list src, integer start)` | lang | 6888 | yes |
-| `list llListRandomize(list src, integer stride)` | lang | 6736 |  |
+| `list llListRandomize(list src, integer stride)` | lang | 6736 | yes |
 | `list llListReplaceList(list dest, list src, integer start_index, integer end_index)` | lang | 12907 | yes |
-| `list llListSort(list src, integer stride, integer ascending)` | lang | 6512 |  |
-| `list llListSortStrided(list src, integer stride, integer stride_index, integer ascending)` | lang | none |  |
-| `float llListStatistics(integer operation, list src)` | lang | 13673 |  |
+| `list llListSort(list src, integer stride, integer ascending)` | lang | 6512 | yes |
+| `list llListSortStrided(list src, integer stride, integer stride_index, integer ascending)` | lang | none | yes |
+| `float llListStatistics(integer operation, list src)` | lang | 13673 | yes |
 | `void llLoadURL(key avatar, string message, string url)` | net | 12977 |  |
-| `float llLog(float val)` | lang | 10594 |  |
-| `float llLog10(float val)` | lang | 10589 |  |
+| `float llLog(float val)` | lang | 10594 | yes |
+| `float llLog10(float val)` | lang | 10589 | yes |
 | `void llLookAt(vector target, float strength, float damping)` | motion | 3441 |  |
 | `void llLoopSound(string sound, float volume)` | sound | 2718 |  |
 | `void llLoopSoundMaster(string sound, float volume)` | sound | 2733 (stub) |  |
@@ -363,24 +363,24 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer llManageEstateAccess(integer action, key avatar)` | land | 15168 |  |
 | `void llMapBeacon(string region_name, vector pos, list options)` | avatar | none |  |
 | `void llMapDestination(string simname, vector pos, vector look_at)` | chat | 13483 |  |
-| `string llMD5String(string src, integer nonce)` | lang | 9043 |  |
+| `string llMD5String(string src, integer nonce)` | lang | 9043 | yes |
 | `void llMessageLinked(integer link, integer num, string str, key id)` | link | 5862 |  |
 | `void llMinEventDelay(float delay)` | script | 4036 |  |
 | `void llModifyLand(integer action, integer brush)` | land | 5794 |  |
-| `integer llModPow(integer base, integer exponent, integer modulus)` | lang | 13294 |  |
+| `integer llModPow(integer base, integer exponent, integer modulus)` | lang | 13294 | yes |
 | `void llMoveToTarget(vector target, float tau)` | motion | 2578 |  |
 | `key llName2Key(string name)` | avatar | none |  |
 | `void llNavigateTo(vector pos, list options)` | pathfinding | none |  |
 | `void llOffsetTexture(float u, float v, integer face)` | prim | 2213 |  |
 | `integer llOpenFloater(string floater_name, string url, list params)` | avatar | none |  |
 | `void llOpenRemoteDataChannel()` | net | 9000 |  |
-| `integer llOrd(string val, integer index)` | lang | none |  |
+| `integer llOrd(string val, integer index)` | lang | none | yes |
 | `integer llOverMyLand(key id)` | land | 7862 |  |
 | `void llOwnerSay(string msg)` | chat | 12727 | yes |
 | `void llParcelMediaCommandList(list commandList)` | land | 12989 |  |
 | `list llParcelMediaQuery(list query)` | land | 13241 |  |
-| `list llParseString2List(string src, list separators, list spacers)` | lang | 7777 |  |
-| `list llParseStringKeepNulls(string src, list separators, list spacers)` | lang | 12424 |  |
+| `list llParseString2List(string src, list separators, list spacers)` | lang | 7777 | yes |
+| `list llParseStringKeepNulls(string src, list separators, list spacers)` | lang | 12424 | yes |
 | `void llParticleSystem(list rules)` | prim | 8391 |  |
 | `void llPassCollisions(integer pass)` | motion | 6059 |  |
 | `void llPassTouches(integer pass)` | prim | 5528 |  |
@@ -388,7 +388,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llPlaySound(string sound, float volume)` | sound | 2713 |  |
 | `void llPlaySoundSlave(string sound, float volume)` | sound | 2743 (stub) |  |
 | `void llPointAt(vector pos)` | avatar | 4329 (stub) |  |
-| `float llPow(float base, float exponent)` | lang | 763 |  |
+| `float llPow(float base, float exponent)` | lang | 763 | yes |
 | `void llPreloadSound(string sound)` | sound | 2707 |  |
 | `void llPursue(key target, list options)` | pathfinding | none |  |
 | `void llPushObject(key target, vector impulse, vector ang_impulse, integer is_local)` | motion | 5902 |  |
@@ -409,7 +409,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llRemoveVehicleFlags(integer flags)` | motion | 8641 |  |
 | `integer llReplaceAgentEnvironment(key agent_id, float transition, string environment)` | environment | none |  |
 | `integer llReplaceEnvironment(vector position, string environment, integer track_no, integer day_length, integer day_offset)` | environment | none |  |
-| `string llReplaceSubString(string src, string pattern, string replacement_pattern, integer count)` | lang | none |  |
+| `string llReplaceSubString(string src, string pattern, string replacement_pattern, integer count)` | lang | none | yes |
 | `key llRequestAgentData(key id, integer data)` | avatar | 5635 |  |
 | `key llRequestDisplayName(key id)` | avatar | 14848 |  |
 | `void llRequestExperiencePermissions(key agent, string name)` | experience | none |  |
@@ -442,7 +442,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llRotLookAt(rotation target_direction, float strength, float damping)` | motion | 4059 |  |
 | `integer llRotTarget(rotation rot, float error)` | motion | 2568 |  |
 | `void llRotTargetRemove(integer handle)` | motion | 2573 |  |
-| `integer llRound(float val)` | lang | 823 |  |
+| `integer llRound(float val)` | lang | 823 | yes |
 | `integer llSameGroup(key uuid)` | prim | 7948 |  |
 | `void llSay(integer channel, string msg)` | chat | 1059 | yes |
 | `integer llScaleByFactor(float scaling_factor)` | prim | none |  |
@@ -520,17 +520,17 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llSetVehicleType(integer type)` | motion | 8541 |  |
 | `void llSetVehicleVectorParam(integer param, vector vec)` | motion | 8589 |  |
 | `void llSetVelocity(vector velocity, integer is_local)` | motion | 15069 |  |
-| `string llSHA1String(string src)` | lang | 9048 |  |
-| `string llSHA256String(string src)` | lang | none |  |
+| `string llSHA1String(string src)` | lang | 9048 | yes |
+| `string llSHA256String(string src)` | lang | none | yes |
 | `void llShout(integer channel, string msg)` | chat | 1064 |  |
 | `string llSignRSA(string private_key, string msg, string algorithm)` | lang | none |  |
-| `float llSin(float theta)` | lang | 733 |  |
+| `float llSin(float theta)` | lang | 733 | yes |
 | `integer llSitOnLink(key agent_id, integer link)` | avatar | none |  |
 | `void llSitTarget(vector offset, rotation rot)` | avatar | 8665 | yes |
 | `void llSleep(float sec)` | script | 3571 | yes |
 | `void llSound(string sound, float volume, integer queue, integer loop)` | sound | 2748 |  |
 | `void llSoundPreload(string sound)` | sound | 4054 |  |
-| `float llSqrt(float val)` | lang | 757 |  |
+| `float llSqrt(float val)` | lang | 757 | yes |
 | `vector llsRGB2Linear(vector color)` | lang | none |  |
 | `void llStartAnimation(string anim)` | avatar | 4135 | yes |
 | `void llStartObjectAnimation(string anim)` | avatar | none |  |
@@ -541,13 +541,13 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llStopObjectAnimation(string anim)` | avatar | none |  |
 | `void llStopPointAt()` | avatar | 4335 |  |
 | `void llStopSound()` | sound | 2723 |  |
-| `integer llStringLength(string str)` | lang | 4076 |  |
-| `string llStringToBase64(string str)` | lang | 10549 |  |
-| `string llStringTrim(string src, integer type)` | lang | 14109 |  |
-| `integer llSubStringIndex(string source, string pattern)` | lang | 6469 |  |
+| `integer llStringLength(string str)` | lang | 4076 | yes |
+| `string llStringToBase64(string str)` | lang | 10549 | yes |
+| `string llStringTrim(string src, integer type)` | lang | 14109 | yes |
+| `integer llSubStringIndex(string source, string pattern)` | lang | 6469 | yes |
 | `void llTakeCamera(key avatar)` | avatar | 3864 (stub) |  |
 | `void llTakeControls(integer controls, integer accept, integer pass_on)` | avatar | 3736 |  |
-| `float llTan(float theta)` | lang | 745 |  |
+| `float llTan(float theta)` | lang | 745 | yes |
 | `integer llTarget(vector position, float range)` | motion | 2558 |  |
 | `void llTargetedEmail(integer target, string subject, string msg)` | net | none |  |
 | `void llTargetOmega(vector axis, float spinrate, float gain)` | motion | 4364 |  |
@@ -556,13 +556,13 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llTeleportAgentGlobalCoords(key agent, vector global_coordinates, vector region_coordinates, vector look_at)` | avatar | none |  |
 | `void llTeleportAgentHome(key avatar)` | avatar | 5747 |  |
 | `void llTextBox(key agent, string msg, integer channel)` | chat | 5773 |  |
-| `string llToLower(string src)` | lang | 2973 |  |
-| `string llToUpper(string src)` | lang | 2968 |  |
+| `string llToLower(string src)` | lang | 2973 | yes |
+| `string llToUpper(string src)` | lang | 2968 | yes |
 | `key llTransferLindenDollars(key destination, integer amount)` | money | 3091 |  |
 | `integer llTransferOwnership(key agent, integer flags, list options)` | inventory | none |  |
 | `void llTriggerSound(string sound, float volume)` | sound | 2728 |  |
 | `void llTriggerSoundLimited(string sound, float volume, vector top_north_east, vector bottom_south_west)` | sound | 7341 (stub) |  |
-| `string llUnescapeURL(string url)` | net | 13471 |  |
+| `string llUnescapeURL(string url)` | net | 13471 | yes |
 | `void llUnSit(key id)` | avatar | 7957 | yes |
 | `void llUpdateCharacter(list options)` | pathfinding | none |  |
 | `key llUpdateKeyValue(string k, string v, integer checked, string original_value)` | experience | none |  |
@@ -576,9 +576,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llWhisper(integer channel, string msg)` | chat | 1054 |  |
 | `vector llWind(vector offset)` | environment | 1426 |  |
 | `vector llWorldPosToHUD(vector world_pos)` | avatar | none |  |
-| `string llXorBase64(string str1, string str2)` | lang | none |  |
+| `string llXorBase64(string str1, string str2)` | lang | none | yes |
 | `string llXorBase64Strings(string str1, string str2)` | lang | 10577 (stub) |  |
-| `string llXorBase64StringsCorrect(string str1, string str2)` | lang | 13728 |  |
+| `string llXorBase64StringsCorrect(string str1, string str2)` | lang | 13728 | yes |
 | `void botAddTag(key botID, string tag)` | npc | 18191 |  |
 | `void botChangeOutfit(key botID, string outfitName)` | npc | 17464 |  |
 | `void botChangeOwner(key botID, key newOwnerID)` | npc | 17302 |  |

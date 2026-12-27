@@ -7,6 +7,8 @@
 #include <limits>
 #include <utility>
 
+#include "library_more.h"
+
 namespace homeworldz::script {
 namespace {
 
@@ -394,7 +396,8 @@ Value llAngleBetween(const std::vector<Value>& args) {
     return number(0.0);
 }
 
-// Add at the end: compiled bytecode holds these indexes.
+// Closed: compiled bytecode holds these indexes, and library_more.cpp's
+// table follows this one. New built-ins go at the end of that table.
 constexpr Builtin builtins[] = {
     {"llGetListLength", llGetListLength},
     {"llList2Integer", llList2Integer},
@@ -431,12 +434,18 @@ int find_builtin(std::string_view name) {
     for (std::size_t i = 0; i < std::size(builtins); ++i) {
         if (name == builtins[i].name) return static_cast<int>(i);
     }
+    for (std::size_t i = 0; i < more_builtin_count; ++i) {
+        if (name == more_builtins[i].name) return static_cast<int>(std::size(builtins) + i);
+    }
     return -1;
 }
 
 const Builtin* builtin_at(std::int32_t index) {
-    if (index < 0 || static_cast<std::size_t>(index) >= std::size(builtins)) return nullptr;
-    return &builtins[index];
+    if (index < 0) return nullptr;
+    const auto at = static_cast<std::size_t>(index);
+    if (at < std::size(builtins)) return &builtins[at];
+    if (at - std::size(builtins) < more_builtin_count) return &more_builtins[at - std::size(builtins)];
+    return nullptr;
 }
 
 std::string float_to_string(float value) { return fixed(static_cast<double>(value), 6); }
