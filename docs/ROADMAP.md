@@ -37,7 +37,7 @@ client.
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
 | 9. Modernized Communications Transport | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="70" aria-label="Phase 9 progress: 70%">70%</progress> | 70% |
-| 10. Modern Client Support | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="10" aria-label="Phase 10 progress: 10%">10%</progress> | 10% |
+| 10. Modern Client Support | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="12" aria-label="Phase 10 progress: 12%">12%</progress> | 12% |
 | 11. Economy and Marketplace | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="0" aria-label="Phase 11 progress: 0%">0%</progress> | 0% |
 
 ## Phase 1: Functional Single-region World
@@ -424,6 +424,7 @@ The server side of what the first-party client can do that a legacy viewer canno
 - [x] Publish the region's water to session clients.
 - [x] Keep terrain sample alignment within each sample's quantization step.
 - [x] Serve the browser client from the account site's own origin.
+- [x] Send script output to session clients: hover text, dialogs, messages, sounds, particles, and permission requests.
 - [ ] Serve appearance to session clients.
 - [ ] Store modern asset formats at rest.
 - [ ] Mesh prims server-side.

@@ -3906,6 +3906,21 @@ int main(int argc, char* argv[]) {
                 const auto dz = target.z - origin.z;
                 if (dx * dx + dy * dy + dz * dz > message.range * message.range) continue;
             }
+            if (recipient.transport == AvatarTransport::session) {
+                // Public chat reached every session above; what is meant for
+                // one person is sent to that person's alone.
+                if (session_server && (message.owner_only || !message.target.empty()))
+                    session_server->send_to(recipient.session_id,
+                        homeworldz::session::encode_envelope("chat", {},
+                            "{\"from\":" + homeworldz::session::json_string(chat.from_name) +
+                            ",\"fromId\":" + homeworldz::session::json_string(message.identity.object_id) +
+                            ",\"ownerId\":" + homeworldz::session::json_string(message.identity.owner_id) +
+                            ",\"kind\":" + (message.owner_only ? "\"owner\"" : "\"direct\"") +
+                            ",\"position\":[" + std::to_string(origin.x) + "," + std::to_string(origin.y) +
+                            "," + std::to_string(origin.z) + "]" +
+                            ",\"message\":" + homeworldz::session::json_string(message.text) + "}"));
+                continue;
+            }
             if (const auto outgoing = circuits.send(recipient_endpoint,
                     chat_payload_for(chat, chat_payloads, recipient_endpoint), true, sent_at))
                 static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
@@ -4057,6 +4072,20 @@ int main(int argc, char* argv[]) {
                 session_server->send_to(participant.session_id, envelope, droppable);
         }
     };
+    // One person's Homeworldz client, wherever they are embodied here. False
+    // when they have none, so a caller can tell whether anyone was told.
+    const auto tell_session_user = [&](const std::string& user_id, const std::string& envelope) {
+        bool told = false;
+        if (!session_server) return told;
+        for (const auto& [key, participant] : avatars) {
+            static_cast<void>(key);
+            if (participant.transport != AvatarTransport::session || participant.user_id != user_id)
+                continue;
+            session_server->send_to(participant.session_id, envelope);
+            told = true;
+        }
+        return told;
+    };
     // An entity with no object id is not a rezzed object — an avatar's own
     // scene entity is the common case, and it persists after its owner
     // leaves. The viewer path filters these out inside
@@ -4065,6 +4094,15 @@ int main(int argc, char* argv[]) {
     // stale, possibly out-of-bounds, last position).
     const auto session_object_visible = [](const homeworldz::scene::Entity& entity) {
         return !entity.object_id.empty() && !entity.owner_id.empty();
+    };
+    const auto session_hex = [](const std::vector<std::byte>& bytes) {
+        std::string written;
+        for (const auto byte : bytes) {
+            constexpr char digits[] = "0123456789abcdef";
+            written += digits[static_cast<unsigned>(byte) >> 4];
+            written += digits[static_cast<unsigned>(byte) & 0x0F];
+        }
+        return written;
     };
     const auto session_object_envelope = [&](const homeworldz::scene::Entity& entity) {
         return homeworldz::session::encode_envelope("object", {},
@@ -4090,6 +4128,25 @@ int main(int argc, char* argv[]) {
                     homeworldz::session::json_string(entity.sculpt_id) +
                     ",\"kind\":" + homeworldz::session::json_string(
                         entity.sculpt_type == 5 ? "mesh" : "sculptMap") + "}") +
+            // What a script has set going, each absent until one has. A
+            // change to any of them sends the whole object again, so a field
+            // gone from a later message has been turned off.
+            (entity.hover_text.empty() ? std::string{} :
+                ",\"text\":{\"value\":" + homeworldz::session::json_string(entity.hover_text) +
+                    ",\"color\":[" + std::to_string(entity.hover_color[0] / 255.0) + "," +
+                    std::to_string(entity.hover_color[1] / 255.0) + "," +
+                    std::to_string(entity.hover_color[2] / 255.0) + "," +
+                    std::to_string(entity.hover_color[3] / 255.0) + "]}") +
+            (entity.omega.x == 0.0 && entity.omega.y == 0.0 && entity.omega.z == 0.0 ? std::string{} :
+                ",\"spin\":" + session_vec3(entity.omega.x, entity.omega.y, entity.omega.z)) +
+            (entity.sound_id.empty() ? std::string{} :
+                ",\"sound\":{\"assetId\":" + homeworldz::session::json_string(entity.sound_id) +
+                    ",\"gain\":" + std::to_string(entity.sound_gain) +
+                    ",\"radius\":" + std::to_string(entity.sound_radius) + "}") +
+            (entity.particle_system.empty() ? std::string{} :
+                ",\"particles\":\"" + session_hex(entity.particle_system) + "\"") +
+            (entity.texture_animation.empty() ? std::string{} :
+                ",\"textureAnimation\":\"" + session_hex(entity.texture_animation) + "\"") +
             "}");
     };
     // Every animation active on this avatar, as formatted ids. The decision about
@@ -6034,6 +6091,22 @@ int main(int argc, char* argv[]) {
         configured_value("region.script_http_require_post_quantum", "false") == "true");
     std::unique_ptr<homeworldz::region::ScriptHttp> script_http;
     std::unordered_map<std::string, std::deque<std::chrono::steady_clock::time_point>> script_http_recent;
+    // What an avatar answered a script's request for permissions with, from
+    // a viewer or a Homeworldz client: only what was asked of that avatar is
+    // granted, and a refusal grants nothing.
+    const auto answer_script_permission = [&](const std::string& agent_id, const std::string& object_id,
+                                              const std::string& item_id, std::int32_t questions) {
+        const auto pending = script_permission_requests.find(object_id + '|' + item_id);
+        if (pending == script_permission_requests.end() || pending->second.agent_id != agent_id) return;
+        const auto granted = (questions & pending->second.asked) | pending->second.unasked;
+        if (granted != 0) script_permissions[pending->first] = {pending->second.agent_id, granted};
+        script_permission_requests.erase(pending);
+        const bool queued = falcon.dispatch_to_script(
+            object_id, item_id, "run_time_permissions", {homeworldz::script::Value::make_integer(granted)});
+        std::cout << "{\"level\":\"info\",\"message\":\"script permission answered\","
+                     "\"mask\":" << granted << ",\"eventQueued\":" << (queued ? "true" : "false")
+                  << "}" << std::endl;
+    };
     // Collision events. Each physics step adds what it found touching; once
     // the tick's steps are done the pairs are followed and their scripts told.
     homeworldz::region::CollisionTracker collision_tracker;
@@ -6439,6 +6512,22 @@ int main(int argc, char* argv[]) {
                 owner_first = owner->name.substr(0, space);
                 if (space != std::string::npos) owner_last = owner->name.substr(space + 1);
             }
+            {
+                // The Homeworldz client is asked the same thing. Its answer
+                // is a say on the channel, which is what a button is.
+                std::string labels;
+                if (!text_box)
+                    for (const auto& label : buttons)
+                        labels += (labels.empty() ? "" : ",") + homeworldz::session::json_string(label);
+                tell_session_user(args[0].str, homeworldz::session::encode_envelope("dialog", {},
+                    "{\"objectId\":" + homeworldz::session::json_string(prim->object_id) +
+                    ",\"objectName\":" + homeworldz::session::json_string(
+                        prim->name.empty() ? "Object" : prim->name) +
+                    ",\"ownerId\":" + homeworldz::session::json_string(prim->owner_id) +
+                    ",\"message\":" + homeworldz::session::json_string(message) +
+                    ",\"channel\":" + std::to_string(args[text_box ? 2 : 3].integer) +
+                    (text_box ? std::string(",\"textBox\":true") : ",\"buttons\":[" + labels + "]") + "}"));
+            }
             const auto payload = homeworldz::viewer::encode_script_dialog(
                 *object_uuid, owner_first, owner_last, prim->name.empty() ? "Object" : prim->name,
                 message, args[text_box ? 2 : 3].integer, buttons, *owner_uuid);
@@ -6490,7 +6579,15 @@ int main(int argc, char* argv[]) {
                     if (live.user_id != prim->owner_id) continue;
                     if (const auto* owner = scene.find(live.entity_id)) owner_name = owner->name;
                 }
-                bool put = false;
+                bool put = tell_session_user(args[0].str,
+                    homeworldz::session::encode_envelope("permissionRequest", {},
+                        "{\"objectId\":" + homeworldz::session::json_string(caller.object_id) +
+                        ",\"itemId\":" + homeworldz::session::json_string(caller.inventory_item_id) +
+                        ",\"objectName\":" + homeworldz::session::json_string(
+                            prim->name.empty() ? "Object" : prim->name) +
+                        ",\"ownerId\":" + homeworldz::session::json_string(prim->owner_id) +
+                        ",\"ownerName\":" + homeworldz::session::json_string(owner_name) +
+                        ",\"permissions\":" + std::to_string(asked) + "}"));
                 if (task && item) {
                     const auto question = homeworldz::viewer::encode_script_question(
                         *task, *item, prim->name.empty() ? "Object" : prim->name, owner_name, asked);
@@ -7209,6 +7306,18 @@ int main(int argc, char* argv[]) {
                     static_cast<void>(send_udp(viewer_server, route, *outgoing));
             }
         };
+        // A sound played once, for the Homeworldz clients embodied here: one
+        // that follows the object, or one left where it was played.
+        const auto tell_sessions_of_sound = [&](const homeworldz::scene::Entity& source,
+                                                const homeworldz::viewer::Uuid& sound, double volume,
+                                                const homeworldz::scene::Vector3& spot, bool attached) {
+            deliver_to_embodied(homeworldz::session::encode_envelope("sound", {},
+                "{\"objectId\":" + homeworldz::session::json_string(source.object_id) +
+                ",\"assetId\":" + homeworldz::session::json_string(homeworldz::viewer::format_uuid(sound)) +
+                ",\"gain\":" + std::to_string(volume) +
+                ",\"position\":" + session_vec3(spot.x, spot.y, spot.z) +
+                (attached ? ",\"attached\":true" : "") + "}"));
+        };
         const auto clamped_volume = [](const Value& volume) {
             return (std::clamp)(volume.type == Type::Integer ? static_cast<double>(volume.integer)
                                                              : volume.number(), 0.0, 1.0);
@@ -7227,6 +7336,7 @@ int main(int argc, char* argv[]) {
             const auto object_uuid = homeworldz::viewer::parse_uuid(target.object_id);
             const auto owner_uuid = homeworldz::viewer::parse_uuid(target.owner_id);
             if (!object_uuid || !owner_uuid) return;
+            tell_sessions_of_sound(target, sound, volume, target.position, true);
             tell_viewers_of(target, [&](int) {
                 return homeworldz::viewer::encode_attached_sound(
                     sound, *object_uuid, *owner_uuid, static_cast<float>(volume), flags);
@@ -7274,6 +7384,9 @@ int main(int argc, char* argv[]) {
                     const auto owner_uuid = homeworldz::viewer::parse_uuid(target->owner_id);
                     const auto object_uuid = homeworldz::viewer::parse_uuid(target->object_id);
                     if (owner_uuid && object_uuid)
+                        tell_sessions_of_sound(*target, *sound, clamped_volume(args[2]), target->position,
+                                               false);
+                    if (owner_uuid && object_uuid)
                         tell_viewers_of(*target, [&](int facet) {
                             return homeworldz::viewer::encode_sound_trigger(
                                 *sound, *owner_uuid, *object_uuid, homeworldz::viewer::Uuid{},
@@ -7307,6 +7420,7 @@ int main(int argc, char* argv[]) {
             const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
             if (!sound || !owner_uuid || !object_uuid) return std::nullopt;
             const auto spot = wearer ? wearer->position : prim->position;
+            tell_sessions_of_sound(*prim, *sound, clamped_volume(args[1]), spot, false);
             tell_viewers_of(*prim, [&](int facet) {
                 return homeworldz::viewer::encode_sound_trigger(
                     *sound, *owner_uuid, *object_uuid, homeworldz::viewer::Uuid{}, facet_handle(facet),
@@ -7750,6 +7864,12 @@ int main(int argc, char* argv[]) {
                 while (limit > 0 && (static_cast<unsigned char>(message[limit]) & 0xC0) == 0x80) --limit;
                 message.resize(limit);
             }
+            tell_session_user(agent, homeworldz::session::encode_envelope("chat", {},
+                "{\"from\":" + homeworldz::session::json_string(shown_name) +
+                ",\"fromId\":" + homeworldz::session::json_string(prim->object_id) +
+                ",\"ownerId\":" + homeworldz::session::json_string(prim->owner_id) +
+                ",\"kind\":\"im\",\"position\":" + session_vec3(here.x, here.y, here.z) +
+                ",\"message\":" + homeworldz::session::json_string(message) + "}"));
             send_to_agent(agent, homeworldz::viewer::encode_object_instant_message(
                 *owner_uuid, *to_uuid, *object_uuid,
                 homeworldz::viewer::parse_uuid(provisioned_region_id).value_or(homeworldz::viewer::Uuid{}),
@@ -7766,6 +7886,12 @@ int main(int argc, char* argv[]) {
             return std::nullopt;
         }
         if (name == "llLoadURL" && args.size() == 3) {
+            tell_session_user(args[0].str, homeworldz::session::encode_envelope("loadUrl", {},
+                "{\"objectId\":" + homeworldz::session::json_string(prim->object_id) +
+                ",\"objectName\":" + homeworldz::session::json_string(shown_name) +
+                ",\"ownerId\":" + homeworldz::session::json_string(prim->owner_id) +
+                ",\"message\":" + homeworldz::session::json_string(args[1].str.substr(0, 254)) +
+                ",\"url\":" + homeworldz::session::json_string(args[2].str) + "}"));
             const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
             const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
             if (owner_uuid && object_uuid)
@@ -7775,6 +7901,13 @@ int main(int argc, char* argv[]) {
             return std::nullopt;
         }
         if (name == "llMapDestination" && args.size() == 3) {
+            tell_session_user(prim->owner_id, homeworldz::session::encode_envelope("mapDestination", {},
+                "{\"objectName\":" + homeworldz::session::json_string(shown_name) +
+                ",\"region\":" + homeworldz::session::json_string(args[0].str) +
+                ",\"position\":" + session_vec3(args[1].components[0], args[1].components[1],
+                                                   args[1].components[2]) +
+                ",\"lookAt\":" + session_vec3(args[2].components[0], args[2].components[1],
+                                                 args[2].components[2]) + "}"));
             send_to_agent(prim->owner_id, homeworldz::viewer::encode_script_teleport_request(
                 shown_name, args[0].str,
                 {static_cast<float>(args[1].components[0]), static_cast<float>(args[1].components[1]),
@@ -18286,30 +18419,14 @@ int main(int argc, char* argv[]) {
                                             });
                             }
                         }
-                        // What an avatar answered a script's request for
-                        // permissions with: only what was asked of that
-                        // avatar is granted, and a refusal grants nothing.
                         if (const auto answer = homeworldz::viewer::decode_script_answer(packet->payload);
                             answer && answer->agent_id == identity->agent_id &&
                             answer->session_id == identity->session_id) {
-                            const auto object_id = homeworldz::viewer::format_uuid(answer->task_id);
-                            const auto item_id = homeworldz::viewer::format_uuid(answer->item_id);
-                            const auto pending = script_permission_requests.find(object_id + '|' + item_id);
-                            if (pending != script_permission_requests.end() &&
-                                pending->second.agent_id ==
-                                    homeworldz::viewer::format_uuid(identity->agent_id)) {
-                                const auto granted = (answer->questions & pending->second.asked) |
-                                                     pending->second.unasked;
-                                if (granted != 0)
-                                    script_permissions[pending->first] = {pending->second.agent_id, granted};
-                                script_permission_requests.erase(pending);
-                                const bool queued = falcon.dispatch_to_script(
-                                    object_id, item_id, "run_time_permissions",
-                                    {homeworldz::script::Value::make_integer(granted)});
-                                std::cout << "{\"level\":\"info\",\"message\":\"script permission answered\","
-                                             "\"mask\":" << granted << ",\"eventQueued\":"
-                                          << (queued ? "true" : "false") << "}" << std::endl;
-                            }
+                            answer_script_permission(
+                                homeworldz::viewer::format_uuid(identity->agent_id),
+                                homeworldz::viewer::format_uuid(answer->task_id),
+                                homeworldz::viewer::format_uuid(answer->item_id),
+                                static_cast<std::int32_t>(answer->questions));
                         }
                         const auto grab_update =
                             homeworldz::viewer::decode_object_grab_update(packet->payload);
@@ -20260,6 +20377,10 @@ int main(int argc, char* argv[]) {
                 case SessionKind::leave:
                     retire_session_avatar(participant_key);
                     break;
+                case SessionKind::permit:
+                    answer_script_permission(inbound.user_id, inbound.command.object_id,
+                                             inbound.command.item_id, inbound.command.permissions);
+                    break;
                 case SessionKind::spawn: {
                     if (inbound.command.draw_distance >= 0.0)
                         session_draw_distances[inbound.session_id] =
@@ -20557,6 +20678,17 @@ int main(int argc, char* argv[]) {
                     outgoing.message = inbound.command.message;
                     std::map<int, std::vector<std::byte>> chat_payloads;
                     const double radius = homeworldz::viewer::chat_range(outgoing.chat_type);
+                    // Scripts hear every channel, as they do a viewer's
+                    // chat; people only the public one.
+                    {
+                        const auto* body = scene.find(found->second.entity_id);
+                        falcon.hear(inbound.command.channel, body ? body->name : outgoing.from_name,
+                                    inbound.user_id, inbound.command.message,
+                                    [&](const homeworldz::script::Identity& listener) {
+                                        return script_hears(listener, origin, radius, {});
+                                    });
+                    }
+                    if (inbound.command.channel != 0) break;
                     for (const auto& [recipient_endpoint, recipient] : avatars) {
                         const auto& target = recipient.controller.state().position;
                         const auto dx = target.x - origin.x, dy = target.y - origin.y,

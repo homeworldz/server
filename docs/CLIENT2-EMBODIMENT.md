@@ -449,8 +449,16 @@ Client → server, after auth:
   `camera` keeps the previous camera.
 - `say` `{message}` — public chat at the avatar's position, normal radius,
   same 1-2048 character rule as instant messages.
+- `say` also takes `channel?` (integer, since 2026-12-28). On any channel
+  scripts within chat range hear it (`listen`); only channel 0, the
+  default, is chat that people hear. Pressing a button on a `dialog` is a
+  `say` of the button's label on the dialog's channel.
 - `leave` — payload omitted entirely; retires the avatar, keeps the
   session open (back to observer).
+- `permit` `{objectId, itemId, permissions?}` (since 2026-12-28) — the
+  answer to a `permissionRequest`, naming the script by the ids the request
+  carried. `permissions` is the bits granted, no more than were asked;
+  omitted or 0 is a refusal. Not answered.
 
 Server → client:
 
@@ -488,6 +496,35 @@ Server → client:
   avatar-interest sweep period — the floor on remote-transform staleness,
   which is what an extrapolation cap should be derived from.
 - `crossing` (second cut) as above.
+
+Script output, additively since 2026-12-28. Until a client reads these it
+loses nothing it had before:
+
+- `object` gains what a script has set going on a prim, each field absent
+  until one has: `text: {value, color: [r,g,b,a]}` (hover text, colour
+  components 0-1), `spin: [x,y,z]` (radians a second about each axis, turned
+  by the client), `sound: {assetId, gain, radius}` (a looping sound that is
+  the prim's own), `particles` and `textureAnimation` (hex of the Second
+  Life ParticleSystem and TextureAnim blocks, as a viewer receives them).
+  A change to any of them sends the whole `object` again, so a field gone
+  from a later message has been turned off.
+- `chat` gains `kind?` and `ownerId?` for what a script says to one person:
+  `"owner"` (llOwnerSay), `"direct"` (llRegionSayTo), `"im"`
+  (llInstantMessage). `fromId` is then the object's id. Sent to that
+  person's sessions only. Public script chat is unchanged.
+- `dialog` `{objectId, objectName, ownerId, message, channel, buttons:
+  [...]}`, or with `textBox: true` in place of `buttons` — llDialog and
+  llTextBox. The answer is a `say` on `channel`.
+- `permissionRequest` `{objectId, itemId, objectName, ownerId, ownerName,
+  permissions}` — llRequestPermissions; `permissions` is the bits asked
+  (0x10 trigger animation, 0x80 change links). Answered with `permit`.
+- `sound` `{objectId, assetId, gain, position: [x,y,z], attached?}` — a
+  sound played once; with `attached` it follows the object, without it
+  stays at `position`. Sent to every embodied session.
+- `loadUrl` `{objectId, objectName, ownerId, message, url}` — llLoadURL;
+  the client asks before opening anything.
+- `mapDestination` `{objectName, region, position: [x,y,z], lookAt:
+  [x,y,z]}` — llMapDestination, to the object's owner.
 
 JSON first, per the encoding decision; the first-byte rule leaves room for
 a packed transform encoding if Phase 2 measurement demands it.

@@ -89,7 +89,7 @@ using TicketValidator = std::function<std::optional<SessionIdentity>(const std::
 // executed by the host simulation, which owns the scene and replies on its
 // own clock. Fields are meaningful per kind.
 struct Command {
-    enum class Kind { spawn, move, say, leave };
+    enum class Kind { spawn, move, say, leave, permit };
     Kind kind{};
     // spawn/move: requested draw distance; negative means "not carried" —
     // the host keeps its stored per-session value (never zero: zero means
@@ -103,8 +103,15 @@ struct Command {
     std::array<float, 3> camera_at{};
     std::array<float, 3> camera_left{};
     std::array<float, 3> camera_up{};
-    // say.
+    // say. A channel other than 0 is for scripts alone, as the button
+    // pressed on a script's dialog is.
     std::string message;
+    std::int32_t channel{};
+    // permit: the answer to a script's permissionRequest, naming the script
+    // by the ids the request carried. No permissions is a refusal.
+    std::string object_id;
+    std::string item_id;
+    std::int32_t permissions{};
 };
 
 // SessionCore is one connection's protocol state machine, transport-free so

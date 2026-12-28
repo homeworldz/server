@@ -303,7 +303,28 @@ int main() {
 
     const auto say = session.handle_text(
         R"({"type":"say","version":1,"payload":{"message":"hello world"}})");
-    if (!say.command || say.command->kind != Kind::say || say.command->message != "hello world")
+    {
+        // A channel sends the words to scripts; without one it is 0.
+        const auto pressed = session.handle_text(
+            R"({"type":"say","version":1,"payload":{"message":"Yes","channel":-7001}})");
+        if (!pressed.command || pressed.command->kind != Kind::say ||
+            pressed.command->channel != -7001 || pressed.command->message != "Yes")
+            return 1;
+        const auto granted = session.handle_text(
+            R"({"type":"permit","version":1,"payload":{"objectId":"a","itemId":"b","permissions":16}})");
+        if (!granted.command || granted.command->kind != Kind::permit ||
+            granted.command->object_id != "a" || granted.command->item_id != "b" ||
+            granted.command->permissions != 16)
+            return 1;
+        const auto refused = session.handle_text(
+            R"({"type":"permit","version":1,"payload":{"objectId":"a","itemId":"b"}})");
+        if (!refused.command || refused.command->permissions != 0) return 1;
+        const auto nameless = session.handle_text(
+            R"({"type":"permit","version":1,"payload":{"permissions":16}})");
+        if (nameless.command || nameless.send.empty()) return 1;
+    }
+    if (!say.command || say.command->kind != Kind::say || say.command->message != "hello world" ||
+        say.command->channel != 0)
         return 23;
     const auto empty_say = session.handle_text(
         R"({"type":"say","version":1,"payload":{"message":""}})");

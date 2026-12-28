@@ -612,6 +612,23 @@ SessionCore::Result SessionCore::handle_text(std::string_view text) {
         Command command;
         command.kind = Command::Kind::say;
         command.message = message;
+        if (const auto channel = json_number(envelope->payload, "channel"))
+            command.channel = static_cast<std::int32_t>(*channel);
+        result.command = std::move(command);
+        return result;
+    }
+    if (envelope->type == "permit") {
+        Command command;
+        command.kind = Command::Kind::permit;
+        command.object_id = json_field(envelope->payload, "objectId");
+        command.item_id = json_field(envelope->payload, "itemId");
+        if (command.object_id.empty() || command.item_id.empty()) {
+            result.send.push_back(encode_envelope("error", envelope->correlation_id,
+                "{\"code\":\"invalid_request\",\"message\":\"permit names a script by objectId and itemId\"}"));
+            return result;
+        }
+        if (const auto permissions = json_number(envelope->payload, "permissions"))
+            command.permissions = static_cast<std::int32_t>(*permissions);
         result.command = std::move(command);
         return result;
     }
