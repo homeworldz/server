@@ -130,6 +130,10 @@ func (a *API) serveChannel(ctx context.Context, conn *websocket.Conn) {
 	if err != nil {
 		return
 	}
+	// Registered before the greeting, so that a client that has been greeted
+	// misses nothing sent to it: what arrives meanwhile waits behind it.
+	client := a.channels.register(account.ID)
+	defer a.channels.deregister(client)
 	if !a.channelWrite(ctx, conn, channelEnvelope{
 		Type: "hello", Version: channelEnvelopeVersion, Payload: hello,
 	}) {
@@ -139,9 +143,6 @@ func (a *API) serveChannel(ctx context.Context, conn *websocket.Conn) {
 	// From here the connection has two message sources — replies to what the
 	// read loop receives, and hub deliveries initiated elsewhere — so every
 	// write funnels through one queue drained by a single writer goroutine.
-	client := a.channels.register(account.ID)
-	defer a.channels.deregister(client)
-
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	go func() {
