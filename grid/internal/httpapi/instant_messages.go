@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/identity"
 	"github.com/homeworldz/server/grid/internal/presence"
 )
@@ -65,6 +66,14 @@ type storedInstantMessage struct {
 
 type retrievedInstantMessages struct {
 	Messages []storedInstantMessage `json:"messages"`
+	// Offers of friendship not yet shown, or at a login all not yet answered.
+	Offers []storedInstantMessage `json:"offers"`
+	// At a login, the friends who are online.
+	OnlineFriends []onlineFriend `json:"onlineFriends"`
+}
+
+type onlineFriend struct {
+	UserID string `json:"userId"`
 }
 
 // instantMessagesRoot serves POST /api/v1/instant-messages.
@@ -85,8 +94,9 @@ func (a *API) instantMessagesRoot(w http.ResponseWriter, r *http.Request) {
 	// All but the message itself are news only while they are happening.
 	passing := request.Dialog == imDialogTypingStart || request.Dialog == imDialogTypingStop ||
 		request.Dialog == imDialogBusy
-	if request.Dialog != imDialogMessage && !passing {
-		writeJSON(w, http.StatusBadRequest, Error{Code: "invalid_dialog", Message: "dialog must be a message or a typing notice"})
+	offer := request.Dialog == imDialogFriendshipOffered
+	if request.Dialog != imDialogMessage && !passing && !offer {
+		writeJSON(w, http.StatusBadRequest, Error{Code: "invalid_dialog", Message: "dialog must be a message, a typing notice or a friendship offer"})
 		return
 	}
 	if !validUUID(request.FromUserID) || !validUUID(request.ToUserID) ||
@@ -94,7 +104,7 @@ func (a *API) instantMessagesRoot(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, Error{Code: "invalid_instant_message", Message: "fromUserId and toUserId must be UUIDs"})
 		return
 	}
-	if len(request.Message) > imMaxMessageBytes || (!passing && strings.TrimSpace(request.Message) == "") {
+	if len(request.Message) > imMaxMessageBytes || (request.Dialog == imDialogMessage && strings.TrimSpace(request.Message) == "") {
 		writeJSON(w, http.StatusBadRequest, Error{Code: "invalid_message", Message: "message must be 1-1023 bytes"})
 		return
 	}
@@ -106,9 +116,34 @@ func (a *API) instantMessagesRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if offer {
+		// Kept first: the answer to an offer must find it.
+		if a.friends == nil || request.FromUserID == request.ToUserID {
+			writeJSON(w, http.StatusBadRequest, Error{Code: "invalid_offer", Message: "friendship cannot be offered here"})
+			return
+		}
+		if err := a.friends.Offer(r.Context(), request.FromUserID, request.ToUserID, request.Message); errors.Is(err, friends.ErrAlreadyFriends) {
+			writeJSON(w, http.StatusConflict, Error{Code: "already_friends", Message: "those users are already friends"})
+			return
+		} else if err != nil {
+			if a.logger != nil {
+				a.logger.Error("store friendship offer", "error", err)
+			}
+			writeJSON(w, http.StatusInternalServerError, Error{Code: "friends_store_error", Message: "the offer could not be stored"})
+			return
+		}
+	}
+
 	var result instantMessageResult
 	result.Delivered, result.Online = a.forwardInstantMessage(r.Context(), request)
-	if !result.Delivered && !passing && a.messages != nil {
+	if offer {
+		result.Stored = true
+		if result.Delivered {
+			if err := a.friends.MarkShown(r.Context(), request.FromUserID, request.ToUserID); err != nil && a.logger != nil {
+				a.logger.Error("mark friendship offer shown", "error", err)
+			}
+		}
+	} else if !result.Delivered && !passing && a.messages != nil {
 		if _, err := a.messages.Create(r.Context(), request.FromUserID, request.ToUserID, request.Message); err != nil {
 			if a.logger != nil {
 				a.logger.Error("store instant message", "error", err)
@@ -163,7 +198,9 @@ func (a *API) forwardInstantMessage(ctx context.Context, message instantMessageR
 }
 
 // instantMessagesByUser serves POST /api/v1/instant-messages/{userId}/retrieve:
-// everything kept for a user, oldest first, marked as handed over.
+// everything kept for a user, oldest first, marked as handed over. With
+// ?login=1, for a viewer that has just arrived, also who of their friends is
+// online and every offer of friendship they have not answered.
 func (a *API) instantMessagesByUser(w http.ResponseWriter, r *http.Request) {
 	userID, found := strings.CutSuffix(strings.TrimPrefix(r.URL.Path, "/api/v1/instant-messages/"), "/retrieve")
 	if !found || !validUUID(userID) {
@@ -175,12 +212,53 @@ func (a *API) instantMessagesByUser(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusMethodNotAllowed, Error{Code: "method_not_allowed", Message: "only POST is supported"})
 		return
 	}
-	result := retrievedInstantMessages{Messages: make([]storedInstantMessage, 0)}
-	if a.messages == nil || a.identity == nil {
+	result := retrievedInstantMessages{Messages: make([]storedInstantMessage, 0),
+		Offers: make([]storedInstantMessage, 0), OnlineFriends: make([]onlineFriend, 0)}
+	if a.identity == nil {
 		writeJSON(w, http.StatusOK, result)
 		return
 	}
 	names := make(map[string]string)
+	nameOf := func(id string) string {
+		name, known := names[id]
+		if !known {
+			if user, err := a.identity.FindUser(r.Context(), id); err == nil {
+				name = user.Username
+			}
+			names[id] = name
+		}
+		return name
+	}
+	if a.friends != nil {
+		login := r.URL.Query().Get("login") == "1"
+		offers, err := a.friends.Offers(r.Context(), userID, login)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, Error{Code: "friends_store_error", Message: "friendship offers could not be read"})
+			return
+		}
+		for _, offer := range offers {
+			result.Offers = append(result.Offers, storedInstantMessage{FromUserID: offer.FromUserID,
+				FromName: nameOf(offer.FromUserID), Message: offer.Message, SentAt: offer.OfferedAt.Unix()})
+			if err := a.friends.MarkShown(r.Context(), offer.FromUserID, userID); err != nil {
+				writeJSON(w, http.StatusInternalServerError, Error{Code: "friends_store_error", Message: "friendship offers could not be marked"})
+				return
+			}
+		}
+		if login {
+			online, err := a.friendsOnline(r.Context(), userID)
+			if err != nil {
+				writeJSON(w, http.StatusInternalServerError, Error{Code: "friends_store_error", Message: "friends could not be read"})
+				return
+			}
+			for _, id := range online {
+				result.OnlineFriends = append(result.OnlineFriends, onlineFriend{UserID: id})
+			}
+		}
+	}
+	if a.messages == nil {
+		writeJSON(w, http.StatusOK, result)
+		return
+	}
 	const batchSize = 100
 	for {
 		backlog, err := a.messages.Undelivered(r.Context(), userID, batchSize)
@@ -193,15 +271,8 @@ func (a *API) instantMessagesByUser(w http.ResponseWriter, r *http.Request) {
 		}
 		handed := make([]string, 0, len(backlog))
 		for _, stored := range backlog {
-			name, known := names[stored.FromUserID]
-			if !known {
-				if sender, err := a.identity.FindUser(r.Context(), stored.FromUserID); err == nil {
-					name = sender.Username
-				}
-				names[stored.FromUserID] = name
-			}
 			result.Messages = append(result.Messages, storedInstantMessage{
-				ID: stored.ID, FromUserID: stored.FromUserID, FromName: name,
+				ID: stored.ID, FromUserID: stored.FromUserID, FromName: nameOf(stored.FromUserID),
 				Message: stored.Message, SentAt: stored.SentAt.Unix()})
 			handed = append(handed, stored.ID)
 		}

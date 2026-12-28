@@ -32,7 +32,7 @@ client.
 | 2. Connected Multi-region World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="78" aria-label="Phase 2 progress: 78%">78%</progress> | 78% |
 | 3. Interactive Physical World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 3 progress: 50%">50%</progress> | 50% |
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
-| 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="10" aria-label="Phase 5 progress: 10%">10%</progress> | 10% |
+| 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="13" aria-label="Phase 5 progress: 13%">13%</progress> | 13% |
 | 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="54" aria-label="Phase 6 progress: 54%">54%</progress> | 54% |
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
@@ -239,7 +239,9 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Keep instant messages for people who are offline and deliver them at login.
 - [ ] Implement group and conference messages, with mute and block.
 - [ ] Provide voice via WebRTC.
-- [ ] Implement friendship, calling cards, presence permissions, and offers.
+- [x] Add friends: offer, accept, decline, remove, and see who is online.
+- [ ] Let friends locate each other on the map and edit each other's objects.
+- [ ] Offer inventory and teleports to other people, and keep calling cards.
 - [ ] Add abuse reporting and the moderation evidence grid operators need.
 
 ### Groups, roles, and shared ownership

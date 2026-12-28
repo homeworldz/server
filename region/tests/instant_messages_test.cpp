@@ -46,22 +46,50 @@ int main() {
         waiting.asked != "POST /api/v1/instant-messages" || waiting.sent != encode_personal_message(message))
         return 4;
     Canned refused(400, R"({"delivered":true})");
-    if (send_personal_message(refused, message) || retrieve_kept_messages(refused, to)) return 5;
+    if (send_personal_message(refused, message) || retrieve_kept_messages(refused, to, false)) return 5;
 
     // Braces and quotes in a message do not end it, and Go's own escapes of
     // the characters HTML minds are undone.
     Canned kept(200, R"({"messages":[{"id":"a","fromUserId":")" + from +
         R"(","fromName":"jim.tarber","message":"a } ] \" {b","sentAt":1000},{"id":"b","fromUserId":")" + from +
-        R"(","fromName":"jim.tarber","message":"\u003c3 \u0026 more","sentAt":1764500000}]})");
-    const auto got = retrieve_kept_messages(kept, to);
-    if (kept.asked != "POST /api/v1/instant-messages/" + to + "/retrieve" || !got || got->size() != 2 ||
+        R"(","fromName":"jim.tarber","message":"\u003c3 \u0026 more","sentAt":1764500000}],"offers":[{"id":"","fromUserId":")" + from +
+        R"(","fromName":"jim.tarber","message":"friends?","sentAt":7}],"onlineFriends":[{"userId":")" + from + R"("}]})");
+    const auto all = retrieve_kept_messages(kept, to, true);
+    if (!all || kept.asked != "POST /api/v1/instant-messages/" + to + "/retrieve?login=1" ||
+        all->offers.size() != 1 || all->offers[0].message != "friends?" || all->offers[0].from_id != from ||
+        all->online_friends != std::vector<std::string>{from})
+        return 10;
+    const auto got = std::optional(all->messages);
+    if (got->size() != 2 ||
         (*got)[0].message != "a } ] \" {b" || (*got)[0].from_username != "jim.tarber" ||
         (*got)[0].sent_at != 1000 || (*got)[1].message != "<3 & more" || (*got)[1].sent_at != 1764500000 ||
         (*got)[1].from_id != from)
         return 6;
     Canned none(200, R"({"messages":[]})");
-    const auto empty = retrieve_kept_messages(none, to);
-    if (!empty || !empty->empty()) return 7;
+    const auto empty = retrieve_kept_messages(none, to, false);
+    if (!empty || !empty->messages.empty() || !empty->offers.empty() || !empty->online_friends.empty() ||
+        none.asked != "POST /api/v1/instant-messages/" + to + "/retrieve")
+        return 7;
+
+    // Friendship.
+    other = message;
+    other.dialog = friendship_offered;
+    if (!parse_personal_message(encode_personal_message(other))) return 11;
+    Canned friends(409, R"({"code":"already_friends"})");
+    const auto again = send_personal_message(friends, other);
+    if (!again || !again->already_friends || again->stored) return 12;
+    const auto notice = parse_friend_notice(R"({"toUserId":")" + to + R"(","friendId":")" + from +
+                                            R"(","kind":"rights","rights":1})");
+    if (!notice || notice->to_id != to || notice->friend_id != from || notice->kind != "rights" ||
+        notice->rights != 1 ||
+        parse_friend_notice(R"({"toUserId":")" + to + R"(","friendId":")" + from + R"(","kind":"other"})"))
+        return 13;
+    Canned done(204, "");
+    if (!change_friendship(done, to, from, "accept", "Spicy Chicken") ||
+        done.asked != "POST /api/v1/friends/" + to + "/" + from + "/accept" ||
+        done.sent != R"({"name":"Spicy Chicken","rights":0})" ||
+        change_friendship(friends, to, from, "remove"))
+        return 14;
 
     // Both ends of a conversation call it by the same name.
     const auto one = *homeworldz::viewer::parse_uuid(from), two = *homeworldz::viewer::parse_uuid(to);

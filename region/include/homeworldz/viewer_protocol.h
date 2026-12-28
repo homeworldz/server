@@ -1260,6 +1260,26 @@ std::vector<std::byte> encode_instant_message(const InstantMessage& message);
 // RetrieveInstantMessages: a viewer that has just logged in asking for what
 // was kept for it.
 std::optional<AgentMessage> decode_retrieve_instant_messages(std::span<const std::byte> payload);
+// Friendship, as a viewer asks for it. The offer itself is an instant message
+// (dialog 38) whose `id` comes back here as `other` in the answer.
+struct FriendshipChange : AgentMessage {
+    Uuid other{};
+};
+std::optional<FriendshipChange> decode_accept_friendship(std::span<const std::byte> payload);
+std::optional<FriendshipChange> decode_decline_friendship(std::span<const std::byte> payload);
+std::optional<FriendshipChange> decode_terminate_friendship(std::span<const std::byte> payload);
+// GrantUserRights: what the agent now lets each friend do.
+struct GrantUserRights : AgentMessage {
+    std::vector<std::pair<Uuid, std::int32_t>> rights;
+};
+std::optional<GrantUserRights> decode_grant_user_rights(std::span<const std::byte> payload);
+// Friends who came online, or went; at most 255.
+std::vector<std::byte> encode_friends_online(std::span<const Uuid> friends, bool online);
+// Tells `agent` that `other` is no longer their friend.
+std::vector<std::byte> encode_terminate_friendship(const Uuid& agent, const Uuid& other);
+// What `granter` lets `friend_id` do, told to either of them.
+std::vector<std::byte> encode_change_user_rights(const Uuid& granter, const Uuid& friend_id,
+                                                 std::int32_t rights);
 // A message from an object to one person (llInstantMessage, and what an
 // object says when it gives something): ImprovedInstantMessage with the
 // dialog a viewer shows as coming from an object. `where` is the region and

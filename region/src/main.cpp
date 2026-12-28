@@ -4691,7 +4691,9 @@ int main(int argc, char* argv[]) {
             physics_world->remove_character(found->second.physics_character);
         // A session client leaving, whether it said `leave` or just dropped.
         record_last_location(found->second.user_id, found->second.controller, "session retire");
-        if (viewer_grid)
+        // Not when crossing: they are still online, in the region they reached,
+        // and their friends would be told they had logged out.
+        if (viewer_grid && !found->second.handing_off)
             static_cast<void>(viewer_grid->clear_presence(found->second.user_id));
         // The neighbours were told this session existed; they are owed the
         // other half of that — but only when it is actually over.
@@ -9638,6 +9640,24 @@ int main(int argc, char* argv[]) {
         std::vector<std::pair<std::string, homeworldz::viewer::InstantMessage>> messages;
     };
     const auto told_messages = std::make_shared<ToldMessages>();
+    // The same for packets that are not messages: friends' comings and goings.
+    struct ToldPackets {
+        std::mutex mutex;
+        std::vector<std::pair<std::string, std::vector<std::byte>>> packets;
+    };
+    const auto told_packets = std::make_shared<ToldPackets>();
+    const auto packet_to_user = [&](const std::string& user_id, const std::vector<std::byte>& payload) {
+        bool sent = false;
+        for (const auto& [recipient_endpoint, recipient] : avatars) {
+            if (recipient.transport == AvatarTransport::session || recipient.user_id != user_id) continue;
+            if (const auto outgoing = circuits.send(recipient_endpoint, payload, true,
+                                                    std::chrono::steady_clock::now())) {
+                static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
+                sent = true;
+            }
+        }
+        return sent;
+    };
     const auto unix_now = [] {
         return static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(
             std::chrono::system_clock::now().time_since_epoch()).count());
@@ -9649,7 +9669,10 @@ int main(int argc, char* argv[]) {
         bool handed = false;
         for (const auto& [recipient_endpoint, recipient] : avatars) {
             if (recipient.transport == AvatarTransport::session || recipient.user_id != user_id) continue;
-            for (auto& piece : homeworldz::region::message_pieces(message.message)) {
+            // An offer may say nothing at all, and is still sent once.
+            auto pieces = homeworldz::region::message_pieces(message.message);
+            if (pieces.empty()) pieces.emplace_back();
+            for (auto& piece : pieces) {
                 auto part = message;
                 part.message = std::move(piece);
                 const auto payload = homeworldz::viewer::encode_instant_message(part);
@@ -9669,46 +9692,69 @@ int main(int argc, char* argv[]) {
         homeworldz::viewer::InstantMessage message;
         message.from_agent = from;
         message.to_agent = to;
-        message.id = homeworldz::region::conversation_id(from, to);
+        // An offer's id is what its answer names, so it says who offered.
+        message.id = dialog == homeworldz::region::friendship_offered
+            ? from : homeworldz::region::conversation_id(from, to);
         message.dialog = static_cast<std::uint8_t>(dialog);
         message.timestamp = unix_now();
         message.from_name = std::move(from_name);
         message.message = std::move(text);
         return message;
     };
-    const auto retrieve_messages = [&](const std::string& user_id, const std::string& session_id) {
+    const auto retrieve_messages = [&](const std::string& user_id, const std::string& session_id, bool login) {
         const auto to = homeworldz::viewer::parse_uuid(user_id);
         if (!to) return;
         message_calls.send(message_grid_url, session_id, "instant message retrieval",
-            [told_messages, user_id, to = *to](homeworldz::grid::Transport& transport) {
-                const auto kept = homeworldz::region::retrieve_kept_messages(transport, user_id);
+            [told_messages, told_packets, user_id, login,
+             to = *to](homeworldz::grid::Transport& transport) {
+                const auto kept = homeworldz::region::retrieve_kept_messages(transport, user_id, login);
                 if (!kept) return false;
+                std::vector<homeworldz::viewer::Uuid> online;
+                for (const auto& friend_id : kept->online_friends)
+                    if (const auto id = homeworldz::viewer::parse_uuid(friend_id)) online.push_back(*id);
+                for (std::size_t at = 0; at < online.size(); at += 255) {
+                    const auto some = std::span(online).subspan(at, (std::min<std::size_t>)(255, online.size() - at));
+                    std::lock_guard<std::mutex> guard(told_packets->mutex);
+                    told_packets->packets.emplace_back(user_id,
+                        homeworldz::viewer::encode_friends_online(some, true));
+                }
                 std::lock_guard<std::mutex> guard(told_messages->mutex);
-                for (const auto& one : *kept) {
+                const auto tell = [&](const homeworldz::region::KeptMessage& one, bool offer) {
                     const auto from = homeworldz::viewer::parse_uuid(one.from_id);
-                    if (!from) continue;
+                    if (!from) return;
                     const auto [first, last] = legacy_avatar_name(one.from_username);
                     homeworldz::viewer::InstantMessage message;
                     message.from_agent = *from;
                     message.to_agent = to;
-                    message.id = homeworldz::region::conversation_id(*from, to);
+                    message.id = offer ? *from : homeworldz::region::conversation_id(*from, to);
+                    message.dialog = offer ? homeworldz::region::friendship_offered : 0;
                     message.offline = true;
                     message.timestamp = one.sent_at;
                     message.from_name = first + " " + last;
                     message.message = one.message;
                     told_messages->messages.emplace_back(user_id, std::move(message));
-                }
+                };
+                for (const auto& one : kept->messages) tell(one, false);
+                for (const auto& one : kept->offers) tell(one, true);
                 return true;
             });
     };
     const auto tell_messages = [&] {
+        std::vector<std::pair<std::string, std::vector<std::byte>>> packets;
+        {
+            std::lock_guard<std::mutex> guard(told_packets->mutex);
+            packets.swap(told_packets->packets);
+        }
+        for (const auto& [user_id, payload] : packets) static_cast<void>(packet_to_user(user_id, payload));
         std::vector<std::pair<std::string, homeworldz::viewer::InstantMessage>> messages;
         {
             std::lock_guard<std::mutex> guard(told_messages->mutex);
             messages.swap(told_messages->messages);
         }
         for (const auto& [user_id, message] : messages) {
-            if (hand_over_message(user_id, message) || !message.offline) continue;
+            // An offer needs no giving back: the grid keeps it until it is
+            // answered.
+            if (hand_over_message(user_id, message) || !message.offline || message.dialog != 0) continue;
             // They left while what was kept for them was on its way here, and
             // the grid no longer has it: give it back.
             for (auto& piece : homeworldz::region::message_pieces(message.message)) {
@@ -12967,7 +13013,8 @@ int main(int argc, char* argv[]) {
                             refuse(401, "unauthorized", "a valid grid service token is required");
                         } else if (const auto message =
                                        homeworldz::region::parse_personal_message(http_request_body(request));
-                                   !message || message->message.empty()) {
+                                   !message || (message->message.empty() &&
+                                       homeworldz::region::is_personal_dialog(message->dialog))) {
                             refuse(400, "invalid_message", "an instant message names two people and says something");
                         } else if (!hand_over_message(message->to_id, message_between(
                                        *homeworldz::viewer::parse_uuid(message->from_id),
@@ -12976,6 +13023,37 @@ int main(int argc, char* argv[]) {
                             refuse(404, "agent_not_found", "nobody of that id is in a viewer here");
                         } else {
                             response = homeworldz::http::response_for_content(request, 204, "application/json", {});
+                        }
+                    }
+                    // What became of someone's friend, from the grid.
+                    if (response.path == "/api/v1/friend-notices") {
+                        const auto refuse = [&](int status, std::string code, std::string why) {
+                            response = homeworldz::http::response_for_content(
+                                request, status, "application/json",
+                                homeworldz::api::to_json(homeworldz::api::Error{std::move(code), std::move(why)}));
+                        };
+                        if (response.method != "POST") {
+                            refuse(405, "method_not_allowed", "a friend notice requires POST");
+                        } else if (service_token.empty() ||
+                                   homeworldz::http::request_header_value(request, "Authorization") !=
+                                       "Bearer " + service_token) {
+                            refuse(401, "unauthorized", "a valid grid service token is required");
+                        } else if (const auto notice =
+                                       homeworldz::region::parse_friend_notice(http_request_body(request)); !notice) {
+                            refuse(400, "invalid_notice", "a friend notice names two people and what happened");
+                        } else {
+                            const auto to = *homeworldz::viewer::parse_uuid(notice->to_id);
+                            const std::array<homeworldz::viewer::Uuid, 1> friend_id{
+                                *homeworldz::viewer::parse_uuid(notice->friend_id)};
+                            const auto payload = notice->kind == "removed"
+                                ? homeworldz::viewer::encode_terminate_friendship(to, friend_id[0])
+                                : notice->kind == "rights"
+                                    ? homeworldz::viewer::encode_change_user_rights(friend_id[0], to, notice->rights)
+                                    : homeworldz::viewer::encode_friends_online(friend_id, notice->kind == "online");
+                            if (packet_to_user(notice->to_id, payload))
+                                response = homeworldz::http::response_for_content(request, 204, "application/json", {});
+                            else
+                                refuse(404, "agent_not_found", "nobody of that id is in a viewer here");
                         }
                     }
                     // The grid asking for an avatar to appear somewhere
@@ -19035,26 +19113,78 @@ int main(int argc, char* argv[]) {
                             asking && asking->agent_id == identity->agent_id &&
                             asking->session_id == identity->session_id && viewer_grid)
                             retrieve_messages(homeworldz::viewer::format_uuid(identity->agent_id),
-                                              homeworldz::viewer::format_uuid(identity->session_id));
+                                              homeworldz::viewer::format_uuid(identity->session_id), true);
+                        // An answer to an offer of friendship, or the end of
+                        // one. The grid tells the other side.
+                        const auto change_friendship = [&](const homeworldz::viewer::FriendshipChange& change,
+                                                           std::string action) {
+                            if (change.agent_id != identity->agent_id ||
+                                change.session_id != identity->session_id) return;
+                            const auto user_id = homeworldz::viewer::format_uuid(change.agent_id);
+                            const auto friend_id = homeworldz::viewer::format_uuid(change.other);
+                            const auto* known = resolve_avatar_name(user_id);
+                            const auto name = known ? known->first_name + " " + known->last_name : std::string{};
+                            message_calls.send(message_grid_url,
+                                homeworldz::viewer::format_uuid(identity->session_id), "friendship " + action,
+                                [user_id, friend_id, action, name](homeworldz::grid::Transport& transport) {
+                                    return homeworldz::region::change_friendship(
+                                        transport, user_id, friend_id, action, name);
+                                });
+                        };
+                        if (const auto change = homeworldz::viewer::decode_accept_friendship(packet->payload))
+                            change_friendship(*change, "accept");
+                        if (const auto change = homeworldz::viewer::decode_decline_friendship(packet->payload))
+                            change_friendship(*change, "decline");
+                        if (const auto change = homeworldz::viewer::decode_terminate_friendship(packet->payload))
+                            change_friendship(*change, "remove");
+                        if (const auto grant = homeworldz::viewer::decode_grant_user_rights(packet->payload);
+                            grant && grant->agent_id == identity->agent_id &&
+                            grant->session_id == identity->session_id) {
+                            const auto user_id = homeworldz::viewer::format_uuid(grant->agent_id);
+                            for (const auto& [friend_uuid, asked] : grant->rights) {
+                                // Only being seen online means anything yet.
+                                // The viewer shows what it is told was granted.
+                                const std::int32_t rights = asked & 1;
+                                const auto friend_id = homeworldz::viewer::format_uuid(friend_uuid);
+                                auto told = homeworldz::viewer::encode_change_user_rights(
+                                    grant->agent_id, friend_uuid, rights);
+                                message_calls.send(message_grid_url,
+                                    homeworldz::viewer::format_uuid(identity->session_id), "friend rights",
+                                    [told_packets, user_id, friend_id, rights,
+                                     told = std::move(told)](homeworldz::grid::Transport& transport) {
+                                        if (!homeworldz::region::change_friendship(
+                                                transport, user_id, friend_id, "rights", {}, rights))
+                                            return false;
+                                        std::lock_guard<std::mutex> guard(told_packets->mutex);
+                                        told_packets->packets.emplace_back(user_id, told);
+                                        return true;
+                                    });
+                            }
+                        }
                         if (const auto said = homeworldz::viewer::decode_instant_message(packet->payload);
                             said && said->from_agent == identity->agent_id &&
                             said->session_id == identity->session_id && !said->from_group &&
-                            homeworldz::region::is_personal_dialog(said->dialog) &&
-                            !said->message.empty() && said->message.size() <= 1023) {
+                            (said->dialog == homeworldz::region::friendship_offered ||
+                             (homeworldz::region::is_personal_dialog(said->dialog) && !said->message.empty())) &&
+                            said->message.size() <= 1023) {
                             // The name is the grid's, not the packet's, which
                             // could claim to be anyone's.
                             const auto from_id = homeworldz::viewer::format_uuid(said->from_agent);
                             const auto to_id = homeworldz::viewer::format_uuid(said->to_agent);
                             if (const auto* known = resolve_avatar_name(from_id)) {
                                 const auto from_name = known->first_name + " " + known->last_name;
-                                const bool here = hand_over_message(to_id, message_between(
+                                // An offer goes to the grid whoever it is for:
+                                // it must be on record before it is answered,
+                                // and the grid hands it back here if need be.
+                                const bool offer = said->dialog == homeworldz::region::friendship_offered;
+                                const bool here = !offer && hand_over_message(to_id, message_between(
                                     said->from_agent, said->to_agent, from_name, said->dialog, said->message));
                                 if (!here) {
                                     // What the sender is told in the same
                                     // conversation when it could not be read now.
                                     auto notice = message_between(said->to_agent, said->from_agent,
                                                                   "System", 0, {});
-                                    const bool worth_saying = said->dialog == 0;
+                                    const bool worth_saying = said->dialog == 0 || offer;
                                     const auto tell_sender = [told_messages, from_id, notice,
                                                               worth_saying](std::string text) {
                                         if (!worth_saying) return;
@@ -19064,7 +19194,7 @@ int main(int argc, char* argv[]) {
                                         told_messages->messages.emplace_back(from_id, std::move(message));
                                     };
                                     homeworldz::region::PersonalMessage going{from_id, from_name, to_id,
-                                        registration ? registration->region_id() : std::string{},
+                                        registration && !offer ? registration->region_id() : std::string{},
                                         said->dialog, said->message};
                                     message_calls.send(message_grid_url,
                                         homeworldz::viewer::format_uuid(identity->session_id),
@@ -19073,7 +19203,9 @@ int main(int argc, char* argv[]) {
                                             const auto outcome =
                                                 homeworldz::region::send_personal_message(transport, going);
                                             if (!outcome) return false;
-                                            if (!outcome->delivered && !outcome->stored)
+                                            if (outcome->already_friends)
+                                                tell_sender("You are already friends.");
+                                            else if (!outcome->delivered && !outcome->stored)
                                                 tell_sender("The message could not be sent.");
                                             else if (!outcome->delivered && !outcome->online)
                                                 tell_sender("User not online - message will be stored and "
@@ -21837,7 +21969,7 @@ int main(int argc, char* argv[]) {
                 // And anything kept for them since: what was sent while they
                 // were between regions, or from a Homeworldz client.
                 if (avatar.transport != AvatarTransport::session)
-                    retrieve_messages(avatar.user_id, avatar.session_id);
+                    retrieve_messages(avatar.user_id, avatar.session_id, false);
                 avatar.next_presence = now + std::chrono::seconds(30);
             }
             avatar.controller.set_ground_height(

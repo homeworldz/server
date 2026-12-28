@@ -97,7 +97,15 @@ func (a *API) llsdLoginResponse(f *loginFields) string {
 		b.WriteString("</map>")
 	}
 	b.WriteString("</array>")
-	b.WriteString("<key>buddy-list</key><array></array>")
+	b.WriteString("<key>buddy-list</key><array>")
+	for _, friend := range f.friends {
+		b.WriteString("<map>")
+		llsdKeyUUID(&b, "buddy_id", friend.UserID)
+		llsdKeyInt(&b, "buddy_rights_given", friend.RightsGiven)
+		llsdKeyInt(&b, "buddy_rights_has", friend.RightsHeld)
+		b.WriteString("</map>")
+	}
+	b.WriteString("</array>")
 	b.WriteString("</map></llsd>")
 	return b.String()
 }

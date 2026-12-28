@@ -1431,6 +1431,43 @@ bool render_material_extra_params() {
     if (!asking || asking->agent_id != owner_id || asking->session_id != object_id ||
         homeworldz::viewer::decode_retrieve_instant_messages(packed))
         return false;
+    // Friendship: each answer is its own message and none is taken for
+    // another.
+    const auto asked = [&](std::uint8_t low, std::initializer_list<std::uint8_t> rest) {
+        std::vector<std::byte> message{std::byte{0xff}, std::byte{0xff}, std::byte{0x01}, std::byte{low}};
+        message.insert(message.end(), owner_id.begin(), owner_id.end());
+        message.insert(message.end(), object_id.begin(), object_id.end());
+        if (low == 0x40) message.push_back(std::byte{1});
+        message.insert(message.end(), lively.sound_id.begin(), lively.sound_id.end());
+        for (const auto value : rest) message.push_back(std::byte{value});
+        return message;
+    };
+    const auto accepts = asked(0x29, {0}), declines = asked(0x2a, {}), ends = asked(0x2c, {}),
+               grants = asked(0x40, {5, 0, 0, 0});
+    const auto accepted = homeworldz::viewer::decode_accept_friendship(accepts);
+    const auto declined = homeworldz::viewer::decode_decline_friendship(declines);
+    const auto ended = homeworldz::viewer::decode_terminate_friendship(ends);
+    const auto granted = homeworldz::viewer::decode_grant_user_rights(grants);
+    if (!accepted || accepted->agent_id != owner_id || accepted->session_id != object_id ||
+        accepted->other != lively.sound_id || !declined || declined->other != lively.sound_id ||
+        !ended || ended->other != lively.sound_id || !granted || granted->agent_id != owner_id ||
+        granted->rights.size() != 1 || granted->rights[0].first != lively.sound_id ||
+        granted->rights[0].second != 5 || homeworldz::viewer::decode_accept_friendship(declines) ||
+        homeworldz::viewer::decode_terminate_friendship(accepts) ||
+        homeworldz::viewer::decode_grant_user_rights(std::span(grants).first(grants.size() - 1)))
+        return false;
+    const std::array<homeworldz::viewer::Uuid, 2> both{owner_id, object_id};
+    const auto came = homeworldz::viewer::encode_friends_online(both, true);
+    const auto went = homeworldz::viewer::encode_friends_online(both, false);
+    const auto over = homeworldz::viewer::encode_terminate_friendship(owner_id, object_id);
+    const auto rights = homeworldz::viewer::encode_change_user_rights(owner_id, object_id, 1);
+    if (came.size() != 37 || came[2] != std::byte{1} || came[3] != std::byte{0x42} ||
+        came[4] != std::byte{2} || !std::equal(object_id.begin(), object_id.end(), came.begin() + 21) ||
+        went[3] != std::byte{0x43} || over.size() != 52 || over[3] != std::byte{0x2c} ||
+        !std::equal(object_id.begin(), object_id.end(), over.begin() + 36) ||
+        rights.size() != 41 || rights[3] != std::byte{0x41} || rights[20] != std::byte{1} ||
+        !std::equal(object_id.begin(), object_id.end(), rights.begin() + 21) || rights[37] != std::byte{1})
+        return false;
     const auto page = homeworldz::viewer::encode_load_url(
         "Box", object_id, owner_id, "Read", "https://example.org/");
     if (page.size() != 4 + 5 + 32 + 1 + 6 + 22 || page[3] != std::byte{0xc2} ||

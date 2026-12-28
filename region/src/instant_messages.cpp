@@ -60,12 +60,15 @@ std::optional<PersonalMessage> parse_personal_message(std::string_view body) {
     if (!dialog || !viewer::parse_uuid(message.from_id) || !viewer::parse_uuid(message.to_id))
         return std::nullopt;
     message.dialog = static_cast<int>(*dialog);
-    if (!is_personal_dialog(message.dialog)) return std::nullopt;
+    if (!is_personal_dialog(message.dialog) && message.dialog != friendship_offered &&
+        message.dialog != friendship_accepted)
+        return std::nullopt;
     return message;
 }
 
 std::optional<MessageOutcome> send_personal_message(grid::Transport& grid, const PersonalMessage& message) {
     const auto response = grid.send("POST", "/api/v1/instant-messages", encode_personal_message(message));
+    if (response.status_code == 409) return MessageOutcome{.already_friends = true};
     if (response.status_code != 200) return std::nullopt;
     const auto said = [&](std::string_view name) {
         return response.body.find("\"" + std::string(name) + "\":true") != std::string::npos;
@@ -73,17 +76,42 @@ std::optional<MessageOutcome> send_personal_message(grid::Transport& grid, const
     return MessageOutcome{said("delivered"), said("stored"), said("online")};
 }
 
-std::optional<std::vector<KeptMessage>> retrieve_kept_messages(grid::Transport& grid,
-                                                              std::string_view user_id) {
-    const auto response =
-        grid.send("POST", "/api/v1/instant-messages/" + std::string(user_id) + "/retrieve", {});
+std::optional<Kept> retrieve_kept_messages(grid::Transport& grid, std::string_view user_id, bool login) {
+    const auto response = grid.send("POST", "/api/v1/instant-messages/" + std::string(user_id) +
+                                                "/retrieve" + (login ? "?login=1" : ""), {});
     if (response.status_code != 200) return std::nullopt;
-    std::vector<KeptMessage> kept;
-    for (const auto object : objects_of(response.body, "messages"))
-        kept.push_back({session::json_field(object, "fromUserId"), session::json_field(object, "fromName"),
-                        session::json_field(object, "message"),
-                        static_cast<std::uint32_t>(session::json_number(object, "sentAt").value_or(0.0))});
+    const auto read = [&](std::string_view name) {
+        std::vector<KeptMessage> list;
+        for (const auto object : objects_of(response.body, name))
+            list.push_back({session::json_field(object, "fromUserId"), session::json_field(object, "fromName"),
+                            session::json_field(object, "message"),
+                            static_cast<std::uint32_t>(session::json_number(object, "sentAt").value_or(0.0))});
+        return list;
+    };
+    Kept kept{read("messages"), read("offers"), {}};
+    for (const auto object : objects_of(response.body, "onlineFriends"))
+        kept.online_friends.push_back(session::json_field(object, "userId"));
     return kept;
+}
+
+std::optional<FriendNotice> parse_friend_notice(std::string_view body) {
+    FriendNotice notice{session::json_field(body, "toUserId"), session::json_field(body, "friendId"),
+                        session::json_field(body, "kind"),
+                        static_cast<int>(session::json_number(body, "rights").value_or(0.0))};
+    if (!viewer::parse_uuid(notice.to_id) || !viewer::parse_uuid(notice.friend_id) ||
+        (notice.kind != "online" && notice.kind != "offline" && notice.kind != "removed" &&
+         notice.kind != "rights"))
+        return std::nullopt;
+    return notice;
+}
+
+bool change_friendship(grid::Transport& grid, std::string_view user_id, std::string_view friend_id,
+                       std::string_view action, std::string_view name, int rights) {
+    const auto status = grid.send("POST", "/api/v1/friends/" + std::string(user_id) + "/" +
+                                              std::string(friend_id) + "/" + std::string(action),
+                                  "{\"name\":" + api::json_string(name) + ",\"rights\":" +
+                                      std::to_string(rights) + "}").status_code;
+    return status == 200 || status == 204;
 }
 
 viewer::Uuid conversation_id(const viewer::Uuid& one, const viewer::Uuid& other) {

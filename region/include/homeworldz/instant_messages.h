@@ -25,6 +25,9 @@ struct PersonalMessage {
 // The dialogs of a conversation between two people: the message, a do not
 // disturb answer, and the two that say someone is typing.
 bool is_personal_dialog(int dialog);
+// The offer of friendship and its acceptance, which travel the same way.
+constexpr int friendship_offered = 38;
+constexpr int friendship_accepted = 39;
 
 std::string encode_personal_message(const PersonalMessage& message);
 // nullopt when it does not name two people or is not a dialog of theirs.
@@ -36,6 +39,7 @@ struct MessageOutcome {
     bool delivered{};
     bool stored{};
     bool online{};
+    bool already_friends{};
 };
 // nullopt when the grid refused the message.
 std::optional<MessageOutcome> send_personal_message(grid::Transport& grid, const PersonalMessage& message);
@@ -46,10 +50,29 @@ struct KeptMessage {
     std::string message;
     std::uint32_t sent_at{};
 };
-// Everything the grid kept for someone, oldest first. The grid gives it once.
+struct Kept {
+    std::vector<KeptMessage> messages;
+    std::vector<KeptMessage> offers; // of friendship
+    std::vector<std::string> online_friends;
+};
+// Everything the grid kept for someone, oldest first. The grid gives a message
+// once; at a login it also gives every offer not answered and who is online.
 // nullopt when the grid did not answer as it should.
-std::optional<std::vector<KeptMessage>> retrieve_kept_messages(grid::Transport& grid,
-                                                              std::string_view user_id);
+std::optional<Kept> retrieve_kept_messages(grid::Transport& grid, std::string_view user_id, bool login);
+
+// What the grid tells a region of one user's friend.
+struct FriendNotice {
+    std::string to_id;
+    std::string friend_id;
+    std::string kind; // online, offline, removed or rights
+    int rights{};
+};
+std::optional<FriendNotice> parse_friend_notice(std::string_view body);
+
+// Does something to a friendship (accept, decline, remove, rights), true when
+// the grid did it.
+bool change_friendship(grid::Transport& grid, std::string_view user_id, std::string_view friend_id,
+                       std::string_view action, std::string_view name = {}, int rights = 0);
 
 // The conversation two people share, as a viewer names it.
 viewer::Uuid conversation_id(const viewer::Uuid& one, const viewer::Uuid& other);

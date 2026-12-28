@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/homeworldz/server/grid/internal/eventlog"
 	"github.com/homeworldz/server/grid/internal/presence"
@@ -47,7 +48,15 @@ func (a *API) presenceByUser(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, Error{Code: "invalid_presence", Message: "regionId must be a UUID"})
 			return
 		}
+		// A region says this every 30 seconds; only the first is an arrival.
+		arriving := a.friends != nil && !a.isOnline(r.Context(), userID)
 		value, err := a.presence.Update(r.Context(), userID, request.RegionID)
+		if err == nil {
+			if arriving {
+				a.tellFriends(r.Context(), userID, friendOnline)
+			}
+			a.expectHeartbeat(userID, presence.StaleAfter+time.Second)
+		}
 		a.writePresenceResult(w, value, err)
 	case http.MethodGet:
 		value, err := a.presence.Get(r.Context(), userID)
@@ -65,6 +74,8 @@ func (a *API) presenceByUser(w http.ResponseWriter, r *http.Request) {
 			eventlog.Note(r.Context(), a.events, a.logger, eventlog.Event{
 				Kind: eventlog.KindLogout, UserID: userID,
 			})
+			a.stopExpecting(userID)
+			a.tellFriends(r.Context(), userID, friendOffline)
 			w.WriteHeader(http.StatusNoContent)
 		}
 	default:

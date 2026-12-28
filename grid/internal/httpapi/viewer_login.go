@@ -20,6 +20,7 @@ import (
 
 	"github.com/homeworldz/server/grid/internal/arrival"
 	"github.com/homeworldz/server/grid/internal/eventlog"
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/gestures"
 	"github.com/homeworldz/server/grid/internal/identity"
 	"github.com/homeworldz/server/grid/internal/inventory"
@@ -214,6 +215,7 @@ type loginFields struct {
 	folders           []inventory.Folder
 	libFolders        []inventory.Folder
 	gestures          []gestures.Gesture
+	friends           []friends.Friend
 }
 
 // resolveViewerLogin performs authentication, region resolution, circuit
@@ -464,6 +466,13 @@ func (a *API) resolveViewerLogin(r *http.Request, firstRaw, lastRaw, passwd, sta
 			activeGestures = set
 		}
 	}
+	var friendList []friends.Friend
+	if a.friends != nil {
+		var friendsErr error
+		if friendList, friendsErr = a.friends.List(r.Context(), session.UserID); friendsErr != nil && a.logger != nil {
+			a.logger.Error("login friends list", "error", friendsErr)
+		}
+	}
 	return &loginFields{
 		agentID: session.UserID, sessionID: session.ID, secureID: session.SecureID,
 		first: first, last: last, circuit: circuit,
@@ -476,6 +485,7 @@ func (a *API) resolveViewerLogin(r *http.Request, firstRaw, lastRaw, passwd, sta
 		folders:           folders,
 		libFolders:        inventory.LibraryFolders(),
 		gestures:          activeGestures,
+		friends:           friendList,
 	}, "", ""
 }
 
@@ -492,6 +502,12 @@ func (a *API) xmlrpcLoginResponse(f *loginFields) rpcOutputValue {
 		gestureValues = append(gestureValues, rpcStructValue(
 			rpcField("item_id", rpcString(g.ItemID)), rpcField("asset_id", rpcString(g.AssetID))))
 	}
+	buddies := make([]rpcOutputValue, 0, len(f.friends))
+	for _, friend := range f.friends {
+		buddies = append(buddies, rpcStructValue(rpcField("buddy_id", rpcString(friend.UserID)),
+			rpcField("buddy_rights_given", rpcInt(friend.RightsGiven)),
+			rpcField("buddy_rights_has", rpcInt(friend.RightsHeld))))
+	}
 	members := []rpcOutputMember{
 		rpcField("login", rpcString("true")), rpcField("message", rpcString(a.welcomeMessage(f.first+" "+f.last))),
 		rpcField("agent_id", rpcString(f.agentID)), rpcField("session_id", rpcString(f.sessionID)),
@@ -507,7 +523,7 @@ func (a *API) xmlrpcLoginResponse(f *loginFields) rpcOutputValue {
 		rpcField("inventory-root", rpcArrayValue(root)), rpcField("inventory-skeleton", rpcArrayValue(skeleton...)),
 		rpcField("inventory-lib-root", rpcArrayValue(libraryRoot)), rpcField("inventory-lib-owner", rpcArrayValue(libraryOwner)),
 		rpcField("inventory-skel-lib", rpcArrayValue(librarySkeleton...)), rpcField("login-flags", rpcArrayValue()),
-		rpcField("gestures", rpcArrayValue(gestureValues...)), rpcField("buddy-list", rpcArrayValue()),
+		rpcField("gestures", rpcArrayValue(gestureValues...)), rpcField("buddy-list", rpcArrayValue(buddies...)),
 	}
 	if f.appearanceService != "" {
 		members = append(members, rpcField("agent_appearance_service", rpcString(f.appearanceService)))

@@ -21,6 +21,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/durability"
 	"github.com/homeworldz/server/grid/internal/estate"
 	"github.com/homeworldz/server/grid/internal/eventlog"
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/gestures"
 	"github.com/homeworldz/server/grid/internal/identity"
 	"github.com/homeworldz/server/grid/internal/inventory"
@@ -57,7 +58,12 @@ type API struct {
 	identity      identity.Store
 	presence      presence.Store
 	messages      messages.Store
-	inventory     inventory.Store
+	friends       friends.Store
+	// One timer for each user online, run out when their region stops saying
+	// they are there. See expectHeartbeat.
+	heartbeats     map[string]*time.Timer
+	heartbeatMutex sync.Mutex
+	inventory      inventory.Store
 	// One AIS mutation per user at a time. A folder's version is read
 	// after the change commits, so two overlapping mutations each answer
 	// with whatever the folder looked like once both had landed — the
@@ -127,7 +133,9 @@ type Options struct {
 	Presence       presence.Store
 	// Messages keeps instant messages for people who are not online. Nil
 	// leaves a message that cannot be delivered at once unstored.
-	Messages  messages.Store
+	Messages messages.Store
+	// Friends keeps friendships. Nil leaves every list empty and refuses offers.
+	Friends   friends.Store
 	Inventory inventory.Store
 	Assets    assetmeta.Store
 	Vault     vault.Store
@@ -180,7 +188,7 @@ func New(ready ReadinessChecker, version string, options Options) http.Handler {
 		passwordURL:   strings.TrimSpace(options.PasswordURL),
 		websiteAPIURL: strings.TrimRight(strings.TrimSpace(options.WebsiteAPIURL), "/"),
 		logger:        options.Logger,
-		regions:       options.Regions, identity: options.Identity, presence: options.Presence, messages: options.Messages,
+		regions:       options.Regions, identity: options.Identity, presence: options.Presence, messages: options.Messages, friends: options.Friends,
 		inventory: options.Inventory, assets: options.Assets, vault: options.Vault,
 		renditions: options.Renditions, workerToken: options.WorkerToken,
 		serviceToken: options.ServiceToken,
@@ -255,6 +263,7 @@ func New(ready ReadinessChecker, version string, options Options) http.Handler {
 	mux.HandleFunc("/api/v1/sessions/", a.sessionByID)
 	mux.HandleFunc("/api/v1/presence", a.presenceRoot)
 	mux.HandleFunc("/api/v1/presence/", a.presenceByUser)
+	mux.HandleFunc("/api/v1/friends/", a.friendsByUser)
 	mux.HandleFunc("/api/v1/instant-messages", a.instantMessagesRoot)
 	mux.HandleFunc("/api/v1/instant-messages/", a.instantMessagesByUser)
 	mux.HandleFunc("/api/v1/locations/", a.locationByUser)

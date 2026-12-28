@@ -24,6 +24,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/config"
 	"github.com/homeworldz/server/grid/internal/estate"
 	"github.com/homeworldz/server/grid/internal/eventlog"
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/gestures"
 	"github.com/homeworldz/server/grid/internal/httpapi"
 	"github.com/homeworldz/server/grid/internal/identity"
@@ -210,6 +211,7 @@ func main() {
 			Identity:          identityStore(db),
 			Presence:          presenceStore(db),
 			Messages:          messageStore(db),
+			Friends:           friendStore(db),
 			Inventory:         inventoryStore(db),
 			Assets:            assetStore(db),
 			Vault:             assetVault,
@@ -344,6 +346,13 @@ func presenceStore(db *sql.DB) presence.Store {
 		return nil
 	}
 	return presence.NewPostgresStore(db)
+}
+
+func friendStore(db *sql.DB) friends.Store {
+	if db == nil {
+		return nil
+	}
+	return friends.NewPostgresStore(db)
 }
 
 func messageStore(db *sql.DB) messages.Store {

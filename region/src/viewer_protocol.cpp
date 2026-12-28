@@ -1666,6 +1666,83 @@ std::optional<InstantMessage> decode_instant_message(std::span<const std::byte> 
     return result;
 }
 
+namespace {
+// The Low-frequency number of a message, as its first four bytes.
+std::array<std::byte, 4> low_id(std::uint16_t number) {
+    return {std::byte{0xff}, std::byte{0xff}, static_cast<std::byte>(number >> 8),
+            static_cast<std::byte>(number & 0xff)};
+}
+
+// Agent, session, and the one id that names the other person.
+std::optional<FriendshipChange> read_friendship_change(std::span<const std::byte> payload,
+                                                       std::uint16_t number) {
+    const auto id = low_id(number);
+    if (payload.size() < 52 || !std::equal(id.begin(), id.end(), payload.begin())) return std::nullopt;
+    FriendshipChange change;
+    change.agent_id = read_uuid(payload, 4);
+    change.session_id = read_uuid(payload, 20);
+    change.other = read_uuid(payload, 36);
+    return change;
+}
+} // namespace
+
+std::optional<FriendshipChange> decode_accept_friendship(std::span<const std::byte> payload) {
+    // The folders after it are where the viewer files a calling card, which
+    // it does for itself.
+    return read_friendship_change(payload, 297);
+}
+
+std::optional<FriendshipChange> decode_decline_friendship(std::span<const std::byte> payload) {
+    return read_friendship_change(payload, 298);
+}
+
+std::optional<FriendshipChange> decode_terminate_friendship(std::span<const std::byte> payload) {
+    return read_friendship_change(payload, 300);
+}
+
+std::optional<GrantUserRights> decode_grant_user_rights(std::span<const std::byte> payload) {
+    const auto id = low_id(320);
+    if (payload.size() < 37 || !std::equal(id.begin(), id.end(), payload.begin())) return std::nullopt;
+    const auto count = std::to_integer<std::size_t>(payload[36]);
+    if (payload.size() != 37 + count * 20) return std::nullopt;
+    GrantUserRights result;
+    result.agent_id = read_uuid(payload, 4);
+    result.session_id = read_uuid(payload, 20);
+    for (std::size_t index = 0; index < count; ++index)
+        result.rights.emplace_back(read_uuid(payload, 37 + index * 20),
+                                   static_cast<std::int32_t>(read_le_u32(payload, 53 + index * 20)));
+    return result;
+}
+
+std::vector<std::byte> encode_friends_online(std::span<const Uuid> friends, bool online) {
+    if (friends.empty() || friends.size() > 255) return {};
+    const auto id = low_id(online ? 322 : 323);
+    std::vector<std::byte> output(id.begin(), id.end());
+    output.push_back(static_cast<std::byte>(friends.size()));
+    for (const auto& friend_id : friends) append_uuid(output, friend_id);
+    return output;
+}
+
+std::vector<std::byte> encode_terminate_friendship(const Uuid& agent, const Uuid& other) {
+    const auto id = low_id(300);
+    std::vector<std::byte> output(id.begin(), id.end());
+    append_uuid(output, agent);
+    append_uuid(output, Uuid{}); // session
+    append_uuid(output, other);
+    return output;
+}
+
+std::vector<std::byte> encode_change_user_rights(const Uuid& granter, const Uuid& friend_id,
+                                                 std::int32_t rights) {
+    const auto id = low_id(321);
+    std::vector<std::byte> output(id.begin(), id.end());
+    append_uuid(output, granter);
+    output.push_back(std::byte{1});
+    append_uuid(output, friend_id);
+    append_le_u32(output, static_cast<std::uint32_t>(rights));
+    return output;
+}
+
 std::optional<AgentMessage> decode_retrieve_instant_messages(std::span<const std::byte> payload) {
     // RetrieveInstantMessages (Low 255), whose number is an 0xff byte of its own.
     constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
