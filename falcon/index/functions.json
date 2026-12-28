@@ -17659,7 +17659,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwAvatarName2Key"
  },
  {
@@ -17842,7 +17842,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwColorConvert"
  },
  {
@@ -17992,7 +17992,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwFormatTime"
  },
  {
@@ -18048,7 +18048,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetAgentData"
  },
  {
@@ -18086,7 +18086,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetAgentList"
  },
  {
@@ -18415,7 +18415,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkNotecardLine"
  },
  {
@@ -18458,7 +18458,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkNotecardSegment"
  },
  {
@@ -18486,7 +18486,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkNumberOfNotecardLines"
  },
  {
@@ -18503,7 +18503,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLocalTime"
  },
  {
@@ -18520,7 +18520,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLocalTimeOffset"
  },
  {
@@ -18558,7 +18558,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetNotecardSegment"
  },
  {
@@ -18604,7 +18604,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetWorldBoundingBox"
  },
  {
@@ -18907,7 +18907,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwIsPlusUser"
  },
  {
@@ -19189,7 +19189,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwNameToColor"
  },
  {
@@ -19450,7 +19450,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwRezAt"
  },
  {
@@ -19493,7 +19493,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwRezAtRoot"
  },
  {
@@ -19536,7 +19536,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwRezObject"
  },
  {
@@ -19881,7 +19881,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwStartLinkAnimation"
  },
  {
@@ -19909,7 +19909,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwStopLinkAnimation"
  },
  {

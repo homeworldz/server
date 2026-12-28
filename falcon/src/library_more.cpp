@@ -3,14 +3,18 @@
 // first part and the table both are reached through.
 
 #include <algorithm>
+#include <array>
+#include <cctype>
 #include <cmath>
 #include <cstdint>
+#include <ctime>
 #include <iterator>
 #include <limits>
 #include <random>
 #include <regex>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 #include "digest.h"
@@ -836,6 +840,313 @@ Value iwSubStringIndex(Args args) {
     return integer(hit == std::u32string::npos ? -1 : static_cast<std::int64_t>(hit));
 }
 
+// ---------------------------------------------------------------------------
+// InWorldz colours and times.
+
+// Hue, saturation and a third part, each 0 to 1, as Halcyon reckons them.
+double hue_part(double v1, double v2, double h) {
+    if (h < 0) h += 1;
+    if (h > 1) h -= 1;
+    if (6 * h < 1) return v1 + (v2 - v1) * 6 * h;
+    if (2 * h < 1) return v2;
+    if (3 * h < 2) return v1 + (v2 - v1) * (2.0 / 3.0 - h) * 6;
+    return v1;
+}
+
+void rgb_from(std::array<double, 3>& c, int space) {
+    const double h = c[0], s = c[1], third = c[2];
+    if (s == 0) {
+        c = {third, third, third};
+        return;
+    }
+    if (space == 1) {
+        const double v2 = third < 0.5 ? third * (1 + s) : (third + s) - s * third;
+        const double v1 = 2 * third - v2;
+        c = {hue_part(v1, v2, h + 1.0 / 3.0), hue_part(v1, v2, h), hue_part(v1, v2, h - 1.0 / 3.0)};
+        return;
+    }
+    double sixth = h * 6;
+    if (sixth == 6) sixth = 0;
+    const int i = static_cast<int>(sixth);
+    const double v1 = third * (1 - s), v2 = third * (1 - s * (sixth - i)),
+                 v3 = third * (1 - s * (1 - (sixth - i)));
+    switch (i) {
+    case 0: c = {third, v3, v1}; break;
+    case 1: c = {v2, third, v1}; break;
+    case 2: c = {v1, third, v3}; break;
+    case 3: c = {v1, v2, third}; break;
+    case 4: c = {v3, v1, third}; break;
+    default: c = {third, v1, v2}; break;
+    }
+}
+
+void rgb_to(std::array<double, 3>& c, int space) {
+    const double r = c[0], g = c[1], b = c[2];
+    const double low = (std::min)({r, g, b}), high = (std::max)({r, g, b}), spread = high - low;
+    double h = 0, s = 0;
+    const double third = space == 1 ? (high + low) / 2 : high;
+    if (spread != 0) {
+        s = space == 2 ? spread / high
+            : third < 0.5 ? spread / (high + low) : spread / (2 - high - low);
+        const double vr = ((high - r) / 6 + high / 2) / spread, vg = ((high - g) / 6 + high / 2) / spread,
+                     vb = ((high - b) / 6 + high / 2) / spread;
+        if (r == high) h = vb - vg;
+        else if (g == high) h = 1.0 / 3.0 + vr - vb;
+        else h = 2.0 / 3.0 + vg - vr;
+        if (h < 0) h += 1;
+        if (h > 1) h -= 1;
+    }
+    c = {h, s, third};
+}
+
+// IW_COLOR_RGB 0, HSL 1, HSV 2.
+Value iwColorConvert(Args args) {
+    std::array<double, 3> c{args[0].components[0], args[0].components[1], args[0].components[2]};
+    const auto from = args[1].integer, to = args[2].integer;
+    if (from != to) {
+        if (from == 1 || from == 2) rgb_from(c, from);
+        if (to == 1 || to == 2) rgb_to(c, to);
+    }
+    return Value::make_vector(c[0], c[1], c[2]);
+}
+
+// The colours a web page knows by name. Anything else is black.
+Value iwNameToColor(Args args) {
+    static const std::unordered_map<std::string_view, std::uint32_t> named{
+    {"aliceblue", 0xf0f8ff},
+    {"antiquewhite", 0xfaebd7},
+    {"aqua", 0x00ffff},
+    {"aquamarine", 0x7fffd4},
+    {"azure", 0xf0ffff},
+    {"beige", 0xf5f5dc},
+    {"bisque", 0xffe4c4},
+    {"black", 0x000000},
+    {"blanchedalmond", 0xffebcd},
+    {"blue", 0x0000ff},
+    {"blueviolet", 0x8a2be2},
+    {"brown", 0xa52a2a},
+    {"burlywood", 0xdeb887},
+    {"cadetblue", 0x5f9ea0},
+    {"chartreuse", 0x7fff00},
+    {"chocolate", 0xd2691e},
+    {"coral", 0xff7f50},
+    {"cornflowerblue", 0x6495ed},
+    {"cornsilk", 0xfff8dc},
+    {"crimson", 0xdc143c},
+    {"cyan", 0x00ffff},
+    {"darkblue", 0x00008b},
+    {"darkcyan", 0x008b8b},
+    {"darkgoldenrod", 0xb8860b},
+    {"darkgray", 0xa9a9a9},
+    {"darkgreen", 0x006400},
+    {"darkkhaki", 0xbdb76b},
+    {"darkmagenta", 0x8b008b},
+    {"darkolivegreen", 0x556b2f},
+    {"darkorange", 0xff8c00},
+    {"darkorchid", 0x9932cc},
+    {"darkred", 0x8b0000},
+    {"darksalmon", 0xe9967a},
+    {"darkseagreen", 0x8fbc8f},
+    {"darkslateblue", 0x483d8b},
+    {"darkslategray", 0x2f4f4f},
+    {"darkturquoise", 0x00ced1},
+    {"darkviolet", 0x9400d3},
+    {"deeppink", 0xff1493},
+    {"deepskyblue", 0x00bfff},
+    {"dimgray", 0x696969},
+    {"dodgerblue", 0x1e90ff},
+    {"firebrick", 0xb22222},
+    {"floralwhite", 0xfffaf0},
+    {"forestgreen", 0x228b22},
+    {"fuchsia", 0xff00ff},
+    {"gainsboro", 0xdcdcdc},
+    {"ghostwhite", 0xf8f8ff},
+    {"gold", 0xffd700},
+    {"goldenrod", 0xdaa520},
+    {"gray", 0x808080},
+    {"green", 0x008000},
+    {"greenyellow", 0xadff2f},
+    {"honeydew", 0xf0fff0},
+    {"hotpink", 0xff69b4},
+    {"indianred", 0xcd5c5c},
+    {"indigo", 0x4b0082},
+    {"ivory", 0xfffff0},
+    {"khaki", 0xf0e68c},
+    {"lavender", 0xe6e6fa},
+    {"lavenderblush", 0xfff0f5},
+    {"lawngreen", 0x7cfc00},
+    {"lemonchiffon", 0xfffacd},
+    {"lightblue", 0xadd8e6},
+    {"lightcoral", 0xf08080},
+    {"lightcyan", 0xe0ffff},
+    {"lightgoldenrodyellow", 0xfafad2},
+    {"lightgray", 0xd3d3d3},
+    {"lightgreen", 0x90ee90},
+    {"lightpink", 0xffb6c1},
+    {"lightsalmon", 0xffa07a},
+    {"lightseagreen", 0x20b2aa},
+    {"lightskyblue", 0x87cefa},
+    {"lightslategray", 0x778899},
+    {"lightsteelblue", 0xb0c4de},
+    {"lightyellow", 0xffffe0},
+    {"lime", 0x00ff00},
+    {"limegreen", 0x32cd32},
+    {"linen", 0xfaf0e6},
+    {"magenta", 0xff00ff},
+    {"maroon", 0x800000},
+    {"mediumaquamarine", 0x66cdaa},
+    {"mediumblue", 0x0000cd},
+    {"mediumorchid", 0xba55d3},
+    {"mediumpurple", 0x9370db},
+    {"mediumseagreen", 0x3cb371},
+    {"mediumslateblue", 0x7b68ee},
+    {"mediumspringgreen", 0x00fa9a},
+    {"mediumturquoise", 0x48d1cc},
+    {"mediumvioletred", 0xc71585},
+    {"midnightblue", 0x191970},
+    {"mintcream", 0xf5fffa},
+    {"mistyrose", 0xffe4e1},
+    {"moccasin", 0xffe4b5},
+    {"navajowhite", 0xffdead},
+    {"navy", 0x000080},
+    {"oldlace", 0xfdf5e6},
+    {"olive", 0x808000},
+    {"olivedrab", 0x6b8e23},
+    {"orange", 0xffa500},
+    {"orangered", 0xff4500},
+    {"orchid", 0xda70d6},
+    {"palegoldenrod", 0xeee8aa},
+    {"palegreen", 0x98fb98},
+    {"paleturquoise", 0xafeeee},
+    {"palevioletred", 0xdb7093},
+    {"papayawhip", 0xffefd5},
+    {"peachpuff", 0xffdab9},
+    {"peru", 0xcd853f},
+    {"pink", 0xffc0cb},
+    {"plum", 0xdda0dd},
+    {"powderblue", 0xb0e0e6},
+    {"purple", 0x800080},
+    {"red", 0xff0000},
+    {"rosybrown", 0xbc8f8f},
+    {"royalblue", 0x4169e1},
+    {"saddlebrown", 0x8b4513},
+    {"salmon", 0xfa8072},
+    {"sandybrown", 0xf4a460},
+    {"seagreen", 0x2e8b57},
+    {"seashell", 0xfff5ee},
+    {"sienna", 0xa0522d},
+    {"silver", 0xc0c0c0},
+    {"skyblue", 0x87ceeb},
+    {"slateblue", 0x6a5acd},
+    {"slategray", 0x708090},
+    {"snow", 0xfffafa},
+    {"springgreen", 0x00ff7f},
+    {"steelblue", 0x4682b4},
+    {"tan", 0xd2b48c},
+    {"teal", 0x008080},
+    {"thistle", 0xd8bfd8},
+    {"tomato", 0xff6347},
+    {"turquoise", 0x40e0d0},
+    {"violet", 0xee82ee},
+    {"wheat", 0xf5deb3},
+    {"white", 0xffffff},
+    {"whitesmoke", 0xf5f5f5},
+    {"yellow", 0xffff00},
+    {"yellowgreen", 0x9acd32},
+    };
+    std::string wanted;
+    for (const char character : args[0].str)
+        if (character != ' ')
+            wanted += static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+    const auto found = named.find(wanted);
+    const std::uint32_t rgb = found == named.end() ? 0 : found->second;
+    return Value::make_vector(((rgb >> 16) & 0xFF) / 255.0, ((rgb >> 8) & 0xFF) / 255.0, (rgb & 0xFF) / 255.0);
+}
+
+std::tm broken_down(std::time_t when, bool local) {
+    std::tm parts{};
+#ifdef _WIN32
+    if (local) localtime_s(&parts, &when);
+    else gmtime_s(&parts, &when);
+#else
+    if (local) localtime_r(&when, &parts);
+    else gmtime_r(&when, &parts);
+#endif
+    return parts;
+}
+
+// How far the clock of the machine the region runs on is from UTC, in
+// seconds, at a given moment.
+std::int64_t local_offset(std::time_t when) {
+    const std::tm local = broken_down(when, true), utc = broken_down(when, false);
+    const auto days = [](const std::tm& t) { return static_cast<std::int64_t>(t.tm_year) * 366 + t.tm_yday; };
+    const std::int64_t day = days(local) == days(utc) ? 0 : days(local) > days(utc) ? 1 : -1;
+    return day * 86400 + (local.tm_hour - utc.tm_hour) * 3600 + (local.tm_min - utc.tm_min) * 60 +
+           (local.tm_sec - utc.tm_sec);
+}
+
+Value iwGetLocalTimeOffset(Args) { return integer(local_offset(std::time(nullptr))); }
+Value iwGetLocalTime(Args) {
+    const std::time_t now = std::time(nullptr);
+    return integer(static_cast<std::int64_t>(now) + local_offset(now));
+}
+
+// A time written out by a .NET custom format: runs of y, M, d, H, h, m, s
+// and t stand for parts of the date, quotes and a backslash keep text as it
+// is, and everything else is copied.
+Value iwFormatTime(Args args) {
+    static const char* const months[] = {"January", "February", "March", "April", "May", "June", "July",
+        "August", "September", "October", "November", "December"};
+    static const char* const weekdays[] = {"Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday",
+        "Saturday"};
+    const std::tm t = broken_down(static_cast<std::time_t>(args[0].integer), args[1].integer == 0);
+    const std::string format = args[2].str.empty() ? "yyyy'-'MM'-'dd' 'HH':'mm':'ss" : args[2].str;
+    const auto padded = [](int value, std::size_t width) {
+        std::string digits = std::to_string(value);
+        if (digits.size() < width) digits.insert(0, width - digits.size(), '0');
+        return digits;
+    };
+    std::string written;
+    for (std::size_t i = 0; i < format.size();) {
+        const char c = format[i];
+        if (c == '\\') {
+            if (i + 1 < format.size()) written += format[i + 1];
+            i += 2;
+            continue;
+        }
+        if (c == '\'' || c == '"') {
+            const auto close = format.find(c, i + 1);
+            written += format.substr(i + 1, close == std::string::npos ? std::string::npos : close - i - 1);
+            i = close == std::string::npos ? format.size() : close + 1;
+            continue;
+        }
+        std::size_t run = 1;
+        while (i + run < format.size() && format[i + run] == c) ++run;
+        const int hour12 = t.tm_hour % 12 == 0 ? 12 : t.tm_hour % 12;
+        switch (c) {
+        case 'y':
+            written += run <= 2 ? padded((t.tm_year + 1900) % 100, run) : padded(t.tm_year + 1900, run);
+            break;
+        case 'M':
+            written += run >= 4 ? months[t.tm_mon] : run == 3 ? std::string(months[t.tm_mon]).substr(0, 3)
+                                                              : padded(t.tm_mon + 1, run);
+            break;
+        case 'd':
+            written += run >= 4 ? weekdays[t.tm_wday] : run == 3 ? std::string(weekdays[t.tm_wday]).substr(0, 3)
+                                                                 : padded(t.tm_mday, run);
+            break;
+        case 'H': written += padded(t.tm_hour, (std::min<std::size_t>)(run, 2)); break;
+        case 'h': written += padded(hour12, (std::min<std::size_t>)(run, 2)); break;
+        case 'm': written += padded(t.tm_min, (std::min<std::size_t>)(run, 2)); break;
+        case 's': written += padded(t.tm_sec, (std::min<std::size_t>)(run, 2)); break;
+        case 't': written += run == 1 ? (t.tm_hour < 12 ? "A" : "P") : (t.tm_hour < 12 ? "AM" : "PM"); break;
+        default: written.append(run, c); break;
+        }
+        i += run;
+    }
+    return string(std::move(written));
+}
+
 Value iwReverseString(Args args) {
     std::u32string points = text::decode(args[0].str);
     std::reverse(points.begin(), points.end());
@@ -1302,6 +1613,11 @@ const Builtin more_builtins[] = {
     {"iwFormatString", iwFormatString},
     {"iwSubStringIndex", iwSubStringIndex},
     {"iwReverseString", iwReverseString},
+    {"iwColorConvert", iwColorConvert},
+    {"iwNameToColor", iwNameToColor},
+    {"iwFormatTime", iwFormatTime},
+    {"iwGetLocalTime", iwGetLocalTime},
+    {"iwGetLocalTimeOffset", iwGetLocalTimeOffset},
     {"iwReplaceString", iwReplaceString},
     {"iwChar2Int", iwChar2Int},
     {"iwInt2Char", iwInt2Char},

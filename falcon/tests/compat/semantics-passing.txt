@@ -12,6 +12,7 @@ Halcyon: functions and globals after the states are visible everywhere
 Halcyon: iw* signatures are its compiler's (iwDeliverInventory returns an integer)
 Halcyon: the constants only its compiler defines
 INT_MIN / -1 is INT_MIN, INT_MIN % -1 is 0
+InWorldz colours and times
 InWorldz iw* functions are known to the compiler
 InWorldz string and list extensions
 InWorldz: a handler may declare string where the event passes a key

@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 388 |
+| Functions Falcon runs today | 407 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -634,21 +634,21 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void botWanderWithin(key botID, vector origin, float xDistance, float yDistance, list options)` | npc | 17803 |  |
 | `void botWhisper(key botID, integer channel, string message)` | npc | 17870 |  |
 | `integer iwActiveGroup(key target, key group)` | avatar | 7937 |  |
-| `key iwAvatarName2Key(string firstname, string lastname)` | avatar | 14708 |  |
+| `key iwAvatarName2Key(string firstname, string lastname)` | avatar | 14708 | yes |
 | `key iwAvatarOnLink(integer linknum)` | avatar | 8710 | yes |
 | `integer iwChar2Int(string src, integer index)` | lang | 15902 | yes |
 | `integer iwCheckRezError(vector pos, integer isTemp, integer landImpact)` | inventory | 3150 |  |
 | `float iwClampFloat(float value, float min, float max)` | lang | 3138 | yes |
 | `integer iwClampInt(integer value, integer min, integer max)` | lang | 3126 | yes |
-| `vector iwColorConvert(vector input, integer color1, integer color2)` | prim | 7473 |  |
+| `vector iwColorConvert(vector input, integer color1, integer color2)` | prim | 7473 | yes |
 | `integer iwDeliverInventory(integer linknumber, key destination, string inventory)` | inventory | 5475 |  |
 | `integer iwDeliverInventoryList(integer linknumber, key destination, string category, list inventory)` | inventory | 8536 |  |
 | `key iwDetectedBot()` | sensor | 18103 |  |
 | `string iwFormatString(string str, list values)` | lang | 15924 | yes |
-| `string iwFormatTime(integer unixtime, integer isUTC, string format)` | lang | 2676 |  |
+| `string iwFormatTime(integer unixtime, integer isUTC, string format)` | lang | 2676 | yes |
 | `float iwFrandRange(float min, float max)` | script | 798 | yes |
-| `string iwGetAgentData(key id, integer data)` | avatar | 5617 |  |
-| `list iwGetAgentList(integer scope, vector minPos, vector maxPos, list args)` | sensor | 14433 |  |
+| `string iwGetAgentData(key id, integer data)` | avatar | 5617 | yes |
+| `list iwGetAgentList(integer scope, vector minPos, vector maxPos, list args)` | sensor | 14433 | yes |
 | `vector iwGetAngularVelocity()` | motion | 2636 | yes |
 | `integer iwGetAppearanceParam(key who, integer which)` | avatar | 14875 |  |
 | `key iwGetLastOwner()` | prim | 8715 |  |
@@ -660,14 +660,14 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer iwGetLinkInventoryNumber(integer linknumber, integer type)` | inventory | 5045 | yes |
 | `integer iwGetLinkInventoryPermMask(integer linknumber, string item, integer mask)` | inventory | 12678 | yes |
 | `integer iwGetLinkInventoryType(integer linknumber, string name)` | inventory | 13337 | yes |
-| `key iwGetLinkNotecardLine(integer linknumber, string name, integer line)` | inventory | 14677 |  |
-| `key iwGetLinkNotecardSegment(integer linknumber, string name, integer line, integer startOffset, integer maxLength)` | inventory | 14689 |  |
-| `key iwGetLinkNumberOfNotecardLines(integer linknumber, string name)` | inventory | 14589 |  |
-| `integer iwGetLocalTime()` | script | 2666 |  |
-| `integer iwGetLocalTimeOffset()` | script | 2671 |  |
-| `key iwGetNotecardSegment(string name, integer line, integer startOffset, integer maxLength)` | inventory | 14672 |  |
+| `key iwGetLinkNotecardLine(integer linknumber, string name, integer line)` | inventory | 14677 | yes |
+| `key iwGetLinkNotecardSegment(integer linknumber, string name, integer line, integer startOffset, integer maxLength)` | inventory | 14689 | yes |
+| `key iwGetLinkNumberOfNotecardLines(integer linknumber, string name)` | inventory | 14589 | yes |
+| `integer iwGetLocalTime()` | script | 2666 | yes |
+| `integer iwGetLocalTimeOffset()` | script | 2671 | yes |
+| `key iwGetNotecardSegment(string name, integer line, integer startOffset, integer maxLength)` | inventory | 14672 | yes |
 | `float iwGetObjectMassMKS(key id)` | motion | 12879 | yes |
-| `list iwGetWorldBoundingBox(key obj)` | motion | 10787 |  |
+| `list iwGetWorldBoundingBox(key obj)` | motion | 10787 | yes |
 | `void iwGiveLinkInventory(integer linknumber, key destination, string inventory)` | inventory | 5471 | yes |
 | `void iwGiveLinkInventoryList(integer linknumber, key destination, string category, list inventory)` | inventory | 8532 | yes |
 | `key iwGiveMoney(key destination, integer amount)` | money | 3097 |  |
@@ -678,7 +678,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `string iwInt2Char(integer num)` | lang | 15910 | yes |
 | `integer iwIntRand(integer max)` | lang | 792 | yes |
 | `integer iwIntRandRange(integer min, integer max)` | lang | 785 | yes |
-| `integer iwIsPlusUser(key id)` | avatar | 5629 |  |
+| `integer iwIsPlusUser(key id)` | avatar | 5629 | yes |
 | `void iwLinkStandTarget(integer linknumber, vector offset, rotation rot)` | motion | 18514 |  |
 | `void iwLinkTargetOmega(integer linknumber, vector axis, float spinrate, float gain)` | motion | 4369 | yes |
 | `integer iwListIncludesElements(list src, list elements, integer any)` | lang | 15869 | yes |
@@ -687,7 +687,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void iwMakeNotecard(string notecardName, list contents)` | inventory | 14750 |  |
 | `integer iwMatchList(list list1, list list2, integer matchType)` | lang | 16022 | yes |
 | `integer iwMatchString(string str, string pattern, integer matchType)` | lang | 15973 | yes |
-| `vector iwNameToColor(string name)` | prim | 7485 |  |
+| `vector iwNameToColor(string name)` | prim | 7485 | yes |
 | `list iwParseString2List(string str, list separators, list in_spacers, list args)` | lang | 7591 | yes |
 | `integer iwRemoteLoadScriptPin(key target, string name, integer pin, integer running, integer start_param)` | inventory | 8902 |  |
 | `void iwRemoveLinkInventory(integer linknumber, string name)` | inventory | 5498 | yes |
@@ -695,9 +695,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `key iwRequestAnimationData(string name)` | avatar | 5695 |  |
 | `list iwReverseList(list src, integer stride)` | lang | 15786 | yes |
 | `string iwReverseString(string src)` | lang | 15805 | yes |
-| `string iwRezAt(string inventory, integer rezAtRoot, vector pos, vector vel, rotation rot, integer param)` | inventory | 3155 |  |
-| `key iwRezAtRoot(string inventory, vector pos, vector vel, rotation rot, integer param)` | inventory | 3261 |  |
-| `key iwRezObject(string inventory, vector pos, vector vel, rotation rot, integer param)` | inventory | 3290 |  |
+| `string iwRezAt(string inventory, integer rezAtRoot, vector pos, vector vel, rotation rot, integer param)` | inventory | 3155 | yes |
+| `key iwRezAtRoot(string inventory, vector pos, vector vel, rotation rot, integer param)` | inventory | 3261 | yes |
+| `key iwRezObject(string inventory, vector pos, vector vel, rotation rot, integer param)` | inventory | 3290 | yes |
 | `key iwRezPrim(list primParams, list particleSystem, list inventory, vector lslpos, vector lslvel, rotation lslrot, integer param)` | inventory | 3325 |  |
 | `list iwSearchInventory(integer type, string pattern, integer matchType)` | inventory | 5171 | yes |
 | `list iwSearchLinkInventory(integer link, integer type, string pattern, integer matchtype)` | inventory | 5176 | yes |
@@ -707,8 +707,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void iwSetWind(integer type, vector offset, vector speed)` | environment | 1459 |  |
 | `string iwSHA256String(string src)` | lang | 9054 | yes |
 | `void iwStandTarget(vector offset, rotation rot)` | motion | 18509 |  |
-| `void iwStartLinkAnimation(integer linknumber, string anim)` | avatar | 4140 |  |
-| `void iwStopLinkAnimation(integer linknumber, string anim)` | avatar | 4263 |  |
+| `void iwStartLinkAnimation(integer linknumber, string anim)` | avatar | 4140 | yes |
+| `void iwStopLinkAnimation(integer linknumber, string anim)` | avatar | 4263 | yes |
 | `string iwStringCodec(string str, string codec, integer operation, list extraParams)` | lang | 16669 |  |
 | `integer iwSubStringIndex(string source, string pattern, integer offset, integer isCaseSensitive)` | lang | 6474 | yes |
 | `void iwTeleportAgent(string agent, string region, vector pos, vector lookAt)` | avatar | 14971 |  |

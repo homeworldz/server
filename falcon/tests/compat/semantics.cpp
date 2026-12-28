@@ -669,6 +669,17 @@ void inworldz() {
                  "(string)iwVerifyType(\"1.5\", 0) + (string)iwVerifyType(\"<1,2,3>\", 0) + (string)iwVerifyType(\"x\", 0));",
                  "llOwnerSay((string)iwMatchString(\"hello world\", \"h.*d\", 2) + (string)iwMatchString(\"aXbXc\", \"X\", 3));"}),
            {"cba 65 B a+b+c 2", "3412 112 110", "Bob has 3 1253", "12"});
+    expect("InWorldz colours and times",
+           says("",
+                {"llOwnerSay((string)iwNameToColor(\"Dark Orange\") + (string)iwNameToColor(\"nosuch\"));",
+                 "llOwnerSay((string)iwColorConvert(<1.0, 0.0, 0.0>, 0, 2) + (string)iwColorConvert(<0.0, 1.0, 0.5>, 1, 0) + "
+                 "(string)iwColorConvert(iwColorConvert(<0.25, 0.5, 0.75>, 0, 1), 1, 0));",
+                 "llOwnerSay(iwFormatTime(86400 + 3723, TRUE, \"\") + \"|\" + "
+                 "iwFormatTime(1700000000, TRUE, \"dddd d MMMM yy 'at' h:mm tt \\\\y\") + \"|\" + "
+                 "(string)(iwGetLocalTime() - iwGetLocalTimeOffset() > 1700000000));"}),
+           {"<1.00000, 0.54902, 0.00000><0.00000, 0.00000, 0.00000>",
+            "<0.00000, 1.00000, 1.00000><1.00000, 0.00000, 0.00000><0.25000, 0.50000, 0.75000>",
+            "1970-01-02 01:02:03|Tuesday 14 November 23 at 10:13 PM y|1"});
     expect("llHash, llList2ListSlice, llGenerateKey and the memory functions",
            says("",
                 {"llOwnerSay((string)llHash(\"\") + \" \" + (string)llHash(\"a\") + \" \" + (string)llHash(\"ab\"));",

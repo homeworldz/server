@@ -6059,6 +6059,9 @@ int main(int argc, char* argv[]) {
     // script that rezzes copies of itself is stopped by the count.
     std::unordered_map<std::string, std::int32_t> script_start_parameters;
     std::chrono::steady_clock::time_point script_rez_minute{};
+    // The key the next script rez is to give what it makes, when the script
+    // asked to be told it.
+    std::string script_rez_key;
     int script_rezzes_this_minute = 0;
     // What a script asked for that cannot be done while it is running: taking
     // itself out of its prim, or its whole object out of the world. Done when
@@ -6967,14 +6970,29 @@ int main(int argc, char* argv[]) {
         }
         // Notecards. The text is read here and now, and llGetNotecardLine's
         // answer still comes as a dataserver event, as scripts expect it.
-        const bool notecard_line = name == "llGetNotecardLine" || name == "llGetNotecardLineSync";
-        if ((notecard_line && args.size() == 2) ||
-            (name == "llGetNumberOfNotecardLines" && args.size() == 1)) {
-            // A notecard in this prim by name, or any notecard by its key.
+        // InWorldz adds reading part of a line, and reading a notecard kept
+        // in another prim of the object.
+        const bool card_linked = name == "iwGetLinkNotecardLine" || name == "iwGetLinkNotecardSegment" ||
+                                 name == "iwGetLinkNumberOfNotecardLines";
+        const std::vector<Value> card_args(args.begin() + (card_linked && !args.empty() ? 1 : 0), args.end());
+        const bool card_segment = name == "iwGetNotecardSegment" || name == "iwGetLinkNotecardSegment";
+        const bool card_count = name == "llGetNumberOfNotecardLines" ||
+                                name == "iwGetLinkNumberOfNotecardLines";
+        const bool notecard_line = name == "llGetNotecardLine" || name == "llGetNotecardLineSync" ||
+                                   name == "iwGetLinkNotecardLine";
+        if ((notecard_line && card_args.size() == 2) || (card_segment && card_args.size() == 4) ||
+            (card_count && card_args.size() == 1)) {
+            const homeworldz::scene::Entity* card_prim = prim;
+            if (card_linked) {
+                const auto named = homeworldz::region::resolve_link(args[0].integer, prim_id, own_links());
+                card_prim = named.empty() ? nullptr : scene.find(named.front());
+                if (!card_prim) return null_key;
+            }
+            // A notecard in the prim by name, or any notecard by its key.
             std::string asset_id;
-            for (const auto& item : prim->task_inventory)
-                if (item.asset_type == 7 && item.name == args[0].str) asset_id = item.asset_id;
-            if (asset_id.empty() && homeworldz::viewer::parse_uuid(args[0].str)) asset_id = args[0].str;
+            for (const auto& item : card_prim->task_inventory)
+                if (item.asset_type == 7 && item.name == card_args[0].str) asset_id = item.asset_id;
+            if (asset_id.empty() && homeworldz::viewer::parse_uuid(card_args[0].str)) asset_id = card_args[0].str;
             const std::vector<std::string>* lines = nullptr;
             if (!asset_id.empty()) {
                 auto cached = script_notecards.find(asset_id);
@@ -6995,10 +7013,31 @@ int main(int argc, char* argv[]) {
             }
             const std::string end_of_file = "\n\n\n";
             std::string answer;
-            if (name == "llGetNumberOfNotecardLines") {
+            if (card_count) {
                 answer = lines ? std::to_string(lines->size()) : std::string{};
+            } else if (card_segment) {
+                // So many characters of the line from an offset; nothing
+                // once the line has run out, so a script knows to move on.
+                const auto line = card_args[1].integer;
+                const auto wanted = card_args[3].integer;
+                if (line < 0 || wanted <= 0) {
+                } else if (!lines || static_cast<std::size_t>(line) >= lines->size()) {
+                    answer = end_of_file;
+                } else {
+                    const auto& whole = (*lines)[static_cast<std::size_t>(line)];
+                    const auto starts = [&](std::size_t at) {
+                        return (static_cast<unsigned char>(whole[at]) & 0xC0) != 0x80;
+                    };
+                    std::size_t from = 0;
+                    for (std::int32_t skipped = 0; from < whole.size(); ++from)
+                        if (starts(from) && skipped++ == (std::max)(card_args[2].integer, 0)) break;
+                    std::size_t to = from;
+                    for (std::int32_t taken = 0; to < whole.size(); ++to)
+                        if (starts(to) && taken++ == wanted) break;
+                    answer = whole.substr(from, to - from);
+                }
             } else {
-                const auto line = args[1].integer;
+                const auto line = card_args[1].integer;
                 answer = lines && line >= 0 && static_cast<std::size_t>(line) < lines->size()
                              ? (*lines)[static_cast<std::size_t>(line)] : end_of_file;
                 if (answer.size() > 1023) {
@@ -8161,7 +8200,8 @@ int main(int argc, char* argv[]) {
                               << homeworldz::api::json_string(prim->object_id) << "}" << std::endl;
                 return std::nullopt;
             }
-            script_after_tick.push_back([&, item = *found, at, velocity = as_vector(args[2]),
+            script_after_tick.push_back([&, item = *found, at, wanted_key = script_rez_key,
+                                         velocity = as_vector(args[2]),
                                          rotation = as_rotation(args[3]), parameter = args[4].integer,
                                          rezzer = prim_id] {
                 std::vector<homeworldz::scene::EntityId> made;
@@ -8176,7 +8216,8 @@ int main(int argc, char* argv[]) {
                     made.push_back(root_id);
                     auto* entity = scene.find(root_id);
                     if (!entity) throw std::runtime_error("create rezzed root");
-                    const std::string made_key = homeworldz::viewer::random_uuid();
+                    const std::string made_key =
+                        wanted_key.empty() ? homeworldz::viewer::random_uuid() : wanted_key;
                     entity->object_id = made_key;
                     entity->owner_id = owner;
                     entity->creator_id = item.creator_id;
@@ -8736,6 +8777,135 @@ int main(int argc, char* argv[]) {
             const auto index = args[1].integer;
             return Value::make_string(index >= 0 && static_cast<std::size_t>(index) < names.size()
                                           ? names[static_cast<std::size_t>(index)] : std::string{});
+        }
+        // InWorldz's rezzes answer with the key of what will be made, or the
+        // null key when nothing will.
+        if (((name == "iwRezObject" || name == "iwRezAtRoot") && args.size() == 5) ||
+            (name == "iwRezAt" && args.size() == 6)) {
+            const bool at_root = name == "iwRezAtRoot" || (name == "iwRezAt" && args[1].integer != 0);
+            std::vector<Value> plain(args);
+            if (name == "iwRezAt") plain.erase(plain.begin() + 1);
+            script_rez_key = homeworldz::viewer::random_uuid();
+            const auto waiting = script_after_tick.size();
+            script_region_call(caller, at_root ? "llRezAtRoot" : "llRezObject", plain);
+            auto made = script_after_tick.size() > waiting ? Value::make_key(script_rez_key) : null_key;
+            script_rez_key.clear();
+            return made;
+        }
+        if (name == "iwGetWorldBoundingBox" && args.size() == 1) {
+            // llGetBoundingBox's box, set down in the region: the box round
+            // its corners once the object is turned and placed.
+            const auto* body = avatar_keyed(args[0].str);
+            const auto* other = body ? body : entity_keyed(args[0].str);
+            if (!other) return Value::make_list({});
+            const auto* other_root = body || other->attachment_point != 0 || other->parent_id == 0
+                                         ? other : scene.find(other->parent_id);
+            if (!other_root) other_root = other;
+            const auto* carried = !body && other_root->attachment_point != 0
+                                      ? scene.find(other_root->parent_id) : nullptr;
+            const auto& placed = carried ? *carried : *other_root;
+            const auto box = body ? std::pair{homeworldz::scene::Vector3{-body->scale.x / 2,
+                                                  -body->scale.y / 2, -body->scale.z / 2},
+                                              homeworldz::scene::Vector3{body->scale.x / 2,
+                                                  body->scale.y / 2, body->scale.z / 2}}
+                                  : box_of(*other_root);
+            homeworldz::scene::Vector3 low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+            for (int corner = 0; corner < 8; ++corner) {
+                auto point = homeworldz::scene::rotate_vector(
+                    {corner & 1 ? box.second.x : box.first.x, corner & 2 ? box.second.y : box.first.y,
+                     corner & 4 ? box.second.z : box.first.z}, placed.rotation);
+                point = {point.x + placed.position.x, point.y + placed.position.y, point.z + placed.position.z};
+                low = {(std::min)(low.x, point.x), (std::min)(low.y, point.y), (std::min)(low.z, point.z)};
+                high = {(std::max)(high.x, point.x), (std::max)(high.y, point.y), (std::max)(high.z, point.z)};
+            }
+            return Value::make_list({vector_of(low), vector_of(high)});
+        }
+        if ((name == "iwStartLinkAnimation" || name == "iwStopLinkAnimation") && args.size() == 2) {
+            // An animation kept in another prim of the object, played on
+            // whoever gave this script leave to animate them.
+            const auto named = args[0].integer < 0 ? std::vector<homeworldz::scene::EntityId>{}
+                : homeworldz::region::resolve_link(args[0].integer, prim_id, own_links());
+            const auto* holder = named.empty() ? nullptr : scene.find(named.front());
+            if (!holder) return std::nullopt;
+            for (const auto& item : holder->task_inventory)
+                if (item.asset_type == 20 && item.name == args[1].str)
+                    return script_region_call(caller,
+                        name == "iwStartLinkAnimation" ? "llStartAnimation" : "llStopAnimation",
+                        {Value::make_string(item.asset_id)});
+            return script_region_call(caller,
+                name == "iwStartLinkAnimation" ? "llStartAnimation" : "llStopAnimation", {args[1]});
+        }
+        // Who someone is, answered at once rather than by dataserver. Only
+        // what this grid keeps is told; the rest is an empty string.
+        if (name == "iwGetAgentData" && args.size() == 2) {
+            const auto* body = avatar_keyed(args[0].str);
+            if (!homeworldz::viewer::parse_uuid(args[0].str)) return Value::make_string({});
+            switch (args[1].integer) {
+            case 1: return Value::make_string(body ? "1" : "0");
+            case 2:
+                if (body) return Value::make_string(body->name);
+                if (viewer_grid) {
+                    try {
+                        if (const auto user = viewer_grid->find_user(args[0].str))
+                            return Value::make_string(user->username);
+                    } catch (const std::exception&) {
+                    }
+                }
+                return Value::make_string({});
+            case 4: return Value::make_string("0,0,0,0,0,0");
+            case 8: return Value::make_string("0");
+            default: return Value::make_string({});
+            }
+        }
+        // There are no Plus accounts on this grid.
+        if (name == "iwIsPlusUser" && args.size() == 1) return Value::make_integer(0);
+        if (name == "iwAvatarName2Key" && args.size() == 2) {
+            const auto lowered = [](std::string text) {
+                for (auto& character : text)
+                    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+                return text;
+            };
+            const auto wanted = lowered(args[0].str + " " + args[1].str);
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                const auto* body = scene.find(live.entity_id);
+                if (body && lowered(body->name) == wanted) return Value::make_key(live.user_id);
+            }
+            return null_key;
+        }
+        if (name == "iwGetAgentList" && args.size() == 4) {
+            // AGENT_LIST_PARCEL 1, PARCEL_OWNER 2, REGION 4. A box with both
+            // corners given narrows it further; each avatar found adds the
+            // details asked for, as llGetObjectDetails gives them.
+            const auto scope = args[0].integer;
+            const auto low = as_vector(args[1]), high = as_vector(args[2]);
+            const auto zero = [](const homeworldz::scene::Vector3& v) { return v.x == 0 && v.y == 0 && v.z == 0; };
+            const bool boxed = !zero(low) && !zero(high);
+            const auto between = [](double value, double a, double b) {
+                return value >= (std::min)(a, b) && value <= (std::max)(a, b);
+            };
+            const auto* own_parcel = scope == 4 ? nullptr : parcel_under(here.x, here.y);
+            std::vector<Value> found;
+            if (scope != 1 && scope != 2 && scope != 4) return Value::make_list({});
+            if (scope != 4 && !own_parcel) return Value::make_list({});
+            for (const auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                const auto* body = scene.find(live.entity_id);
+                if (!body) continue;
+                if (boxed && !(between(body->position.x, low.x, high.x) &&
+                               between(body->position.y, low.y, high.y) &&
+                               between(body->position.z, low.z, high.z)))
+                    continue;
+                if (scope != 4) {
+                    const auto* theirs = parcel_under(body->position.x, body->position.y);
+                    if (!theirs) continue;
+                    if (scope == 1 ? theirs != own_parcel : theirs->owner_id != own_parcel->owner_id) continue;
+                }
+                if (const auto details = script_region_call(caller, "llGetObjectDetails",
+                        {Value::make_key(live.user_id), args[3]}))
+                    for (const auto& detail : details->items()) found.push_back(detail);
+            }
+            return Value::make_list(std::move(found));
         }
         // The InWorldz extensions that ask about the object or the region.
         // IW_MATCH_INCLUDE -2, EQUAL -1, HEAD 0, TAIL 1, REGEX 2; the two
