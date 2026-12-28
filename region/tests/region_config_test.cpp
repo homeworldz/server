@@ -69,6 +69,14 @@ child_agents = off
         // match anything the parser produced and the switch was unreachable.
         extras.at("region.child_agents") != "off")
         return 1;
+    // Where scripts may send HTTP requests. An allow list set empty is kept
+    // as empty, which is not the same as one left unset.
+    const auto egress = homeworldz::config::parse_region_ini(
+        "[region]\nscript_http_allow =\nscript_http_reject_local = true\nscript_http_https_only = true\n");
+    if (egress.size() != 3 || !egress.at("region.script_http_allow").empty() ||
+        egress.at("region.script_http_reject_local") != "true" ||
+        egress.at("region.script_http_https_only") != "true")
+        return 1;
     try {
         static_cast<void>(homeworldz::config::parse_region_ini("[region]\nunknown = value\n"));
         return 1;
