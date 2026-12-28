@@ -1098,6 +1098,11 @@ struct StaticObject {
     float sound_gain{};
     std::uint8_t sound_flags{};
     float sound_radius{};
+    // An avatar's name in two parts, sent as the NameValues FirstName and
+    // LastName. A viewer knows its own user's name only from these, and leaves
+    // that user's messages without one when they are missing.
+    std::string first_name;
+    std::string last_name;
     // The inventory item a worn object came from, sent as the NameValue
     // "AttachItemID". Not decoration: the viewer identifies attachments by it,
     // and every attachment carrying the same (null) id is read as the same item
@@ -1411,7 +1416,9 @@ std::vector<std::byte> encode_avatar_object_update(std::uint64_t region_handle, 
                                                    std::array<float, 3> position,
                                                    std::array<float, 3> velocity = {},
                                                    std::array<float, 3> rotation = {},
-                                                   std::uint32_t parent_local_id = 0);
+                                                   std::uint32_t parent_local_id = 0,
+                                                   std::string_view first_name = {},
+                                                   std::string_view last_name = {});
 std::optional<AgentRequestSit> decode_agent_request_sit(std::span<const std::byte> payload);
 std::vector<std::byte> encode_avatar_sit_response(const AvatarSitResponse& response);
 std::vector<std::byte> encode_packet_ack(std::span<const std::uint32_t> sequences);

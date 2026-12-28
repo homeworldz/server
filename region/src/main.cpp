@@ -3696,6 +3696,25 @@ int main(int argc, char* argv[]) {
     std::unordered_set<std::string> script_animated_avatars;
     std::unordered_map<std::string, homeworldz::viewer::MovementAnimation> movement_animations;
     std::unordered_map<std::string, homeworldz::viewer::UuidName> resolved_avatar_names;
+    // An avatar's name, asked of the grid the first time; null when it cannot say.
+    const auto resolve_avatar_name =
+        [&](const std::string& user_id) -> const homeworldz::viewer::UuidName* {
+        if (const auto known = resolved_avatar_names.find(user_id); known != resolved_avatar_names.end())
+            return &known->second;
+        const auto id = homeworldz::viewer::parse_uuid(user_id);
+        if (!id || !viewer_grid) return nullptr;
+        try {
+            const auto user = viewer_grid->find_user(user_id);
+            if (!user) return nullptr;
+            auto [first, last] = legacy_avatar_name(user->username);
+            return &resolved_avatar_names.emplace(user_id,
+                homeworldz::viewer::UuidName{*id, std::move(first), std::move(last)}).first->second;
+        } catch (const std::exception& error) {
+            std::cout << "{\"level\":\"error\",\"message\":\"avatar name lookup failed\",\"error\":"
+                      << homeworldz::api::json_string(error.what()) << "}" << std::endl;
+            return nullptr;
+        }
+    };
     std::unordered_map<std::string, std::deque<QueuedTexturePacket>> texture_packets;
     std::unordered_set<std::string> active_texture_transfers;
     std::unordered_map<std::string, PendingInventoryUpload> pending_inventory_uploads;
@@ -4732,6 +4751,11 @@ int main(int argc, char* argv[]) {
                                        std::array<float, 3> velocity = {},
                                        std::array<float, 3> rotation = {}) {
         const auto facet = endpoint_facet_of(recipient_endpoint);
+        // Only what was learned at the arrival: this runs on every move.
+        const auto known = resolved_avatar_names.find(homeworldz::viewer::format_uuid(agent_id));
+        const bool named = known != resolved_avatar_names.end();
+        const std::string_view first_name = named ? std::string_view(known->second.first_name) : std::string_view{};
+        const std::string_view last_name = named ? std::string_view(known->second.last_name) : std::string_view{};
         // Seated on a prim (ADR 0040), the avatar is a child of the seat's
         // root, placed relative to it, so nothing is rebased: that is what
         // tells a viewer it sits, from whichever site the update is sent.
@@ -4751,14 +4775,14 @@ int main(int argc, char* argv[]) {
                 {},
                 {static_cast<float>(pose.rotation.x), static_cast<float>(pose.rotation.y),
                  static_cast<float>(pose.rotation.z)},
-                static_cast<std::uint32_t>(live.seat->root));
+                static_cast<std::uint32_t>(live.seat->root), first_name, last_name);
         }
         if (facet > 0) {
             position[0] -= static_cast<float>(facet_origin_x(facet));
             position[1] -= static_cast<float>(facet_origin_y(facet));
         }
         return homeworldz::viewer::encode_avatar_object_update(
-            facet_handle(facet), local_id, agent_id, position, velocity, rotation);
+            facet_handle(facet), local_id, agent_id, position, velocity, rotation, 0, first_name, last_name);
     };
     // Which facet an entity's world presence belongs to (ADR 0036): a root by
     // its own macro position, a linkset child by its root's, an attachment by
@@ -18072,6 +18096,7 @@ int main(int argc, char* argv[]) {
                                 response.look_at = {
                                     static_cast<float>(1.0 - 2.0 * (qy * qy + qz * qz)),
                                     static_cast<float>(2.0 * (qx * qy + qw * qz)), 0.0F};
+                                static_cast<void>(resolve_avatar_name(name));
                                 const auto [avatar_iterator, inserted] = avatars.emplace(endpoint, LiveAvatar{
                                     std::move(controller), entity, name,
                                     now + std::chrono::seconds(5), now + std::chrono::seconds(30),
@@ -19020,20 +19045,8 @@ int main(int argc, char* argv[]) {
                             // could claim to be anyone's.
                             const auto from_id = homeworldz::viewer::format_uuid(said->from_agent);
                             const auto to_id = homeworldz::viewer::format_uuid(said->to_agent);
-                            auto known = resolved_avatar_names.find(from_id);
-                            if (known == resolved_avatar_names.end() && viewer_grid) {
-                                try {
-                                    if (const auto user = viewer_grid->find_user(from_id)) {
-                                        auto [first, last] = legacy_avatar_name(user->username);
-                                        known = resolved_avatar_names.emplace(from_id,
-                                            homeworldz::viewer::UuidName{said->from_agent, std::move(first),
-                                                                         std::move(last)}).first;
-                                    }
-                                } catch (const std::exception&) {
-                                }
-                            }
-                            if (known != resolved_avatar_names.end()) {
-                                const auto from_name = known->second.first_name + " " + known->second.last_name;
+                            if (const auto* known = resolve_avatar_name(from_id)) {
+                                const auto from_name = known->first_name + " " + known->last_name;
                                 const bool here = hand_over_message(to_id, message_between(
                                     said->from_agent, said->to_agent, from_name, said->dialog, said->message));
                                 if (!here) {
@@ -21155,6 +21168,7 @@ int main(int argc, char* argv[]) {
                              static_cast<float>(persisted->rotation.z)},
                             persisted->avatar_flying);
                     const auto initial_viewer_position = controller.viewer_position();
+                    static_cast<void>(resolve_avatar_name(inbound.user_id));
                     const auto [iterator, inserted] = avatars.emplace(participant_key,
                         LiveAvatar{std::move(controller), entity, inbound.user_id,
                                    now + std::chrono::seconds(5), now + std::chrono::seconds(30),

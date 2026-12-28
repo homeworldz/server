@@ -3572,6 +3572,11 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
     // NameValue. One line, "Name TYPE CLASS SENDTO Value", newline terminated,
     // exactly as llnamevalue.cpp parses it.
     std::vector<std::byte> name_values;
+    if (!object.first_name.empty()) {
+        const auto lines = "FirstName STRING RW SV " + object.first_name +
+                           "\nLastName STRING RW SV " + object.last_name + "\n";
+        for (const char character : lines) name_values.push_back(static_cast<std::byte>(character));
+    }
     if (object.attachment_item_id != Uuid{}) {
         const auto line = "AttachItemID STRING RW SV " +
                           format_uuid(object.attachment_item_id) + "\n";
@@ -3798,8 +3803,12 @@ std::vector<std::byte> encode_avatar_object_update(std::uint64_t region_handle, 
                                                    std::array<float, 3> position,
                                                    std::array<float, 3> velocity,
                                                    std::array<float, 3> rotation,
-                                                   std::uint32_t parent_local_id) {
+                                                   std::uint32_t parent_local_id,
+                                                   std::string_view first_name,
+                                                   std::string_view last_name) {
     StaticObject avatar;
+    avatar.first_name = first_name;
+    avatar.last_name = last_name;
     avatar.local_id = local_id;
     avatar.parent_local_id = parent_local_id;
     avatar.id = agent_id;
