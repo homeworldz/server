@@ -43,18 +43,42 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@v6
-      - name: Install SQLite development package
+      # Built libraries are kept between runs. vcpkg checks each one against
+      # the compiler and its own recipe, so a stale one is rebuilt, not used;
+      # the image version is in the key so that what replaces it is kept.
+      - name: Name the library cache
+        id: libraries
+        shell: bash
+        run: |
+          echo "image=$ImageVersion" >> "$GITHUB_OUTPUT"
+          echo "baseline=$(jq -r '."builtin-baseline"' vcpkg.json)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache@v6
+        with:
+          path: ${{ runner.os == 'Windows' && '~/AppData/Local/vcpkg/archives' || '~/.cache/vcpkg/archives' }}
+          key: vcpkg-${{ matrix.os }}-${{ hashFiles('vcpkg.json', 'cmake/ports/**') }}-${{ steps.libraries.outputs.image }}
+          restore-keys: |
+            vcpkg-${{ matrix.os }}-${{ hashFiles('vcpkg.json', 'cmake/ports/**') }}-
+            vcpkg-${{ matrix.os }}-
+      # The Linux build host's setup: SQLite from the system, the rest from
+      # vcpkg at the manifest's baseline, and no PhysX.
+      - name: Install libraries (Linux)
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install --yes libsqlite3-dev
-      - name: Configure (Linux)
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes libsqlite3-dev ninja-build
+          export VCPKG_ROOT="$RUNNER_TEMP/vcpkg"
+          echo "VCPKG_ROOT=$VCPKG_ROOT" >> "$GITHUB_ENV"
+          mkdir -p "$VCPKG_ROOT" ~/.cache/vcpkg/archives
+          git -C "$VCPKG_ROOT" init --quiet
+          git -C "$VCPKG_ROOT" fetch --quiet --depth 1 https://github.com/microsoft/vcpkg ${{ steps.libraries.outputs.baseline }}
+          git -C "$VCPKG_ROOT" checkout --quiet FETCH_HEAD
+          "$VCPKG_ROOT/bootstrap-vcpkg.sh" -disableMetrics
+          cd "$VCPKG_ROOT"
+          ./vcpkg install --triplet x64-linux \
+            $(jq -r '.dependencies[] | select(. != "physx" and . != "sqlite3")' "$GITHUB_WORKSPACE/vcpkg.json")
+      - name: Build and test (Linux)
         if: runner.os == 'Linux'
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-      - name: Build (Linux)
-        if: runner.os == 'Linux'
-        run: cmake --build build --config Debug
-      - name: Test (Linux)
-        if: runner.os == 'Linux'
-        run: ctest --test-dir build -C Debug --output-on-failure
+        run: bash scripts/build-region.sh --test
       - uses: actions/setup-go@v6
         if: runner.os == 'Linux'
         with:
@@ -65,7 +89,7 @@ jobs:
         run: |
           go run ./grid/cmd/package-release \
             -version ci -output dist \
-            -region-executable build/region/homeworldz-region
+            -region-executable build/linux-release/region/homeworldz-region
           tar -tzf dist/homeworldz-grid-ci-linux-x64.tar.gz | grep 'homeworldz-grid/homeworldz-grid$'
           tar -tzf dist/homeworldz-region-ci-linux-x64.tar.gz | grep 'homeworldz-region/homeworldz-region$'
       - name: Build and test (Windows)
