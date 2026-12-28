@@ -6764,8 +6764,14 @@ int main(int argc, char* argv[]) {
             for (const auto root : resync)
                 if (const auto* body = scene.find(root)) synchronize_physics_object(*body);
             for (const auto& [id, what] : changes) {
-                static_cast<void>(what);
-                if (const auto* changed = scene.find(id)) broadcast_object_update(*changed, now_point);
+                const auto* changed = scene.find(id);
+                if (!changed) continue;
+                broadcast_object_update(*changed, now_point);
+                // The prim's own scripts hear of it, the one that did it
+                // among them.
+                if (const auto bits = homeworldz::region::changed_event_bits(what))
+                    static_cast<void>(falcon.dispatch_event(
+                        changed->object_id, "changed", {Value::make_integer(bits)}));
             }
         };
         const std::vector<homeworldz::scene::Entity*> this_prim{prim};
@@ -6798,7 +6804,10 @@ int main(int argc, char* argv[]) {
                                       value.type == Type::Integer ? value.integer : value.number())
                         : !texture_id.empty() &&
                               homeworldz::region::set_face_texture(*target, face, texture_id);
-                    if (changed) changes[target->id] |= homeworldz::region::prim_changed;
+                    if (changed)
+                        changes[target->id] |= homeworldz::region::prim_changed |
+                            (texture ? homeworldz::region::prim_retextured
+                                     : homeworldz::region::prim_recoloured);
                 }
                 prims_changed(changes);
                 return std::nullopt;
@@ -6823,13 +6832,15 @@ int main(int argc, char* argv[]) {
             if (homeworldz::region::set_face_mapping(*prim, args[2].integer,
                     scaled ? std::optional{pair} : std::nullopt,
                     scaled ? std::nullopt : std::optional{pair}, std::nullopt))
-                prims_changed({{prim_id, homeworldz::region::prim_changed}});
+                prims_changed({{prim_id, homeworldz::region::prim_changed |
+                                             homeworldz::region::prim_retextured}});
             return std::nullopt;
         }
         if (name == "llRotateTexture" && args.size() == 2) {
             if (homeworldz::region::set_face_mapping(*prim, args[1].integer, std::nullopt, std::nullopt,
                                                      args[0].number()))
-                prims_changed({{prim_id, homeworldz::region::prim_changed}});
+                prims_changed({{prim_id, homeworldz::region::prim_changed |
+                                             homeworldz::region::prim_retextured}});
             return std::nullopt;
         }
         if ((name == "llGetTextureScale" || name == "llGetTextureOffset" ||
@@ -6914,7 +6925,8 @@ int main(int argc, char* argv[]) {
                         part->scale = {part->scale.x * factor, part->scale.y * factor, part->scale.z * factor};
                     else
                         homeworldz::scene::scale_linked_child(*part, {factor, factor, factor});
-                    changes[id] |= homeworldz::region::prim_changed | homeworldz::region::prim_reshaped;
+                    changes[id] |= homeworldz::region::prim_changed | homeworldz::region::prim_reshaped |
+                                   homeworldz::region::prim_scale_changed;
                 }
             changes[own_root->id] |= homeworldz::region::prim_reframed;
             prims_changed(changes);
@@ -18447,6 +18459,14 @@ int main(int argc, char* argv[]) {
                                     deliver_to_embodied(session_object_envelope(*entity));
                             }
                             if (persisted) {
+                                // A prim edited by hand tells its scripts as one a
+                                // script changed does.
+                                for (const auto& [entity_id, original] : originals)
+                                    if (const auto* entity = scene.find(entity_id))
+                                        if (const auto bits = homeworldz::region::changed_event_bits(
+                                                original, *entity))
+                                            static_cast<void>(falcon.dispatch_event(entity->object_id,
+                                                "changed", {homeworldz::script::Value::make_integer(bits)}));
                                 std::cout << "{\"level\":\"info\",\"message\":\"primitive transforms updated\",\"count\":"
                                           << originals.size() << "}" << std::endl;
                             }
@@ -18970,6 +18990,14 @@ int main(int argc, char* argv[]) {
                                     if (const auto* entity = scene.find(entity_id))
                                         synchronize_physics_object(*entity);
                                 }
+                                // A prim edited by hand tells its scripts as one a
+                                // script changed does.
+                                for (const auto& [entity_id, original] : originals)
+                                    if (const auto* entity = scene.find(entity_id))
+                                        if (const auto bits = homeworldz::region::changed_event_bits(
+                                                original, *entity))
+                                            static_cast<void>(falcon.dispatch_event(entity->object_id,
+                                                "changed", {homeworldz::script::Value::make_integer(bits)}));
                                 std::cout << "{\"level\":\"info\",\"message\":\"primitive shapes updated\",\"count\":"
                                           << originals.size() << "}" << std::endl;
                             }
@@ -19016,9 +19044,19 @@ int main(int argc, char* argv[]) {
                                 if (session_object_visible(*entity))
                                     deliver_to_embodied(session_object_envelope(*entity));
                             }
-                            if (persisted)
+                            if (persisted) {
+                                for (const auto& [entity_id, texture_entry] : originals) {
+                                    const auto* entity = scene.find(entity_id);
+                                    if (!entity) continue;
+                                    auto before = *entity;
+                                    before.texture_entry = texture_entry;
+                                    if (const auto bits = homeworldz::region::changed_event_bits(before, *entity))
+                                        static_cast<void>(falcon.dispatch_event(entity->object_id,
+                                            "changed", {homeworldz::script::Value::make_integer(bits)}));
+                                }
                                 std::cout << "{\"level\":\"info\",\"message\":\"primitive textures updated\",\"count\":"
                                           << originals.size() << "}" << std::endl;
+                            }
                         }
                         const auto object_flags =
                             homeworldz::viewer::decode_object_flag_update(packet->payload);

@@ -132,6 +132,29 @@ void rules() {
           "PRIM_LINK_TARGET aims the next rules at the child, moved in the root's frame");
     check((changes[2] & region::prim_changed) != 0 && (changes[2] & region::prim_reframed) == 0,
           "the child's change is its own");
+    // What each prim's scripts hear: the root was resized and recoloured
+    // (CHANGED_SCALE | CHANGED_COLOR), the child moved and glowed, which is
+    // nothing a changed event tells of.
+    check(region::changed_event_bits(changes[1]) == (0x08 | 0x02) &&
+          region::changed_event_bits(changes[2]) == 0, "a changed event names what changed, and only that");
+    {
+        // The same size again is no change of scale.
+        const auto again = region::set_prim_params({&root}, {I(7), V(2, 100, 0.001)}, host);
+        check(region::changed_event_bits(again.contains(1) ? again.at(1) : 0u) == 0,
+              "setting the size it has changes nothing");
+        // An edit from outside a script is told by what differs.
+        Entity edited = root;
+        check(region::changed_event_bits(root, edited) == 0, "an edit that changed nothing says nothing");
+        edited.scale.x = 3;
+        edited.profile_hollow = 5000;
+        check(region::changed_event_bits(root, edited) == (0x08 | 0x04), "a resized, hollowed prim says both");
+        edited = root;
+        region::set_face_color(edited, 0, std::array<double, 3>{1.0, 0.0, 0.0}, std::nullopt);
+        check(region::changed_event_bits(root, edited) == 0x02, "a recoloured face is CHANGED_COLOR alone");
+        edited = root;
+        region::set_face_mapping(edited, 0, std::array<double, 2>{3.0, 3.0}, std::nullopt, std::nullopt);
+        check(region::changed_event_bits(root, edited) == 0x10, "a remapped texture is CHANGED_TEXTURE alone");
+    }
 
     // A cylinder, hollowed and cut, and what the getter says of it.
     changes = region::set_prim_params({&child}, {

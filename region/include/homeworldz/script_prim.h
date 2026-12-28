@@ -59,7 +59,21 @@ enum PrimChange : unsigned {
     prim_reshaped = 2,     // its physics body must be rebuilt
     prim_reframed = 4,     // a root moved or turned: its children follow
     prim_text_changed = 8, // hover text only
+    // What the prim's scripts hear of it in a changed event: these four are
+    // the CHANGED_ bits moved up by prim_event_shift.
+    prim_recoloured = 0x02 << 8,
+    prim_shape_changed = 0x04 << 8,
+    prim_scale_changed = 0x08 << 8,
+    prim_retextured = 0x10 << 8,
 };
+inline constexpr unsigned prim_event_shift = 8;
+// The CHANGED_ bits a change calls for; none for one scripts hear nothing of.
+constexpr std::int32_t changed_event_bits(unsigned changes) {
+    return static_cast<std::int32_t>((changes >> prim_event_shift) & 0x1E);
+}
+// The same bits for a prim edited from outside a script, by what differs
+// between how it was and how it is: colour, shape, scale, texture.
+std::int32_t changed_event_bits(const scene::Entity& before, const scene::Entity& after);
 using PrimChanges = std::map<scene::EntityId, unsigned>;
 
 // What the rules need of the region.

@@ -448,6 +448,42 @@ std::uint8_t face_byte(const scene::Entity& prim, te::Field field, std::int32_t 
 
 } // namespace
 
+std::int32_t changed_event_bits(const scene::Entity& before, const scene::Entity& after) {
+    unsigned changes = 0;
+    if (before.scale.x != after.scale.x || before.scale.y != after.scale.y ||
+        before.scale.z != after.scale.z)
+        changes |= prim_scale_changed;
+    if (before.path_curve != after.path_curve || before.profile_curve != after.profile_curve ||
+        before.path_begin != after.path_begin || before.path_end != after.path_end ||
+        before.path_scale_x != after.path_scale_x || before.path_scale_y != after.path_scale_y ||
+        before.path_shear_x != after.path_shear_x || before.path_shear_y != after.path_shear_y ||
+        before.path_twist != after.path_twist || before.path_twist_begin != after.path_twist_begin ||
+        before.path_radius_offset != after.path_radius_offset ||
+        before.path_taper_x != after.path_taper_x || before.path_taper_y != after.path_taper_y ||
+        before.path_revolutions != after.path_revolutions || before.path_skew != after.path_skew ||
+        before.profile_begin != after.profile_begin || before.profile_end != after.profile_end ||
+        before.profile_hollow != after.profile_hollow || before.sculpt_id != after.sculpt_id ||
+        before.sculpt_type != after.sculpt_type)
+        changes |= prim_shape_changed;
+    if (before.texture_entry != after.texture_entry) {
+        const auto faces = (std::max)(prim_face_count(before), prim_face_count(after));
+        for (std::int32_t face = 0; face < faces; ++face) {
+            const auto was = face_color(before, face), is = face_color(after, face);
+            if (was.red != is.red || was.green != is.green || was.blue != is.blue || was.alpha != is.alpha)
+                changes |= prim_recoloured;
+            const auto mapped = face_mapping(before, face), mapping = face_mapping(after, face);
+            if (face_texture(before, face) != face_texture(after, face) ||
+                mapped.scale_s != mapping.scale_s || mapped.scale_t != mapping.scale_t ||
+                mapped.offset_s != mapping.offset_s || mapped.offset_t != mapping.offset_t ||
+                mapped.rotation != mapping.rotation)
+                changes |= prim_retextured;
+        }
+        // Shine, bumps and the rest of a face's finish are its texture's.
+        if ((changes & (prim_recoloured | prim_retextured)) == 0) changes |= prim_retextured;
+    }
+    return changed_event_bits(changes);
+}
+
 PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                             const std::vector<Value>& rules, const PrimHost& host) {
     PrimChanges changes;
@@ -586,13 +622,16 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 std::array<double, 3> size{};
                 if (!(understood = vector(size))) break;
                 if (!std::isfinite(size[0]) || !std::isfinite(size[1]) || !std::isfinite(size[2])) break;
-                prim->scale = {(std::clamp)(size[0], 0.01, 64.0), (std::clamp)(size[1], 0.01, 64.0),
-                               (std::clamp)(size[2], 0.01, 64.0)};
-                changed |= prim_changed | prim_reshaped;
+                const scene::Vector3 scale{(std::clamp)(size[0], 0.01, 64.0),
+                    (std::clamp)(size[1], 0.01, 64.0), (std::clamp)(size[2], 0.01, 64.0)};
+                if (prim->scale.x == scale.x && prim->scale.y == scale.y && prim->scale.z == scale.z) break;
+                prim->scale = scale;
+                changed |= prim_changed | prim_reshaped | prim_scale_changed;
                 break;
             }
             case rule_type:
-                if ((understood = set_shape(*prim, rules, at))) changed |= prim_changed | prim_reshaped;
+                if ((understood = set_shape(*prim, rules, at)))
+                    changed |= prim_changed | prim_reshaped | prim_shape_changed;
                 break;
             case rule_slice: {
                 std::array<double, 3> slice{};
@@ -601,7 +640,7 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 const double end = (std::clamp)(slice[1], begin + 0.02, 1.0);
                 prim->path_begin = cut_units(begin);
                 prim->path_end = cut_units(1.0 - end);
-                changed |= prim_changed | prim_reshaped;
+                changed |= prim_changed | prim_reshaped | prim_shape_changed;
                 break;
             }
             case rule_texture: {
@@ -616,7 +655,7 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 bool any = !id.empty() && set_face_texture(*prim, face, id);
                 any = set_face_mapping(*prim, face, std::array<double, 2>{repeats[0], repeats[1]},
                                        std::array<double, 2>{offsets[0], offsets[1]}, rotation) || any;
-                if (any) changed |= prim_changed;
+                if (any) changed |= prim_changed | prim_retextured;
                 break;
             }
             case rule_color: {
@@ -624,7 +663,7 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 std::array<double, 3> colour{};
                 double alpha = 1.0;
                 if (!(understood = whole(face) && vector(colour) && real(alpha))) break;
-                if (set_face_color(*prim, face, colour, alpha)) changed |= prim_changed;
+                if (set_face_color(*prim, face, colour, alpha)) changed |= prim_changed | prim_recoloured;
                 break;
             }
             case rule_bump_shiny: {
@@ -632,7 +671,7 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 if (!(understood = whole(face) && whole(shiny) && whole(bump))) break;
                 const auto bits = static_cast<std::uint8_t>(
                     (((std::clamp)(shiny, 0, 3)) << 6) | ((std::clamp)(bump, 0, 17)));
-                if (edit_face_byte(*prim, te::bump, face, 0x20, bits)) changed |= prim_changed;
+                if (edit_face_byte(*prim, te::bump, face, 0x20, bits)) changed |= prim_changed | prim_retextured;
                 break;
             }
             case rule_fullbright: {
@@ -646,7 +685,7 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 std::int32_t face = 0, mode = 0;
                 if (!(understood = whole(face) && whole(mode))) break;
                 if (edit_face_byte(*prim, te::media, face, 0xF9, mode == 1 ? 0x02 : 0x00))
-                    changed |= prim_changed;
+                    changed |= prim_changed | prim_retextured;
                 break;
             }
             case rule_glow: {
