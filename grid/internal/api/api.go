@@ -22,6 +22,7 @@ import (
 
 	"github.com/homeworldz/server/grid/internal/arrival"
 	"github.com/homeworldz/server/grid/internal/eventlog"
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/identity"
 	"github.com/homeworldz/server/grid/internal/inventory"
 	"github.com/homeworldz/server/grid/internal/locations"
@@ -155,6 +156,8 @@ type Options struct {
 	// Messages persists instant messages for store-and-forward delivery over
 	// the grid channel. Nil disables POST /v1/client/messages.
 	Messages messages.Store
+	// Friends says who hides from whom that they are online. Nil is nobody.
+	Friends friends.Lister
 	// RegionPublicBase is where a browser reaches a region's HTTP API; a
 	// region id is appended to it. Empty hands out the region's own endpoint.
 	// See config.Grid.RegionPublicBase for why the two differ.
@@ -192,6 +195,7 @@ type API struct {
 	channelURL       string
 	channels         *channelHub
 	messages         messages.Store
+	friends          friends.Lister
 	messageDelivery  sync.Mutex
 	regionPublicBase string
 	stats            *stats.Collector
@@ -227,6 +231,7 @@ func New(options Options) (http.Handler, error) {
 		regions:          options.Regions,
 		leases:           options.Leases,
 		presence:         options.Presence,
+		friends:          options.Friends,
 		signer:           options.Signer,
 		mailer:           options.Mailer,
 		logger:           options.Logger,

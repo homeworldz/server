@@ -634,7 +634,9 @@ paths:
         open grid channels. **Durability comes first** — that is what
         distinguishes an instant message from a system notice — so
         `delivered: 0` means the recipient was not connected and the message
-        waits in their backlog, not that anything was lost.
+        waits in their backlog, not that anything was lost. It is also what a
+        sender is told when the recipient is a friend who does not let them see
+        when they are online, whether or not it was delivered.
 
         The sender is the bearer token's account, never a body field.
       security: [{ WebsiteToken: [] }]
@@ -671,7 +673,7 @@ paths:
                   sentAt: { type: string, format: date-time }
                   delivered:
                     type: integer
-                    description: Live connections that took it; 0 means it waits in the backlog.
+                    description: Live connections that took it; 0 when it waits in the backlog, or the recipient hides being online from the sender.
         "400":
           description: "`invalid_message`, `invalid_recipient`, or `invalid_json`."
           content:

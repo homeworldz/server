@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/messages"
 )
 
@@ -123,6 +125,50 @@ func TestMessageDeliversLiveToConnectedRecipient(t *testing.T) {
 	// Handed to a connection counts as delivered: nothing waits in backlog.
 	if store.undeliveredCount() != 0 {
 		t.Fatalf("undelivered = %d, want 0", store.undeliveredCount())
+	}
+}
+
+type listedFriends struct {
+	list []friends.Friend
+	err  error
+}
+
+func (s *listedFriends) List(context.Context, string) ([]friends.Friend, error) { return s.list, s.err }
+
+// Someone who hides being online gets the message, and its sender is told what
+// they would be if nobody were there.
+func TestMessageDoesNotSayThatAHiddenFriendIsOnline(t *testing.T) {
+	known := &listedFriends{}
+	store := &memoryMessageStore{}
+	harness, adminToken := newDeliveryHarness(t, func(options *Options) {
+		options.Messages, options.Friends = store, known
+	})
+	conn, done := dialChannel(t, harness)
+	defer done()
+	authenticate(t, conn, harness.token)
+	for _, test := range []struct {
+		name string
+		list []friends.Friend
+		err  error
+		want int
+	}{
+		{"a stranger", nil, nil, 1},
+		{"a friend who shows it", []friends.Friend{{UserID: testUserID, RightsHeld: friends.RightSeeOnline}}, nil, 1},
+		{"a friend who hides", []friends.Friend{{UserID: testUserID, RightsGiven: friends.RightSeeOnline}}, nil, 0},
+		{"friends that cannot be read", nil, errors.New("no database"), 0},
+	} {
+		known.list, known.err = test.list, test.err
+		response := postMessage(t, harness.handler, adminToken, fmt.Sprintf(`{"to":%q,"message":"there?"}`, testUserID))
+		var result MessageResult
+		if err := json.NewDecoder(response.Body).Decode(&result); err != nil {
+			t.Fatal(err)
+		}
+		if response.Code != http.StatusOK || result.Delivered != test.want {
+			t.Fatalf("%s: status %d, delivered %d, want %d", test.name, response.Code, result.Delivered, test.want)
+		}
+		if got := readEnvelope(t, conn); got.Type != "notification" || store.undeliveredCount() != 0 {
+			t.Fatalf("%s: not delivered: %+v", test.name, got)
+		}
 	}
 }
 

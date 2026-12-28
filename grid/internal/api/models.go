@@ -179,7 +179,8 @@ type MessageSender struct {
 
 // MessageResult acknowledges a stored instant message. Delivered counts the
 // recipient connections it reached live; zero means it waits in the backlog
-// for their next channel connection — stored either way.
+// for their next channel connection — stored either way. It is also zero when
+// the recipient is a friend who hides from the sender that they are online.
 type MessageResult struct {
 	ID        string    `json:"id"`
 	SentAt    time.Time `json:"sentAt"`

@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -50,6 +51,26 @@ type Store interface {
 	Remove(ctx context.Context, userID, friendID string) error
 	// SetRights answers with what the rights were before.
 	SetRights(ctx context.Context, userID, friendID string, rights int) (int, error)
+}
+
+// Lister is the part of a Store that Hides needs.
+type Lister interface {
+	List(ctx context.Context, userID string) ([]Friend, error)
+}
+
+// Hides says whether a user is a friend of another and does not let them see
+// when they are online. Someone who is no friend has not chosen, and does not.
+func Hides(ctx context.Context, store Lister, userID, fromUserID string) (bool, error) {
+	list, err := store.List(ctx, fromUserID)
+	if err != nil {
+		return false, err
+	}
+	for _, friend := range list {
+		if strings.EqualFold(friend.UserID, userID) {
+			return friend.RightsHeld&RightSeeOnline == 0, nil
+		}
+	}
+	return false, nil
 }
 
 type PostgresStore struct{ db *sql.DB }

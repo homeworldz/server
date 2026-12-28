@@ -23,6 +23,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/arrival"
 	"github.com/homeworldz/server/grid/internal/config"
 	"github.com/homeworldz/server/grid/internal/eventlog"
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/identity"
 	"github.com/homeworldz/server/grid/internal/inventory"
 	"github.com/homeworldz/server/grid/internal/locations"
@@ -136,6 +137,7 @@ func main() {
 		Welcome:          welcome,
 		Sessions:         identity.NewPostgresStore(db),
 		Messages:         messages.NewPostgresStore(db),
+		Friends:          friends.NewPostgresStore(db),
 		Locations:        locations.NewPostgresStore(db),
 		Inventory:        inventory.NewPostgresStore(db),
 		TicketSigner:     ticketSigner,

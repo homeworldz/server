@@ -187,19 +187,14 @@ func (a *API) hidesFrom(ctx context.Context, userID, fromUserID string) bool {
 	if a.friends == nil {
 		return false
 	}
-	list, err := a.friends.List(ctx, fromUserID)
+	hides, err := friends.Hides(ctx, a.friends, userID, fromUserID)
 	if err != nil {
 		if a.logger != nil {
 			a.logger.Error("read whether a friend hides", "error", err)
 		}
 		return true
 	}
-	for _, friend := range list {
-		if strings.EqualFold(friend.UserID, userID) {
-			return friend.RightsHeld&friends.RightSeeOnline == 0
-		}
-	}
-	return false
+	return hides
 }
 
 // afterwards runs what follows from a request already answered.

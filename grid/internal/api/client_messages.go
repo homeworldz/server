@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/homeworldz/server/grid/internal/friends"
 	"github.com/homeworldz/server/grid/internal/messages"
 	"github.com/homeworldz/server/grid/internal/webaccount"
 )
@@ -80,6 +81,16 @@ func (a *API) clientMessages(w http.ResponseWriter, r *http.Request) {
 			if err := a.messages.MarkDelivered(r.Context(), []string{stored.ID}); err != nil && a.logger != nil {
 				a.logger.Error("mark message delivered", "error", err)
 			}
+		}
+	}
+	// Being told it arrived is being told they are online.
+	if delivered > 0 && a.friends != nil {
+		hides, err := friends.Hides(r.Context(), a.friends, request.To, account.ID)
+		if err != nil && a.logger != nil {
+			a.logger.Error("read whether a friend hides", "error", err)
+		}
+		if hides || err != nil {
+			delivered = 0
 		}
 	}
 	writeJSON(w, http.StatusOK, MessageResult{ID: stored.ID, SentAt: stored.SentAt.UTC(), Delivered: delivered})
