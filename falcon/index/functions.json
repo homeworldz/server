@@ -17682,7 +17682,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwAvatarOnLink"
  },
  {
@@ -18103,7 +18103,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetAngularVelocity"
  },
  {
@@ -18176,7 +18176,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryCreator"
  },
  {
@@ -18204,7 +18204,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryDesc"
  },
  {
@@ -18232,7 +18232,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryKey"
  },
  {
@@ -18260,7 +18260,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryLastOwner"
  },
  {
@@ -18293,7 +18293,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryName"
  },
  {
@@ -18321,7 +18321,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryNumber"
  },
  {
@@ -18354,7 +18354,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryPermMask"
  },
  {
@@ -18382,7 +18382,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetLinkInventoryType"
  },
  {
@@ -18581,7 +18581,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGetObjectMassMKS"
  },
  {
@@ -18637,7 +18637,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGiveLinkInventory"
  },
  {
@@ -18675,7 +18675,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGiveLinkInventoryList"
  },
  {
@@ -18726,7 +18726,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwGroundSurfaceNormal"
  },
  {
@@ -18978,7 +18978,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwLinkTargetOmega"
  },
  {
@@ -19298,7 +19298,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwRemoveLinkInventory"
  },
  {
@@ -19622,7 +19622,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwSearchInventory"
  },
  {
@@ -19660,7 +19660,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwSearchLinkInventory"
  },
  {
@@ -19693,7 +19693,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwSearchLinksByDesc"
  },
  {
@@ -19726,7 +19726,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwSearchLinksByName"
  },
  {
@@ -20046,7 +20046,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwValidateURL"
  },
  {
@@ -20097,7 +20097,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwWind"
  }
 ]

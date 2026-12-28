@@ -15,6 +15,7 @@
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <regex>
 #include <set>
 #include <functional>
 #include <iostream>
@@ -6381,6 +6382,57 @@ int main(int argc, char* argv[]) {
         if (!prim) return std::nullopt;
         const auto root_id = root_of(prim_id);
         const auto script_key = caller.object_id + '|' + caller.inventory_item_id;
+        // InWorldz's link forms of the inventory functions: the same question,
+        // put to another prim of the object by its link number.
+        {
+            struct LinkForm { const char* asked; int otherwise; };
+            // otherwise: 0 nothing, 1 an empty string, 2 minus one, 3 the null key, 4 zero, 5 an empty list.
+            static const std::unordered_map<std::string_view, LinkForm> link_forms{
+                {"iwGetLinkInventoryName", {"llGetInventoryName", 1}},
+                {"iwGetLinkInventoryType", {"llGetInventoryType", 2}},
+                {"iwGetLinkInventoryKey", {"llGetInventoryKey", 3}},
+                {"iwGetLinkInventoryCreator", {"llGetInventoryCreator", 3}},
+                {"iwGetLinkInventoryLastOwner", {"iwGetInventoryLastOwner", 3}},
+                {"iwGetLinkInventoryDesc", {"llGetInventoryDesc", 1}},
+                {"iwGetLinkInventoryPermMask", {"llGetInventoryPermMask", 4}},
+                {"iwGetLinkInventoryNumber", {"llGetInventoryNumber", 4}},
+                {"iwSearchLinkInventory", {"iwSearchInventory", 5}},
+                {"iwRemoveLinkInventory", {"llRemoveInventory", 0}},
+                {"iwGiveLinkInventory", {"llGiveInventory", 0}},
+                {"iwGiveLinkInventoryList", {"llGiveInventoryList", 0}}};
+            const auto form = link_forms.find(name);
+            if (form != link_forms.end() && !args.empty() && args[0].type == Type::Integer) {
+                const auto* whole = prim->attachment_point != 0 || prim->parent_id == 0
+                                        ? prim : scene.find(prim->parent_id);
+                const auto named = homeworldz::region::resolve_link(
+                    args[0].integer, prim_id, linkset_of(whole ? whole->id : prim_id));
+                const std::vector<Value> rest(args.begin() + 1, args.end());
+                const auto ask = [&](homeworldz::scene::EntityId id) -> std::optional<Value> {
+                    const auto* other = scene.find(id);
+                    if (!other) return std::nullopt;
+                    auto as_other = caller;
+                    as_other.object_id = other->object_id;
+                    return script_region_call(as_other, form->second.asked, rest);
+                };
+                if (name == "iwGetLinkInventoryNumber") {
+                    // The one that counts across every prim named.
+                    std::int32_t count = 0;
+                    for (const auto id : named)
+                        if (const auto answer = ask(id)) count += answer->integer;
+                    return Value::make_integer(count);
+                }
+                if (!named.empty())
+                    if (auto answer = ask(named.front())) return answer;
+                switch (form->second.otherwise) {
+                case 1: return Value::make_string({});
+                case 2: return Value::make_integer(-1);
+                case 3: return null_key;
+                case 4: return Value::make_integer(0);
+                case 5: return Value::make_list({});
+                default: return std::nullopt;
+                }
+            }
+        }
         const auto sitter_on_linkset = [&]() -> std::string {
             for (const auto& [key, live] : avatars)
                 if (live.seat && live.seat->prim != 0 && live.seat->root == root_id) return key;
@@ -8685,6 +8737,84 @@ int main(int argc, char* argv[]) {
             return Value::make_string(index >= 0 && static_cast<std::size_t>(index) < names.size()
                                           ? names[static_cast<std::size_t>(index)] : std::string{});
         }
+        // The InWorldz extensions that ask about the object or the region.
+        // IW_MATCH_INCLUDE -2, EQUAL -1, HEAD 0, TAIL 1, REGEX 2; the two
+        // counting kinds are not for searches.
+        const auto iw_matches = [](const std::string& text, const std::string& pattern, std::int32_t kind) {
+            if (pattern.empty()) return true;
+            if (text.empty()) return false;
+            switch (kind) {
+            case -2: return text.find(pattern) != std::string::npos;
+            case -1: return text == pattern;
+            case 0: return text.starts_with(pattern);
+            case 1: return text.ends_with(pattern);
+            case 2:
+                try {
+                    return std::regex_match(text, std::regex(pattern));
+                } catch (const std::regex_error&) {
+                    return false;
+                }
+            default: return false;
+            }
+        };
+        if (name == "iwSearchInventory" && args.size() == 3) {
+            std::vector<std::string> names;
+            if (args[2].integer <= 2)
+                for (const auto& item : prim->task_inventory)
+                    if ((args[0].integer == -1 || item.asset_type == args[0].integer) &&
+                        iw_matches(item.name, args[1].str, args[2].integer))
+                        names.push_back(item.name);
+            std::sort(names.begin(), names.end());
+            std::vector<Value> found;
+            for (auto& item : names) found.push_back(Value::make_string(std::move(item)));
+            return Value::make_list(std::move(found));
+        }
+        if (name == "iwGetInventoryLastOwner" && args.size() == 1) {
+            for (const auto& item : prim->task_inventory)
+                if (item.name == args[0].str) return Value::make_key(item.last_owner_id);
+            return null_key;
+        }
+        if ((name == "iwSearchLinksByName" || name == "iwSearchLinksByDesc") && args.size() == 3) {
+            std::vector<Value> found;
+            if (args[1].integer <= 2)
+                for (const auto id : own_links()) {
+                    const auto* part = scene.find(id);
+                    if (!part || !iw_matches(name == "iwSearchLinksByName" ? part->name : part->description,
+                                             args[0].str, args[1].integer))
+                        continue;
+                    found.push_back(Value::make_integer(link_number_of(id)));
+                    if (args[2].integer == 0)
+                        found.push_back(Value::make_string(
+                            name == "iwSearchLinksByName" ? part->name : part->description));
+                }
+            return Value::make_list(std::move(found));
+        }
+        if (name == "iwLinkTargetOmega" && args.size() == 4) {
+            apply_rules(prim_host.linked(args[0].integer), {Value::make_integer(32), args[1], args[2], args[3]});
+            return std::nullopt;
+        }
+        if (name == "iwGetAngularVelocity") {
+            // How the object is really turning, which only a physical one is.
+            if (physics_world && physics_scene)
+                if (const auto state = physics_world->body_state(physics_scene->body_id(own_root->id)))
+                    return vector_of(state->angular_velocity);
+            return Value::make_vector(0, 0, 0);
+        }
+        if (name == "iwAvatarOnLink" && args.size() == 1) {
+            // Whoever sits on the prim, whether or not it has a sit target.
+            const auto* seat = linked(args[0].integer);
+            const auto occupant = seat ? occupant_key_of(seat->id) : std::string{};
+            const auto live = occupant.empty() ? avatars.end() : avatars.find(occupant);
+            return live == avatars.end() ? null_key : Value::make_key(live->second.user_id);
+        }
+        if (name == "iwGetObjectMassMKS" && args.size() == 1) {
+            const auto mass = script_region_call(caller, "llGetObjectMass", args);
+            return Value::make_float(mass ? mass->number() * 100.0 : 0.0);
+        }
+        if (name == "iwGroundSurfaceNormal" && args.size() == 1) return vector_of(ground_normal(args[0]));
+        if (name == "iwWind" && args.size() == 1) return Value::make_vector(0, 0, 0);
+        if (name == "iwValidateURL" && args.size() == 1)
+            return Value::make_integer(homeworldz::region::http_url_host(args[0].str) ? 1 : 0);
         return std::nullopt;
     };
     // `demoting` means the avatar left across a border and this region becomes a
