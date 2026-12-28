@@ -8,8 +8,8 @@ expected to be revised as evidence arrives. Nothing in it is built.
 It adapts a 2013 InWorldz proposal, restated in
 [SCRIPTER-HEAVEN.md](../SCRIPTER-HEAVEN.md). Halcyon never implemented that
 proposal, so no content depends on its names or signatures, and this ADR changes
-both where there is reason to. [SCRIPT-COMMS.md](../SCRIPT-COMMS.md) describes the
-result for scripters.
+both where there is reason to. [SCRIPT-COMMS.md](../SCRIPT-COMMS.md) describes
+the result for scripters.
 
 ## The problem
 
@@ -34,8 +34,10 @@ kept: here `iw` means "as InWorldz did it", and InWorldz never did this.
 ### Interface
 
 ```lsl
-integer HW_SCOPE_REGION = 0;   // this region
-integer HW_SCOPE_GRID   = 1;   // the whole grid
+integer HW_SCOPE_GRID   = 0;   // the whole grid
+integer HW_SCOPE_NEARBY = 1;   // this region and those bordering it
+integer HW_SCOPE_REGION = 2;   // this region only
+integer HW_OWNER_ONLY   = 0x100;  // added to a scope when registering
 
 integer hwRegisterName(string name, integer scope);
 integer hwDeregisterName(string name, integer scope);
@@ -49,7 +51,8 @@ object_message(key region, key object, key script, key owner, string message)
 ```
 
 `hwMessageName` is the one most scripts need. It finds the holder of a name and
-delivers to that script in one step.
+delivers to that script in one step. `HW_SCOPE_GRID` is the scope most scripts
+need, and is zero for that reason.
 
 `hwMessageObject` reaches every script in a prim in the same region that has an
 `object_message` handler. `hwMessageRemoteObject` reaches a prim in a named
@@ -69,9 +72,10 @@ Everything but `hwGetRegistrationKey` returns one of these:
 | `HW_ERR_BUSY` | -2 | Every script that could take it has a full event queue |
 | `HW_ERR_INVALID` | -3 | A bad scope or name, or a message that is too long |
 | `HW_ERR_LIMIT` | -4 | Too many messages or names |
-| `HW_ERR_NOT_ALLOWED` | -5 | Grid scope is not open to this object here |
+| `HW_ERR_NOT_ALLOWED` | -5 | The grid cannot confirm this object's owner here |
 | `HW_ERR_UNREACHABLE` | -6 | The destination region is offline, or the grid cannot be reached |
 | `HW_ERR_UNKNOWN` | -7 | No answer came back; the message may or may not have arrived |
+| `HW_ERR_IN_USE` | -8 | Another of the owner's objects, in another region, holds the name |
 
 `HW_OK` on a send means queued, not handled. A script that changes state drops
 its queued events, these included. A sender that must know asks for a reply.
@@ -83,12 +87,16 @@ nothing is stored for a destination that is offline.
 
 - A name is 1 to 63 bytes, case-sensitive, and belongs to the object's owner.
   Two owners may use the same name.
-- It leads to one script. Registering a name the owner already holds in that
-  scope moves it to the caller.
-- The scopes are independent. The proposal had a grid registration remove every
-  region one of the same name; here neither touches the other.
+- It leads to one script: one on the grid for grid scope, and one in each region
+  for the others. Registering a name the owner already holds in that region and
+  scope moves it to the caller. Grid scope across regions is stricter; see
+  [Taking a name over](#taking-a-name-over).
+- The scopes are independent, and a send uses the scope the name was registered
+  in. The proposal had a grid registration remove every region one of the same
+  name; here neither touches the other.
 - A name survives a state change, a region restart and a border crossing. After
-  a crossing, a region-scope name belongs to the new region.
+  a crossing, a region- or nearby-scope name belongs to the new region, unless
+  the owner already has a holder of it there, which keeps it.
 - A name ends when the script deregisters it, resets or is removed, and when the
   object is deleted, taken or changes owner.
 - Rezzing from inventory does not bring names back, even though script state
@@ -98,6 +106,38 @@ nothing is stored for a destination that is offline.
 Keeping a name across a crossing departs from the proposal, which dropped it and
 made the script register again. Script state already travels with the object, and
 dropping the name would leave a gap on every crossing for each script to handle.
+
+### Scopes
+
+The object a message is for may be anywhere, and a scripter should not have to
+know where. Grid scope is therefore the ordinary choice, and it costs nothing
+extra when both objects are in one region: a region knows the names held in it,
+looks there first, and asks the grid only when the name is not there.
+
+The narrower scopes are for when *which* object matters. The same product can
+stand in several regions under one name, and a button beside each should reach
+its own. `HW_SCOPE_REGION` also needs no grid at all, so it works while the grid
+is out of reach.
+
+`HW_SCOPE_NEARBY` is for things that span a few regions. A send goes to the
+holder in the sender's own region if there is one. If not, it goes to the holder
+in each bordering region, all of them, since choosing one would be arbitrary.
+It answers `HW_OK` if any took it. Bordering regions are the ones the grid
+already lists as neighbors: those sharing an edge, and not a corner alone.
+
+### Owner-only names
+
+A script that registers with `HW_OWNER_ONLY` added to the scope receives
+messages only from objects with the same owner. Anyone else is answered
+`HW_ERR_NOT_FOUND`, and `hwGetRegistrationKey` tells them `NULL_KEY`, so they do
+not learn that the name exists.
+
+It holds for the whole script while it has any such name, and for messages sent
+by key as well, or `hwMessageObject` would be a way round it. A script that also
+has to hear from strangers needs a second script beside it.
+
+A script can check the owner for itself. What it cannot do is stop strangers
+from filling its event queue, which this does.
 
 ### What a lookup tells
 
@@ -109,7 +149,7 @@ region because its senders had to supply it; `hwMessageName` removes the need.
 Sending does reveal the sender's region to the receiver, as a reply needs it.
 That is the sending script's choice.
 
-## Grid scope
+## Between regions
 
 ### Whose word counts
 
@@ -121,45 +161,69 @@ record of who owns a rezzed object to check that against. A hostile region could
 otherwise take a creator's "Update Server" name and receive its messages, or
 send that server commands as if from its creator.
 
-So trust rests on people, not on regions. The grid **confirms** an object's
-owner where one of these holds:
+The grid does know where people have been: it takes part in every login,
+teleport and border crossing. An object is normally in a region because its
+owner went there and rezzed it. So the grid **confirms** an object's owner in a
+region where any of these holds:
 
-- the owner is the owner of the region, by the grid's own record of it; or
-- the owner is on that region's list of trusted users, and has agreed to be.
+- the owner has been in that region; or
+- the owner owns that region; or
+- the object holds a grid- or nearby-scope name that the grid itself moved there
+  with it from a region where its owner was confirmed.
 
-The first is sound because the access key proves which region is calling: a
-region that lies about its own owner's objects harms only its own operator. A
-region with no owner on record confirms nobody by it.
+The last covers an object that crosses a border its owner has never crossed.
 
-A grid-scope name may be registered only by an object whose owner is confirmed.
-Anywhere else the answer is `HW_ERR_NOT_ALLOWED`. Region scope has no such rule:
-a region is already the authority on itself.
+Registering in grid or nearby scope needs a confirmed owner; without one the
+answer is `HW_ERR_NOT_ALLOWED`. Region scope has no such rule: a region is
+already the authority on itself.
 
-Sending is open to every object, so that a sold object can still reach its
-creator's server from anywhere. Where the owner is not confirmed,
+Sending is open to every object. Where the owner is not confirmed,
 `object_message` arrives with `NULL_KEY` as the owner. That does not mean the
-object has no owner, only that the grid cannot say who it is. The object and
-script keys are then the region's claim as well; the region key is always true.
-Messages within a region always carry the owner. A sender may still name its
-owner in the message text, where it is plainly a claim.
+object has no owner, only that the grid cannot say who it is. It should be rare:
+an object given to someone who has never been where it stands, for example. The
+object and script keys are always the sending region's claim; the region key is
+always true. Messages within a region always carry the owner.
 
-Group-owned objects are never confirmed, as a region's owner and its trusted
-users are people.
+Visits are kept in a table of their own, one row for each person and region,
+rather than read from the event log, which is a record for operators and may be
+pruned. A visit counts on arrival; the log notes a teleport when it is prepared,
+whether or not it completes. The table starts from what the log already holds,
+accepting that difference. A region's rows are removed
+when the region changes owner, since people trusted the place under someone
+else.
 
-### Trusted users
+Groups are not built yet. How a group-owned object is confirmed is decided with
+them.
 
-A region's owner may list other users as trusted there, so that a tenant, say,
-can run a server under a grid-wide name. The listing does nothing until that
-user accepts it, signed in to the grid as themselves and not through the region.
-Acceptance is the part that matters: being listed lets the region's operator
-speak as that user, so an owner who could list people alone could list, and then
-impersonate, anyone.
+### What this does not prevent
 
-Either side may end it at any time. The user's grid-scope names in that region
-are removed with it, as they are when the region changes owner.
+A hostile region that someone *has* visited can send messages as that person,
+and can register a name of theirs that is not in use. This is accepted. The
+alternative is to ask people to approve regions one at a time, and the purpose
+here is that objects can talk across regions without anyone's leave. A script
+guarding something valuable can sign its messages with `llHMAC` and a secret,
+which holds as long as no copy of it runs in a region whose operator is not
+trusted with that secret.
 
-The list comes after the first version, which confirms region owners only. It
-needs a place for users to accept, and adding it changes no script.
+Logins are the grid's own knowledge. Teleports and crossings are reported by
+regions holding the shared service token, so a region with that token could
+invent a visit. That is harmless while one operator runs every region, and must
+be closed, by replacing the token as ADR 0028 intends, before others join.
+
+### Taking a name over
+
+Were a grid-scope name simply to follow the latest registration, a region
+someone once visited could take their working server's name at any time. So while
+a holder in another region is reachable, a new registration is refused with
+`HW_ERR_IN_USE`. Moving a server means taking up the old one first.
+
+There are two exceptions:
+
+- a region its owner owns can always take the name; and
+- a name can be taken once the region holding it has been offline for a day, or
+  has been removed from the grid.
+
+The grid tells the region that lost the name, so that it stops delivering there.
 
 ### Knowing which region is calling
 
@@ -185,13 +249,13 @@ token, and replacing it stays the work ADR 0028 describes.
 
 ### The registry
 
-One table, keyed by owner and name, holds the region, object and script. Only
-the region a name is in may change where it points:
+One table holds the owner, name, scope, region, object, script and whether it is
+owner-only. Region-scope names are not in it. Apart from a takeover, only the
+region a name is in may change where it points:
 
 - **Crossing.** Once the destination has activated the object, the source tells
-  the grid where it went. The grid moves the name, or removes it if it cannot
-  confirm the owner there. The arriving region cannot claim a name for itself,
-  since that would let any region take one.
+  the grid where it went. The grid moves the name. The arriving region cannot
+  claim a name for itself, since that would let any region take one.
 - **Restart.** The region sends the full set of names it restored, and the grid
   removes that region's others.
 - **Offline.** The name stays, and sends to it answer `HW_ERR_UNREACHABLE`.
@@ -203,8 +267,8 @@ script to write.
 
 ### Waiting for the answer
 
-A grid-scope call suspends the calling script and nothing else, using the
-runtime's existing host-call suspension. The region thread never waits. The
+A call that needs the grid suspends the calling script and nothing else, using
+the runtime's existing host-call suspension. The region thread never waits. The
 script's own events queue meanwhile, as in `llSleep`. After five seconds the
 answer is `HW_ERR_UNKNOWN` for a send and `HW_ERR_UNREACHABLE` otherwise.
 
@@ -222,37 +286,37 @@ Starting values, to be revised from use:
 | --- | --- |
 | Message | 1024 bytes; longer is refused, not cut |
 | Names for one script | 16 |
-| Grid-scope names for one owner | 256 |
-| Grid-scope calls for one object | 25 in 20 seconds, as for `llHTTPRequest` |
+| Grid- and nearby-scope names for one owner | 256 |
+| Calls through the grid for one object | 25 in 20 seconds, as for `llHTTPRequest` |
 
 The message size follows from the 64-event queue. A full queue is then 64 KiB,
 which fits beside a script's 128 KiB of variables in the 256 KiB state cap. At
 4 KiB a full queue alone would reach the cap.
 
-Messages within a region have no rate limit beyond the scheduler's budget and
-the receiver's queue, as with `llMessageLinked`.
+Messages delivered within a region, in any scope, have no rate limit beyond the
+scheduler's budget and the receiver's queue, as with `llMessageLinked`.
 
 ## Order of work
 
-1. **Region scope.** The functions, the event, and names saved with script
-   state. This changes the saved state's version; the region must still read the
-   current one, or every running script restarts at the upgrade. Proven by
-   runtime tests covering each return value, a full queue, reset, restart,
-   crossing, and a second copy rezzed from inventory.
+1. **Region scope.** The functions, the event, owner-only names, and names saved
+   with script state. This changes the saved state's version; the region must
+   still read the current one, or every running script restarts at the upgrade.
+   Proven by runtime tests covering each return value, a full queue, reset,
+   restart, crossing, and a second copy rezzed from inventory.
 2. **Suspended calls.** Restoring a script caught in the middle of one.
-3. **Grid scope, for region owners.** The table, both routes and signed
-   delivery. Proven by tests that a region cannot register for an owner the grid
-   does not confirm, take another region's name, or forge or replay a delivery;
-   then by a message between two live regions.
-4. **Trusted users.** The list, and a way for users to accept and withdraw.
+3. **Grid scope.** The visits and names tables, both routes and signed delivery.
+   Proven by tests that a region cannot register for someone who has never been
+   there, take a name in use elsewhere, move a name it does not hold, or forge or
+   replay a delivery; then by a message between two live regions.
+4. **Nearby scope.** The same routes, resolved over the neighbors.
 
-Until step 3, grid scope answers `HW_ERR_NOT_ALLOWED`.
+Until then, the wider scopes answer `HW_ERR_UNREACHABLE`.
 
 ## Not included
 
-The proposal's `iwRegionShout`, and local chat that carries across borders, are
-about chat rather than addressed messages. They share nothing with this design
-and need their own decision.
+Local chat that carries across borders is about chat rather than addressed
+messages, and needs its own decision. The proposal's `iwRegionShout` belongs
+with it; nearby scope serves much of the same purpose.
 
 ## Alternatives considered
 
@@ -267,12 +331,20 @@ region, script and owner.
 **Answer sends by event.** This avoids suspending the script, but makes the
 ordinary case — send, check, go on — into two handlers and a request key.
 
-**Let any region register grid names and warn scripters.** The person harmed is
-the creator whose name was taken, who never sees the warning.
+**Take any region's word.** The person harmed is the creator whose name was
+taken, by a region they have never heard of.
 
-**Let the operator mark whole regions as trusted.** An earlier draft did. It
-trusts a place where the question is who runs it, and leaves the operator to
-judge every region. The people whose names are at stake decide instead.
+**Confirm only region owners, and people they list who accept.** An earlier
+draft did. It is stricter, but most people own no region, so grid scope would
+have been out of reach of most scripters until someone approved them.
+
+**Let the operator mark whole regions as trusted.** The draft before that. It
+leaves the operator to judge every region, and trusts a place where the question
+is who runs it.
+
+**Address a name by its region.** Safe with no rule at all, as the grid always
+knows which region is which. But the sender must know where the receiver is and
+be changed when it moves, which is the problem names are meant to solve.
 
 **Pass the claimed owner with a flag saying whether it is confirmed.** A script
 that forgets to check the flag is fooled, and nothing shows its author the

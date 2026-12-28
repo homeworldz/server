@@ -6,27 +6,28 @@ how they find each other by name.
 **None of this works yet.** It describes the design in
 [ADR 0041](adr/0041-object-messaging-and-names.md), so that it can be read and
 tried on paper before it is built. Messages within a region come first, then
-messages across the grid, then trusted users.
+messages across the grid, then the nearby scope.
 
 It grew out of a [2013 InWorldz proposal](SCRIPTER-HEAVEN.md) that was never
 built there.
 
 ## The idea
 
-A script gives itself a name. Another script sends a message to that name. The
-message arrives as an event, and the sender is told whether it got there.
+A script gives itself a name. Another script, anywhere on the grid, sends a
+message to that name. The message arrives as an event, and the sender is told
+whether it got there.
 
 ```lsl
 // In one object
-hwRegisterName("Danceball Rezzer", HW_SCOPE_REGION);
+hwRegisterName("Danceball Rezzer", HW_SCOPE_GRID);
 
-// In another object of the same owner
-hwMessageName(llGetOwner(), "Danceball Rezzer", HW_SCOPE_REGION, "start");
+// In another object of the same owner, in any region
+hwMessageName(llGetOwner(), "Danceball Rezzer", HW_SCOPE_GRID, "start");
 ```
 
-There is no channel to choose, no chat range, and nobody else listening. The
-name goes on working when the object is rezzed again and gets a new key, once
-the new one has registered.
+There is no channel to choose, no chat range, no region to look up, and nobody
+else listening. The name goes on working when the object is rezzed again and
+gets a new key, once the new one has registered.
 
 ## At a glance
 
@@ -53,11 +54,26 @@ object_message(key region, key object, key script, key owner, string message)
 
 | Constant | Value | Where the name is known |
 | --- | --- | --- |
-| `HW_SCOPE_REGION` | 0 | In this region only |
-| `HW_SCOPE_GRID` | 1 | Everywhere on the grid |
+| `HW_SCOPE_GRID` | 0 | Everywhere on the grid |
+| `HW_SCOPE_NEARBY` | 1 | In this region and the regions bordering it |
+| `HW_SCOPE_REGION` | 2 | In this region only |
 
-The two are separate. A script may hold a name in both, and changing one does
-not touch the other.
+**Use `HW_SCOPE_GRID` unless you have a reason not to.** It works wherever the
+two objects are. When they are in the same region the message goes straight
+across, without going through the grid, so nothing is lost by it.
+
+Use a narrower scope when you want the one *here*:
+
+- `HW_SCOPE_REGION` lets the same object stand in several regions under the same
+  name, each reached only from its own region. It also works while the grid
+  cannot be reached.
+- `HW_SCOPE_NEARBY` suits something that spans a few regions, such as a railway.
+  A message goes to the holder in the sender's region if there is one. If not,
+  it goes to the holder in **every** bordering region that has one. Regions that
+  only touch at a corner do not count.
+
+The scopes are separate, so send with the same scope the name was registered in.
+A script may hold a name in more than one.
 
 ### Results
 
@@ -67,13 +83,14 @@ success, and every failure is negative.
 | Constant | Value | Meaning | What to do |
 | --- | --- | --- | --- |
 | `HW_OK` | 0 | Registered, removed, or on its way to at least one script | Carry on |
-| `HW_ERR_NOT_FOUND` | -1 | No such name, prim or script, or none there has an `object_message` event | Check the name and owner; the object may not be rezzed |
+| `HW_ERR_NOT_FOUND` | -1 | No such name, prim or script, none there has an `object_message` event, or it is [owner-only](#owner-only-names) and not yours | Check the name and owner; the object may not be rezzed |
 | `HW_ERR_BUSY` | -2 | The receiver has too many events waiting | Wait, then try again |
 | `HW_ERR_INVALID` | -3 | A bad scope or name, or a message that is too long | Fix the script |
 | `HW_ERR_LIMIT` | -4 | Too many messages or names | Slow down |
-| `HW_ERR_NOT_ALLOWED` | -5 | This object may not use a grid-wide name here | See [Who may register a grid-wide name](#who-may-register-a-grid-wide-name) |
+| `HW_ERR_NOT_ALLOWED` | -5 | The grid cannot confirm who owns this object here | Visit the region once; see [Who may register](#who-may-register) |
 | `HW_ERR_UNREACHABLE` | -6 | The other region is offline, or the grid cannot be reached | Try again later |
 | `HW_ERR_UNKNOWN` | -7 | No answer came back; the message may or may not have arrived | Send again only if hearing it twice does no harm |
+| `HW_ERR_IN_USE` | -8 | Another of your objects, in another region, has the name | Take that one up first, or use another name |
 
 ## Names
 
@@ -87,15 +104,19 @@ Gives the calling script a name, 1 to 63 bytes long. Capitals matter:
 `"Door"` and `"door"` are different names.
 
 Names belong to the object's owner, so your "Door" and someone else's "Door" do
-not collide. If you already have that name in that scope, on another object or
-in another script, it moves to the script that registered last.
+not collide.
+
+If you already have that name in that scope in the same region, it moves to the
+script that registered last. A grid-wide name held in **another** region is not
+taken over: the answer is `HW_ERR_IN_USE` until that object is taken up or its
+region has been offline for a day. In a region you own, you can always take it.
 
 Register in both `state_entry` and `on_rez`:
 
 ```lsl
 register()
 {
-    integer result = hwRegisterName("Danceball Rezzer", HW_SCOPE_REGION);
+    integer result = hwRegisterName("Danceball Rezzer", HW_SCOPE_GRID);
     if (result != HW_OK) llOwnerSay("Could not register: " + (string)result);
 }
 
@@ -117,9 +138,28 @@ names do not come back by themselves.
 | the object crosses into another region | the object changes owner |
 | | the script calls `hwDeregisterName` |
 
-After a crossing, a region-scope name is known in the new region instead of the
-old one. A grid-scope name follows the object, unless it may not be used in the
-new region, in which case it ends.
+A grid-wide name follows the object everywhere. After a crossing, a region or
+nearby name belongs to the new region instead of the old one, unless you already
+have an object there holding it. In that case the one already there keeps it.
+
+### Owner-only names
+
+Add `HW_OWNER_ONLY` to the scope when registering, and the script hears only
+from objects with the same owner as its own:
+
+```lsl
+hwRegisterName("Danceball Rezzer", HW_SCOPE_GRID | HW_OWNER_ONLY);
+```
+
+Senders do nothing different, and use the plain scope. Anyone else is told
+`HW_ERR_NOT_FOUND`, so they do not learn the name is there.
+
+This saves checking the owner yourself, and strangers cannot fill the script's
+event queue with messages it would only throw away.
+
+It covers everything sent to that script, by name or by key, for as long as it
+holds any owner-only name. The script would not hear a stranger's *answer*
+either, so talk to other people's objects from a second script.
 
 ### hwDeregisterName
 
@@ -136,7 +176,9 @@ key hwGetRegistrationKey(key owner, string name, integer scope)
 ```
 
 Returns the key of the prim holding a name, or `NULL_KEY` if there is none. Use
-it to check whether something is there, or to use the key with another function:
+it to check whether something is there, or to use the key with another function.
+Most of those, `llGetObjectDetails` among them, only know objects in the same
+region, so this is a use for region scope:
 
 ```lsl
 key rezzer = hwGetRegistrationKey(llGetOwner(), "Danceball Rezzer", HW_SCOPE_REGION);
@@ -220,8 +262,8 @@ object_message(key region, key object, key script, key owner, string message)
 | `owner` | The owner of the object that sent it, or `NULL_KEY` if the grid cannot confirm who that is |
 | `message` | The text |
 
-**Anyone can send to your script.** Names can be looked up by anybody, so check
-`owner` before doing what a message says:
+**Anyone can send to your script**, unless its name is
+[owner-only](#owner-only-names). Check `owner` before doing what a message says:
 
 ```lsl
 object_message(key region, key object, key script, key owner, string message)
@@ -237,27 +279,33 @@ Every object has an owner. `NULL_KEY` means the grid cannot confirm who it is.
 
 It never happens between objects in the same region. Between regions, the owner
 comes from the region the message was sent from, and anyone may run a region, so
-the grid does not simply take its word. It confirms the owner when that person
-owns the region the message came from. Later, it will also confirm people that
-region's owner has listed as trusted, once they have agreed to it.
+the grid does not simply take its word. It confirms the owner if that person has
+ever been in that region, or owns it. An object is normally somewhere because
+its owner went there and rezzed it, so `NULL_KEY` should be rare.
 
-The check above needs nothing extra to handle this, as `NULL_KEY` is never equal
-to an owner. A script that serves strangers should expect `NULL_KEY` often:
-most customers are on land in a region they do not own.
+The check above needs nothing extra to handle it, as `NULL_KEY` is never equal
+to an owner.
 
-A sender can put its owner's key in the message. Treat that as what the sender
-says, not as something known.
+### How far to trust the owner
+
+The region a message comes from is always true. The owner is as good as the
+regions that person has visited: whoever runs one of those could alter it to
+send messages in that person's name. For switching a light on, that does not
+matter. For something valuable, sign the message with `llHMAC` and a secret both
+scripts hold, and keep copies of those scripts out of regions run by people you
+would not trust with the secret.
 
 ## Example: a remote control
 
-A button that starts and stops a rezzer elsewhere in the region.
+A button that starts and stops a rezzer, wherever each of them is. The rezzer's
+name is owner-only, so it has no need to check who is asking.
 
 The rezzer:
 
 ```lsl
 register()
 {
-    integer result = hwRegisterName("Danceball Rezzer", HW_SCOPE_REGION);
+    integer result = hwRegisterName("Danceball Rezzer", HW_SCOPE_GRID | HW_OWNER_ONLY);
     if (result != HW_OK) llOwnerSay("Could not register: " + (string)result);
 }
 
@@ -268,7 +316,6 @@ default
 
     object_message(key region, key object, key script, key owner, string message)
     {
-        if (owner != llGetOwner()) return;
         if (message == "start") llSetTimerEvent(5.0);
         else if (message == "stop") llSetTimerEvent(0.0);
     }
@@ -295,19 +342,22 @@ default
         if (running) command = "stop";
 
         integer result = hwMessageName(llGetOwner(), "Danceball Rezzer",
-                                       HW_SCOPE_REGION, command);
+                                       HW_SCOPE_GRID, command);
         if (result == HW_OK) running = !running;
-        else if (result == HW_ERR_NOT_FOUND) llOwnerSay("There is no rezzer in this region.");
+        else if (result == HW_ERR_NOT_FOUND) llOwnerSay("There is no rezzer out.");
         else llOwnerSay("The rezzer did not get that: " + (string)result);
     }
 }
 ```
 
+To have one of these in each of several regions, with each button working the
+rezzer beside it, change `HW_SCOPE_GRID` to `HW_SCOPE_REGION` in both scripts.
+
 ## Example: an update server
 
 A product that asks its creator's server, anywhere on the grid, whether there is
-a newer version. The server must be in a region its owner owns (see
-[below](#who-may-register-a-grid-wide-name)); the product can be anywhere.
+a newer version. The name is not owner-only, because the customers' objects
+belong to the customers.
 
 The server:
 
@@ -318,8 +368,8 @@ integer gLatest = 12;
 register()
 {
     integer result = hwRegisterName(gName, HW_SCOPE_GRID);
-    if (result == HW_ERR_NOT_ALLOWED)
-        llOwnerSay("Grid-wide names cannot be used here.");
+    if (result == HW_ERR_IN_USE)
+        llOwnerSay("Your update server is already running in another region.");
     else if (result != HW_OK)
         llOwnerSay("Could not register: " + (string)result);
 }
@@ -366,8 +416,8 @@ default
 
 The two checks differ for a reason. The server answers anyone, because its
 answer is harmless. The product listens to one person, because a false answer
-could mislead its owner. The server's owner is confirmed, as only a confirmed
-owner can hold a grid-wide name.
+could mislead its owner. The server's owner is confirmed, as only an object whose
+owner is confirmed can hold a grid-wide name.
 
 ## Example: matching answers to questions
 
@@ -381,7 +431,7 @@ integer gRequest;
 ask(string question)
 {
     ++gRequest;
-    integer result = hwMessageName(llGetOwner(), "Scoreboard", HW_SCOPE_REGION,
+    integer result = hwMessageName(llGetOwner(), "Scoreboard", HW_SCOPE_GRID,
                                    (string)gRequest + "|" + question);
     if (result == HW_OK) llSetTimerEvent(10.0);
     else llOwnerSay("The scoreboard cannot be reached: " + (string)result);
@@ -415,7 +465,7 @@ integer gScore;
 
 register()
 {
-    integer result = hwRegisterName("Scoreboard", HW_SCOPE_REGION);
+    integer result = hwRegisterName("Scoreboard", HW_SCOPE_GRID | HW_OWNER_ONLY);
     if (result != HW_OK) llOwnerSay("Could not register: " + (string)result);
 }
 
@@ -426,7 +476,6 @@ default
 
     object_message(key region, key object, key script, key owner, string message)
     {
-        if (owner != llGetOwner()) return;
         list parts = llParseString2List(message, ["|"], []);
         if (llList2String(parts, 1) == "score?")
             hwMessageRemoteObject(region, object, script,
@@ -463,21 +512,18 @@ Trying again is fine for "the door is open", but not for "add 10 points".
 A message is never delivered twice by itself, and never kept for later. If the
 receiver is not there, it is gone.
 
-## Who may register a grid-wide name
+## Who may register
 
-A grid-wide name needs an owner the grid can confirm:
+Anyone, wherever their scripts run. There is nothing to ask for and nobody to
+approve it.
 
-- **At first**, the object must be in a region its owner owns.
-- **Later**, a region's owner will be able to list trusted users, such as
-  tenants. Each must accept, signed in to the grid as themselves. Only accept
-  for someone you trust: whoever runs that region would be able to send messages
-  as you.
+For grid and nearby names the grid must be able to confirm the owner, which it
+does if they have been in that region, or own it. If you rezzed the object there
+yourself, you have. `HW_ERR_NOT_ALLOWED` means the object is somewhere you have
+never been, perhaps because someone gave it to you where it stands. Go there
+once, then reset the script.
 
-Anywhere else, `hwRegisterName` returns `HW_ERR_NOT_ALLOWED` for
-`HW_SCOPE_GRID`. Objects owned by a group cannot hold grid-wide names.
-
-Anyone can **send** to a grid-wide name from anywhere, and anyone can use
-region-scope names in any region where their scripts run.
+Region names need no confirmation. Sending never needs any.
 
 ## Limits
 
@@ -487,14 +533,17 @@ These are starting values and may change.
 | --- | --- |
 | Message | 1024 bytes; a longer one is refused, not cut |
 | Names for one script | 16 |
-| Grid-wide names for one owner | 256 |
-| Grid-wide calls for one object | 25 in 20 seconds |
+| Grid and nearby names for one owner | 256 |
+| Calls through the grid for one object | 25 in 20 seconds |
+
+Messages that stay within a region are not counted, whatever their scope.
 
 ## Worth knowing
 
-- **Grid-wide calls can wait.** The script stops until the grid answers, for up
+- **Calls through the grid can wait.** These are grid and nearby registrations,
+  and messages to another region. The script stops until the grid answers, for up
   to about five seconds, and its other events wait as they do during `llSleep`.
-  The rest of the region is not held up. Calls within a region do not wait.
+  The rest of the region is not held up. Messages within a region do not wait.
 - **Changing state drops waiting messages**, as it drops every waiting event.
 - **Sending shows where you are.** The receiver is told the sender's region. For
   something worn, that is where its wearer is.
