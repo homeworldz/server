@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# Runs the two-bot friends test against a local grid with Welcome and Sandbox.
+# Runs a bot test, friends or messages, against a local grid with Welcome and
+# Sandbox: run-local.sh <test>
 # Starts all three on their usual ports, on fresh region data, and stops them
 # at the end. Needs a built region, a migrated local database and the
-# LibreMetaverse build. Leaves two accounts, frienda<time>.bot and
-# friendb<time>.bot, in the local database.
+# LibreMetaverse build. Leaves two accounts, bota<time>.bot and
+# botb<time>.bot, in the local database.
 set -u
-cd "$(dirname "$0")/../../.."
+cd "$(dirname "$0")/../.."
+test=${1:?friends or messages}
 dotnet=${DOTNET:-$HOME/.dotnet/dotnet}
 region=build/vcpkg/region/homeworldz-region.exe
 grid_url=http://127.0.0.1:42000
@@ -19,7 +21,7 @@ stop() { kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; echo "stopped; logs in
 trap stop EXIT
 
 go build -C grid -o "$work/grid.exe" ./cmd/grid || exit 1
-"$dotnet" build -c Release -v q --nologo tools/testclient/friends/friends.csproj || exit 1
+"$dotnet" build -c Release -v q --nologo "tools/testclient/$test/$test.csproj" || exit 1
 
 "$work/grid.exe" -config config > "$work/grid.log" 2>&1 & pids+=($!)
 for _ in $(seq 40); do curl -sf $grid_url/ready > /dev/null && break; sleep .5; done
@@ -45,15 +47,15 @@ token=$(sed -n 's/^service_token *= *//p' config/region.ini | tr -d '\r')
 stamp=$(date +%d%H%M%S)
 HOMEWORLDZ_BOT_PASSWORD=$(python -c "import secrets; print(secrets.token_hex(12))" | tr -d '\r')
 export HOMEWORLDZ_BOT_PASSWORD
-for user in frienda$stamp friendb$stamp; do
+for user in bota$stamp botb$stamp; do
     curl -sf -o /dev/null -X POST $grid_url/api/v1/users -H "Content-Type: application/json" \
         -H "Authorization: Bearer $token" \
         -d "{\"username\":\"$user.bot\",\"password\":\"$HOMEWORLDZ_BOT_PASSWORD\"}" ||
         { echo "account $user.bot was not made"; exit 1; }
 done
 
-"$dotnet" tools/testclient/friends/bin/Release/net10.0/friends.dll \
-    $grid_url/login "frienda$stamp.bot" "friendb$stamp.bot" > "$work/bots.log" 2>&1
+"$dotnet" "tools/testclient/$test/bin/Release/net10.0/$test.dll" \
+    $grid_url/login "bota$stamp.bot" "botb$stamp.bot" > "$work/bots.log" 2>&1
 result=$?
 grep -E "^(PASS|FAIL|ALL|A in|login|[0-9]+ FAILED)|Unhandled|^   at " "$work/bots.log"
 exit $result

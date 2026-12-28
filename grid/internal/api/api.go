@@ -169,6 +169,14 @@ type Options struct {
 	// Recording is best-effort: a registration that succeeded is never failed
 	// because its log row was not written.
 	Events eventlog.Recorder
+	// Visits records which regions people have been in (ADR 0041). Nil
+	// records nothing.
+	Visits VisitRecorder
+}
+
+// VisitRecorder notes that a person arrived in a region.
+type VisitRecorder interface {
+	Visit(ctx context.Context, userID, regionID string) error
 }
 
 // API is the website API handler.
@@ -201,6 +209,7 @@ type API struct {
 	stats            *stats.Collector
 	statsCache       *statsCache
 	events           eventlog.Recorder
+	visits           VisitRecorder
 }
 
 // New validates options and returns the composed website API handler.

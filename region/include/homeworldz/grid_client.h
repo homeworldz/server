@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <span>
 #include <string_view>
@@ -24,6 +25,13 @@ public:
     virtual ~Transport() = default;
     virtual HttpResponse send(std::string_view method, std::string_view path,
                               std::string_view body) = 0;
+};
+
+// The other end was not there to be asked, so it did nothing. Any other
+// failure of a send leaves that unknown.
+class ConnectError : public std::runtime_error {
+public:
+    using std::runtime_error::runtime_error;
 };
 
 std::shared_ptr<Transport> socket_transport(std::string grid_url, std::string service_token);

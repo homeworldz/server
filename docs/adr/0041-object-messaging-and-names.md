@@ -5,9 +5,11 @@ Status: Accepted
 This ADR records **current expectation and intent**, not a commitment, and is
 expected to be revised as evidence arrives.
 
-**Implementation state (2026-12-28).** Step 1 is built: region scope and
-owner-only names, proven by the runtime tests and not yet run in a live region.
-The wider scopes answer `HW_ERR_UNREACHABLE`.
+**Implementation state (2026-12-28).** Steps 1 to 3 are built: region and grid
+scope, owner-only names, and scripts restored in the middle of a call. Besides
+the unit tests, `tools/testclient/run-local.sh messages` sends between two
+running regions and follows a name across their border. Nearby scope answers
+`HW_ERR_UNREACHABLE`.
 
 It adapts a 2013 InWorldz proposal, restated in
 [SCRIPTER-HEAVEN.md](../SCRIPTER-HEAVEN.md). Halcyon never implemented that
@@ -189,7 +191,9 @@ these holds:
   owner was confirmed, and that the grid itself has moved with it since.
 
 The last is for trains and other things that travel by themselves. One that
-registers a name at home stays confirmed wherever it goes. One that holds no
+registers a name at home stays confirmed wherever it goes. A further name it
+registers on the way is not itself recorded as confirmed, or a region it passed
+through could go on making confirmed names for its owner. One that holds no
 name still works everywhere, but arrives as `NULL_KEY` from regions its owner
 has never seen.
 
@@ -199,7 +203,7 @@ pruned. A visit counts on arrival; the log notes a teleport when it is prepared,
 whether or not it completes. The table starts from what the log already holds,
 accepting that difference. A region's rows are removed
 when the region changes owner, since people trusted the place under someone
-else.
+else, and names in it stop counting as confirmed.
 
 Groups are not built yet. How a group-owned object is confirmed is decided with
 them.
@@ -268,8 +272,11 @@ region a name is in may change where it points:
 - **Crossing.** Once the destination has activated the object, the source tells
   the grid where it went. The grid moves the name. The arriving region cannot
   claim a name for itself, since that would let any region take one.
-- **Restart.** The region sends the full set of names it restored, and the grid
-  removes that region's others.
+- **Agreement.** After a restart, after names arrive or change, and every five
+  minutes, the region sends the full set of names it holds. The grid removes
+  that region's others and says which of the listed ones it has elsewhere or not
+  at all, which the region then drops. Both leave alone a name that has been in
+  its region for less than a minute, since word of it may still be on its way.
 - **Offline.** The name stays, and sends to it answer `HW_ERR_UNREACHABLE`.
 
 A message that arrives while its object is crossing finds nobody at the source.
@@ -284,11 +291,10 @@ the runtime's existing host-call suspension. The region thread never waits. The
 script's own events queue meanwhile, as in `llSleep`. After five seconds the
 answer is `HW_ERR_UNKNOWN` for a send and `HW_ERR_UNREACHABLE` otherwise.
 
-Two gaps need closing first. No region function uses that suspension yet, so
-this would be its first real use. And script state captured during such a call is
-refused on restore, which restarts the script: an object that crossed while
-sending would lose its state. A script restored in the middle of one of these
-calls must instead go on with `HW_ERR_UNKNOWN`.
+Script state captured during any other suspended call is refused on restore,
+which restarts the script. An object that crossed while sending would then lose
+its state, so a script restored in the middle of one of these calls goes on with
+`HW_ERR_UNKNOWN` instead, or with `NULL_KEY` from a lookup.
 
 ## Limits
 
@@ -298,7 +304,7 @@ Starting values, to be revised from use:
 | --- | --- |
 | Message | 1024 bytes; longer is refused, not cut |
 | Names for one script | 16 |
-| Grid- and nearby-scope names for one owner | 256 |
+| Grid- and nearby-scope names for one owner | 256 confirmed, and 256 not, so that a region the owner has never seen cannot use up their names |
 | Calls through the grid for one object | 25 in 20 seconds, as for `llHTTPRequest` |
 
 The message size follows from the 64-event queue. A full queue is then 64 KiB,
@@ -322,7 +328,7 @@ scheduler's budget and the receiver's queue, as with `llMessageLinked`.
    or forge or replay a delivery; then by a message between two live regions.
 4. **Nearby scope.** The same routes, resolved over the neighbors.
 
-Until then, the wider scopes answer `HW_ERR_UNREACHABLE`.
+Until then, nearby scope answers `HW_ERR_UNREACHABLE`.
 
 ## Not included
 

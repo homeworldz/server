@@ -37,6 +37,59 @@ struct FalconSitTarget {
     std::array<double, 4> rotation{};
 };
 
+// What a script asks of the grid's register of names, or sends through the
+// grid to an object in another region (ADR 0041). The region passes it on
+// without waiting and gives what comes back to grid_answer().
+struct FalconGridCall {
+    enum class Kind { Register, Release, Find, SendName, SendObject };
+    Kind kind{};
+    // Which call of the script's this is; 0 when no script waits for it.
+    std::uint64_t token{};
+    Identity sender;
+    // Register: the name answers only to its owner's objects.
+    bool owner_only{};
+    // The name, and whose it is.
+    std::string owner;
+    std::string name;
+    // SendObject: the script, or every script when it is NULL_KEY.
+    std::string region;
+    std::string object;
+    std::string script;
+    std::string message;
+};
+
+// A name held here that the whole grid can send to.
+struct FalconGridName {
+    std::string owner;
+    std::string name;
+    std::string object;
+    std::string script;
+    bool owner_only{};
+};
+
+// A message the grid brought from another region.
+struct FalconMessage {
+    // Who sent it. The owner is NULL_KEY when the grid could not confirm it.
+    std::string region;
+    std::string object;
+    std::string script;
+    std::string owner;
+    // Who it is for: a name, or when that is empty an object and script.
+    std::string to_owner;
+    std::string to_name;
+    std::string to_object;
+    std::string to_script;
+    std::string text;
+};
+
+struct FalconDelivery {
+    // One of the HW_ results.
+    std::int32_t result{};
+    // Whether what it was for is here. An object on its way to another
+    // region is not, though its scripts have yet to be taken away.
+    bool held{};
+};
+
 struct FalconRezResult {
     bool compiled{};
     bool running{};
@@ -87,6 +140,24 @@ public:
     // This region's own key, which object_message gives as where a message
     // came from.
     void set_region_id(std::string region_id);
+    // Takes the calls scripts make on the grid. It must not call back into the
+    // runtime. Without one, whatever needs the grid cannot be reached.
+    using GridSink = std::function<void(FalconGridCall)>;
+    void set_grid(GridSink grid);
+    // What came of one: a HW_ result, and for Find the object's key or
+    // nothing. A script that has stopped waiting is not told, but its names
+    // still follow what the grid did.
+    void grid_answer(const FalconGridCall& call, std::int32_t result, const std::string& key = {});
+    FalconDelivery deliver_message(const FalconMessage& message);
+    // The grid-wide names held here, for the grid to check its own against.
+    std::vector<FalconGridName> grid_names() const;
+    // Whether they have changed in a way the grid has not been told of,
+    // since this was last asked.
+    bool take_names_changed();
+    bool has_grid_names(std::string_view object_id) const;
+    // Lets go of a grid-wide name another object has now, unless it came to be
+    // held here less than `held_for` seconds ago.
+    void drop_grid_name(std::string_view owner, std::string_view name, double held_for = 0.0);
     // Completes a host call a script is suspended in, with the value the
     // function returns or nothing for one that returns none. False when that
     // script is not waiting on that token.
@@ -102,7 +173,8 @@ public:
     // (hwRegisterName) come back only with `keep_names`: for the same object
     // after a restart or a crossing, and not for a copy of it, which would
     // take them from the original. A name another script holds here by now
-    // stays with that one.
+    // stays with that one. A script captured waiting for the grid goes on as
+    // if it had not been told what happened (HW_ERR_UNKNOWN).
     FalconRezResult rez(Identity identity, std::string_view source, bool enabled,
                         std::string_view saved_state = {}, bool keep_names = false);
     // Everything one script would need to go on elsewhere, as opaque bytes;
@@ -119,8 +191,9 @@ public:
     // llResetScript does for the script that calls it.
     bool reset(std::string_view object_id, std::string_view inventory_item_id);
     // Stops every script in an object that has left the scene. Returns how
-    // many there were.
-    std::size_t erase_object(std::string_view object_id);
+    // many there were. `moving` is for one that goes on in another region:
+    // its names go with it, so the grid is not told they are free.
+    std::size_t erase_object(std::string_view object_id, bool moving = false);
     // Stops an object's running scripts where they are, for a hand-off that
     // may yet be called off, and returns the inventory items of the ones it
     // stopped. set_enabled starts each again from where it was.

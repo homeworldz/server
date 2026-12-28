@@ -124,6 +124,9 @@ func (a *API) transitByID(w http.ResponseWriter, r *http.Request) {
 		value, err = a.transits.Accept(r.Context(), parts[0], request.RegionID)
 	case "activate":
 		value, err = a.transits.Activate(r.Context(), parts[0], request.RegionID)
+		if err == nil {
+			a.noteVisit(r.Context(), value.AgentID, value.DestinationRegionID)
+		}
 	case "rollback":
 		value, err = a.transits.Rollback(r.Context(), parts[0], request.RegionID, strings.TrimSpace(request.Reason))
 	}

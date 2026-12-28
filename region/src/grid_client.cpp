@@ -89,7 +89,7 @@ public:
         hints.ai_socktype = SOCK_STREAM;
         addrinfo* addresses = nullptr;
         if (getaddrinfo(host_.c_str(), port_.c_str(), &hints, &addresses) != 0) {
-            throw std::runtime_error("resolve grid host failed");
+            throw ConnectError("resolve grid host failed");
         }
         grid_socket connection = invalid_grid_socket;
         for (auto* address = addresses; address != nullptr; address = address->ai_next) {
@@ -100,7 +100,7 @@ public:
             connection = invalid_grid_socket;
         }
         freeaddrinfo(addresses);
-        if (connection == invalid_grid_socket) throw std::runtime_error("connect to grid failed");
+        if (connection == invalid_grid_socket) throw ConnectError("connect to grid failed");
         // Every call here runs on the region's one loop — the same loop that
         // renews the lease, services viewer UDP and serves HTTP. Without a
         // deadline a grid response that never arrives stops the region

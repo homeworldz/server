@@ -922,7 +922,7 @@ int main() {
         registers("door", "Door", 1);
         assert(heard("door: register -6"));
         registers("door", "Door", 2);
-        sends("button", "ann/Door", "x", 0);
+        sends("button", "ann/Door", "x", 1);
         assert(heard("button: sent -6") && heard("button: key " + nobody));
         sends("button", "ann/Door", std::string(1024, 'm'));
         assert(heard("button: sent 0"));
@@ -952,14 +952,14 @@ int main() {
             settle();
         };
         by_key_to("door", "h1");
-        assert(heard("bobs: 0 0 -6") && heard("door: hi from bobs/k1/bob") && heard("door: hey from bobs/k1/bob"));
+        assert(heard("bobs: 0 0 -1") && heard("door: hi from bobs/k1/bob") && heard("door: hey from bobs/k1/bob"));
         by_key_to("door", "h2");
-        assert(heard("bobs: 0 -1 -6"));
+        assert(heard("bobs: 0 -1 -1"));
         by_key_to("nothing", nobody);
-        assert(heard("bobs: -1 -1 -6"));
+        assert(heard("bobs: -1 -1 -1"));
         registers("door", "Door", 2 | 0x100);
         by_key_to("door", nobody);
-        assert(heard("bobs: -1 -1 -6") && told.size() == 1);
+        assert(heard("bobs: -1 -1 -1") && told.size() == 1);
         sends("stranger", "ann/Door", "x");
         assert(heard("stranger: sent -1") && heard("stranger: key " + nobody));
         sends("button", "ann/Door", "x");
@@ -1031,8 +1031,9 @@ int main() {
         assert(heard("button: sent -1"));
 
         // State saved before scripts had names is still taken up. It differs
-        // from today's in its version and in having no count of names, which
-        // stands before the VM's own length-prefixed snapshot.
+        // from today's in its version and in having no count of names nor what
+        // to make of a call in progress, which stand before the VM's own
+        // length-prefixed snapshot. The version between had the names alone.
         const auto now = region.capture("gate", "h2");
         const auto u32_at = [&](std::size_t at) {
             std::uint32_t value = 0;
@@ -1042,10 +1043,277 @@ int main() {
         std::size_t vm_length = 0;
         for (std::size_t at = 8; at + 4 <= now.size() && vm_length == 0; ++at)
             if (u32_at(at) == now.size() - at - 4 && u32_at(at) != 0) vm_length = at;
-        assert(vm_length != 0 && u32_at(vm_length - 4) == 0 && now[4] == 3);
-        auto older = now.substr(0, vm_length - 4) + now.substr(vm_length);
+        assert(vm_length != 0 && u32_at(vm_length - 5) == 0 && now[4] == 4);
+        auto older = now.substr(0, vm_length - 1) + now.substr(vm_length);
+        older[4] = 3;
+        assert(region.rez({"h", "h2", "gate", "ann"}, holder, true, older, true).restored);
+        older = now.substr(0, vm_length - 5) + now.substr(vm_length);
         older[4] = 2;
         assert(region.rez({"h", "h2", "gate", "ann"}, holder, true, older, true).restored);
+    }
+    // The same across the grid: what a script asks of it, what it does while
+    // it waits, and what comes from other regions (ADR 0041).
+    {
+        using homeworldz::script::FalconGridCall;
+        using homeworldz::script::Value;
+        using Kind = FalconGridCall::Kind;
+        const std::string nobody = "00000000-0000-0000-0000-000000000000";
+        const std::string here = "11111111-1111-1111-1111-111111111111";
+        const std::string there = "22222222-2222-2222-2222-222222222222";
+        const std::string ann = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+        const std::string bob = "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb";
+        const std::string far_object = "cccccccc-cccc-cccc-cccc-cccccccccccc";
+        // Does what link_message's text says with the name its key gives.
+        const std::string source = R"LSL(
+            default {
+                link_message(integer from, integer scope, string act, key text) {
+                    string name = (string)text;
+                    if (act == "register") llOwnerSay("register " + (string)hwRegisterName(name, scope));
+                    else if (act == "drop") llOwnerSay("drop " + (string)hwDeregisterName(name, scope));
+                    else if (act == "reset") llResetScript();
+                    else if (act == "far") llOwnerSay("far " + (string)hwMessageRemoteObject(
+                        "22222222-2222-2222-2222-222222222222", (key)name, NULL_KEY, "hey"));
+                    else {
+                        list to = llParseString2List(name, ["/"], []);
+                        if (act == "find")
+                            llOwnerSay("find " + (string)hwGetRegistrationKey(llList2Key(to, 0), llList2String(to, 1), scope));
+                        else llOwnerSay("send " + (string)hwMessageName(llList2Key(to, 0), llList2String(to, 1), scope, act));
+                    }
+                }
+                object_message(key region, key object, key script, key owner, string message) {
+                    llOwnerSay(message + " from " + (string)region + "/" + (string)object + "/" + (string)owner);
+                }
+            }
+        )LSL";
+        std::vector<std::string> told;
+        std::vector<FalconGridCall> asked;
+        double time = 100.0;
+        const auto make = [&](std::unique_ptr<FalconRuntime>& into, const std::string& id) {
+            into = std::make_unique<FalconRuntime>([&](FalconHostMessage message) {
+                told.push_back(message.identity.object_id + ": " + message.text);
+            });
+            into->set_region_id(id);
+            into->set_clock([&] { return time; });
+        };
+        std::unique_ptr<FalconRuntime> one, two;
+        make(one, here);
+        make(two, there);
+        const auto settle = [&](FalconRuntime& region) { for (int i = 0; i < 8; ++i) region.run_tick(); };
+        const auto tell = [&](FalconRuntime& region, const std::string& object, const std::string& act,
+                              const std::string& name, std::int32_t scope = 0) {
+            told.clear();
+            asked.clear();
+            assert(region.dispatch_event(object, "link_message", {Value::make_integer(0), Value::make_integer(scope),
+                                         Value::make_string(act), Value::make_key(name)}) == 1);
+            settle(region);
+        };
+        const auto answers = [&](FalconRuntime& region, std::int32_t result, const std::string& key = {}) {
+            assert(asked.size() == 1);
+            region.grid_answer(FalconGridCall(asked.front()), result, key);
+            settle(region);
+        };
+        const auto heard = [&](const std::string& line) {
+            return std::find(told.begin(), told.end(), line) != told.end();
+        };
+        assert(one->rez({"a", "s1", "door", ann}, source, true).running);
+        assert(one->rez({"a", "s2", "bell", ann}, source, true).running);
+        assert(one->rez({"a", "s3", "theirs", bob}, source, true).running);
+        settle(*one);
+
+        // With no grid there is nobody to ask.
+        tell(*one, "door", "register", "Door");
+        assert(heard("door: register -6"));
+        for (auto* region : {one.get(), two.get()})
+            region->set_grid([&](FalconGridCall call) { asked.push_back(std::move(call)); });
+
+        // The script waits until the grid answers, and holds the name only if
+        // it says so.
+        tell(*one, "door", "register", "Door", 0x100);
+        assert(told.empty() && asked.size() == 1 && asked[0].kind == Kind::Register && asked[0].token != 0 &&
+               asked[0].owner == ann && asked[0].name == "Door" && asked[0].owner_only &&
+               asked[0].sender.object_id == "door" && one->grid_names().empty());
+        answers(*one, -5);
+        assert(heard("door: register -5") && one->grid_names().empty());
+        tell(*one, "door", "register", "Door");
+        answers(*one, 0);
+        assert(heard("door: register 0") && one->has_grid_names("door") && one->grid_names().size() == 1 &&
+               one->grid_names()[0].script == "s1");
+        // Holding it already needs nothing of the grid, except to be told
+        // that whom it is for has changed.
+        static_cast<void>(one->take_names_changed());
+        tell(*one, "door", "register", "Door", 0x100);
+        assert(asked.empty() && heard("door: register 0") && one->grid_names()[0].owner_only &&
+               one->take_names_changed() && !one->take_names_changed());
+        tell(*one, "door", "register", "Door");
+        // A name in this region is another thing.
+        tell(*one, "bell", "ping", ann + "/Door", 2);
+        assert(heard("bell: send -1") && asked.empty());
+
+        // One held here is reached without the grid, always with its owner.
+        tell(*one, "theirs", "ping", ann + "/Door");
+        assert(asked.empty() && heard("theirs: send 0") && heard("door: ping from " + here + "/theirs/" + bob));
+        tell(*one, "theirs", "find", ann + "/Door");
+        assert(asked.empty() && heard("theirs: find door"));
+        // Any other is asked for, unless no grid could know it.
+        tell(*one, "door", "ping", ann + "/Gate");
+        assert(asked.size() == 1 && asked[0].kind == Kind::SendName && asked[0].message == "ping");
+        answers(*one, 0);
+        assert(heard("door: send 0"));
+        tell(*one, "door", "find", ann + "/Gate");
+        answers(*one, 0, far_object);
+        assert(heard("door: find " + far_object));
+        tell(*one, "door", "find", ann + "/Gate");
+        answers(*one, 0);
+        assert(heard("door: find " + nobody));
+        tell(*one, "door", "ping", "someone/Gate");
+        assert(asked.empty() && heard("door: send -1"));
+        tell(*one, "door", "far", far_object);
+        assert(asked.size() == 1 && asked[0].kind == Kind::SendObject && asked[0].region == there &&
+               asked[0].object == far_object && asked[0].script == nobody);
+        answers(*one, -2);
+        assert(heard("door: far -2"));
+        tell(*one, "door", "far", "not a key");
+        assert(asked.empty() && heard("door: far -1"));
+
+        // An answer that never comes, and one that comes too late.
+        time += 30;
+        tell(*one, "door", "ping", ann + "/Gate");
+        const auto late = asked.front();
+        time += 4.9;
+        settle(*one);
+        assert(told.empty());
+        time += 0.2;
+        settle(*one);
+        assert(heard("door: send -7"));
+        one->grid_answer(late, 0);
+        settle(*one);
+        assert(told.size() == 1);
+        tell(*one, "door", "register", "Late");
+        const auto late_name = asked.front();
+        time += 5.1;
+        settle(*one);
+        assert(heard("door: register -6"));
+        asked.clear();
+        one->grid_answer(late_name, 0);
+        assert(asked.size() == 1 && asked[0].kind == Kind::Release && asked[0].token == 0 && asked[0].name == "Late");
+
+        // Giving one up: told there was no answer, the script asks for it
+        // again rather than being told it still has it.
+        tell(*one, "bell", "drop", "Door");
+        assert(asked.empty() && heard("bell: drop -1"));
+        tell(*one, "door", "drop", "Door");
+        const auto late_drop = asked.front();
+        time += 5.1;
+        settle(*one);
+        assert(heard("door: drop -6") && one->has_grid_names("door"));
+        tell(*one, "door", "register", "Door");
+        const auto again = asked;
+        assert(again.size() == 1);
+        one->grid_answer(late_drop, 0);
+        assert(!one->has_grid_names("door"));
+        one->grid_answer(again[0], 0);
+        settle(*one);
+        assert(heard("door: register 0") && one->has_grid_names("door"));
+        tell(*one, "door", "drop", "Door");
+        answers(*one, -1);
+        assert(heard("door: drop 0") && !one->has_grid_names("door"));
+
+        // Another script here takes one over.
+        time += 30;
+        tell(*one, "door", "register", "Door");
+        answers(*one, 0);
+        tell(*one, "bell", "register", "Door");
+        answers(*one, 0);
+        assert(!one->has_grid_names("door") && one->has_grid_names("bell"));
+
+        // From other regions, with an owner or without.
+        homeworldz::script::FalconMessage message{there, far_object, nobody, nobody, ann, "Door", "", "", "hello"};
+        told.clear();
+        auto delivery = one->deliver_message(message);
+        settle(*one);
+        assert(delivery.result == 0 && delivery.held && heard("bell: hello from " + there + "/" + far_object + "/" + nobody));
+        message.to_name = "Gate";
+        delivery = one->deliver_message(message);
+        assert(delivery.result == -1 && !delivery.held);
+        // For its owner alone, it is as if it were not there.
+        message.to_name = "Door";
+        tell(*one, "bell", "register", "Door", 0x100);
+        delivery = one->deliver_message(message);
+        assert(delivery.result == -1 && delivery.held);
+        message.owner = ann;
+        assert(one->deliver_message(message).result == 0);
+        message.owner = nobody;
+        tell(*one, "bell", "register", "Door");
+        message.to_name.clear();
+        message.to_object = "BELL";
+        message.to_script = nobody;
+        assert(one->deliver_message(message).result == 0);
+        message.to_script = "s1";
+        delivery = one->deliver_message(message);
+        assert(delivery.result == -1 && !delivery.held);
+
+        // Going to another region it is not here, unless it comes back; there,
+        // it has its name, and the grid is not told that it was given up.
+        message.to_script.clear();
+        message.to_name = "Door";
+        const auto state = one->capture("bell", "s2");
+        assert(one->suspend_object("bell").size() == 1);
+        assert(!one->deliver_message(message).held);
+        assert(one->set_enabled("bell", "s2", true));
+        assert(one->deliver_message(message).held);
+        asked.clear();
+        assert(one->erase_object("bell", true) == 1);
+        assert(asked.empty() && one->grid_names().empty());
+        assert(two->rez({"a", "s2", "bell", ann}, source, true, state, true).restored);
+        assert(two->has_grid_names("bell") && two->take_names_changed());
+        settle(*two);
+        // The grid may not know yet; a minute on, its word is final.
+        two->drop_grid_name(ann, "Door", 60.0);
+        assert(two->has_grid_names("bell"));
+        time += 61;
+        two->drop_grid_name(ann, "Door", 60.0);
+        assert(!two->has_grid_names("bell"));
+
+        // Caught waiting, a script goes on without knowing what was done.
+        for (const auto& [act, line] : {std::pair<std::string, std::string>{"ping", "send -7"},
+                                        {"register", "register -7"}, {"find", "find " + nobody}}) {
+            tell(*one, "door", act, act == "register" ? "Other" : ann + "/Gate");
+            assert(asked.size() == 1 && told.empty());
+            const auto waiting = one->capture("door", "s1");
+            assert(two->rez({"a", "s1", "door", ann}, source, true, waiting, true).restored);
+            settle(*two);
+            assert(told.size() == 1 && heard("door: " + line));
+            answers(*one, 0);
+        }
+
+        // Reset or removed, a script lets go of its names.
+        for (const bool reset : {true, false}) {
+            time += 30;
+            tell(*one, "door", "register", "Mine");
+            if (!asked.empty()) answers(*one, 0);
+            assert(one->has_grid_names("door"));
+            asked.clear();
+            if (reset) assert(one->reset("door", "s1"));
+            else assert(one->erase_object("door") == 1);
+            settle(*one);
+            assert(std::any_of(asked.begin(), asked.end(), [](const auto& call) {
+                return call.kind == Kind::Release && call.token == 0 && call.name == "Mine";
+            }));
+        }
+
+        // One object may ask so often and no more.
+        time += 30;
+        assert(one->rez({"a", "s4", "busy", ann}, source, true).running);
+        settle(*one);
+        for (int i = 0; i < 25; ++i) {
+            tell(*one, "busy", "ping", ann + "/Gate");
+            answers(*one, 0);
+        }
+        tell(*one, "busy", "ping", ann + "/Gate");
+        assert(asked.empty() && heard("busy: send -4"));
+        time += 20;
+        tell(*one, "busy", "ping", ann + "/Gate");
+        assert(asked.size() == 1);
     }
     return 0;
 }

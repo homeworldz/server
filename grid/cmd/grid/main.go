@@ -31,6 +31,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/inventory"
 	"github.com/homeworldz/server/grid/internal/locations"
 	"github.com/homeworldz/server/grid/internal/messages"
+	"github.com/homeworldz/server/grid/internal/objectnames"
 	"github.com/homeworldz/server/grid/internal/presence"
 	"github.com/homeworldz/server/grid/internal/provisioning"
 	"github.com/homeworldz/server/grid/internal/regions"
@@ -229,6 +230,7 @@ func main() {
 			TicketVerifier:    ticketVerifier,
 			Stats:             statsHandler(statsRecorder),
 			Events:            eventRecorder(events),
+			ObjectNames:       objectNameStore(db),
 			WebsiteAPIURL:     settings.WebsitePublicURL,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
@@ -353,6 +355,13 @@ func friendStore(db *sql.DB) friends.Store {
 		return nil
 	}
 	return friends.NewPostgresStore(db)
+}
+
+func objectNameStore(db *sql.DB) objectnames.Store {
+	if db == nil {
+		return nil
+	}
+	return objectnames.NewPostgresStore(db)
 }
 
 func messageStore(db *sql.DB) messages.Store {

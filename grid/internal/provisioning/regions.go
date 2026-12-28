@@ -3,6 +3,7 @@ package provisioning
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -105,6 +106,9 @@ type Store interface {
 	Create(context.Context, Region) (Region, error)
 	Update(context.Context, string, Update) (Region, error)
 	RotateAccessKey(context.Context, string, string) (Region, error)
+	// AccessKeyHash is the SHA-256 digest of a region's access key: a secret
+	// the grid and that region share, for signing what the grid sends it.
+	AccessKeyHash(context.Context, string) ([]byte, error)
 	Delete(context.Context, string) error
 }
 
@@ -344,6 +348,15 @@ func (r *Registry) RotateAccessKey(_ context.Context, id, accessKey string) (Reg
 	}
 	r.byID = next
 	return item, nil
+}
+
+func (r *Registry) AccessKeyHash(ctx context.Context, id string) ([]byte, error) {
+	region, err := r.Get(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	hash := sha256.Sum256([]byte(region.AccessKey))
+	return hash[:], nil
 }
 
 func (r *Registry) Delete(_ context.Context, id string) error {

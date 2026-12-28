@@ -27,6 +27,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/inventory"
 	"github.com/homeworldz/server/grid/internal/locations"
 	"github.com/homeworldz/server/grid/internal/messages"
+	"github.com/homeworldz/server/grid/internal/objectnames"
 	"github.com/homeworldz/server/grid/internal/presence"
 	"github.com/homeworldz/server/grid/internal/provisioning"
 	"github.com/homeworldz/server/grid/internal/regions"
@@ -94,6 +95,8 @@ type API struct {
 	// without a database, where nothing is recorded and nothing pretends to
 	// have been.
 	events eventlog.Recorder
+	// objectNames is the grid-wide name registry (ADR 0041).
+	objectNames objectnames.Store
 }
 
 // regionExtents is a region's footprint in metres, one extent per axis; a
@@ -172,6 +175,9 @@ type Options struct {
 	// Recording is best-effort at every call site: a login that succeeded is
 	// never failed because its log row was not written.
 	Events eventlog.Recorder
+	// ObjectNames keeps the names scripts register across the grid and who has
+	// been where (ADR 0041). Nil answers those routes 503.
+	ObjectNames objectnames.Store
 	// WebsiteAPIURL is the public base of the browser-facing API ([website]
 	// public_url), named in the API catalog (RFC 9727). Empty omits that
 	// catalog entry rather than advertising a dead anchor.
@@ -198,7 +204,7 @@ func New(ready ReadinessChecker, version string, options Options) http.Handler {
 		taskTransfers: options.TaskTransfers, locations: options.Locations,
 		gestures: options.Gestures, attachments: options.Attachments, estates: options.Estates,
 		welcomePoints: options.Welcome, ticketVerifier: options.TicketVerifier,
-		welcomeText: options.WelcomeMessage, events: options.Events}
+		welcomeText: options.WelcomeMessage, events: options.Events, objectNames: options.ObjectNames}
 	if a.outfitHTTP == nil {
 		a.outfitHTTP = &http.Client{Timeout: 10 * time.Second}
 	}
@@ -423,6 +429,18 @@ func (a *API) provisionedRegionRuntime(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) >= 2 && parts[1] == "estate" {
 		a.provisionedRegionEstate(w, r, id, provisioned.OwnerUserID, parts)
+		return
+	}
+	if len(parts) >= 2 && strings.HasPrefix(parts[1], "object-") && r.Method == http.MethodPost {
+		if a.objectNames == nil {
+			writeJSON(w, http.StatusServiceUnavailable, Error{Code: "object_names_unavailable", Message: "object messaging is unavailable"})
+		} else if len(parts) == 3 && parts[1] == "object-names" {
+			a.regionObjectNames(w, r, id, parts[2])
+		} else if len(parts) == 2 && parts[1] == "object-messages" {
+			a.regionObjectMessages(w, r, id)
+		} else {
+			a.notFound(w, r)
+		}
 		return
 	}
 	if len(parts) == 2 && parts[1] == "validate-ticket" && r.Method == http.MethodPost {

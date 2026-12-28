@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
@@ -136,6 +137,13 @@ func (a *API) clientSession(w http.ResponseWriter, r *http.Request) {
 	}
 
 	a.noteClientLogin(r, account.ID, destination.Region)
+	// Entering or crossing, it is an arrival. A missed one only leaves the
+	// account's objects unconfirmed there until the next (ADR 0041).
+	if a.visits != nil {
+		if err := a.visits.Visit(context.WithoutCancel(r.Context()), account.ID, destination.Region.ID); err != nil {
+			a.logger.Error("record region visit", "error", err, "user", account.ID)
+		}
+	}
 
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, ClientSession{

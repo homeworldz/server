@@ -94,11 +94,11 @@ friend who hides, and messages between them, and each reply is checked. It
 prints `PASS` or `FAIL` for each and exits 0 when all pass.
 
 It takes LibreMetaverse from the clone's `bin/net10.0`, so build TestClient
-first (above). `run-local.sh` starts a local grid, Welcome and Sandbox, makes two
+first (above). `../run-local.sh` starts a local grid, Welcome and Sandbox, makes two
 accounts, runs the test and stops everything:
 
 ```sh
-tools/testclient/friends/run-local.sh
+tools/testclient/run-local.sh friends
 ```
 
 Against a running grid, with two existing accounts that are not friends:
@@ -107,6 +107,13 @@ Against a running grid, with two existing accounts that are not friends:
 HOMEWORLDZ_BOT_PASSWORD=... dotnet tools/testclient/friends/bin/Release/net10.0/friends.dll \
   https://<grid>/login first.last first.last
 ```
+
+## Object messages test (one bot)
+
+`messages/` is built and run the same way, with `run-local.sh messages`. A bot
+rezzes scripted boxes in Welcome and Sandbox that send to each other by
+registered name (ADR 0041), then drags one over the border and checks that its
+name went with it.
 
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 

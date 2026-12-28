@@ -29,6 +29,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/locations"
 	"github.com/homeworldz/server/grid/internal/mailer"
 	"github.com/homeworldz/server/grid/internal/messages"
+	"github.com/homeworldz/server/grid/internal/objectnames"
 	"github.com/homeworldz/server/grid/internal/presence"
 	"github.com/homeworldz/server/grid/internal/provisioning"
 	"github.com/homeworldz/server/grid/internal/regions"
@@ -145,6 +146,7 @@ func main() {
 		RegionPublicBase: settings.RegionPublicBase,
 		Stats:            statistics,
 		Events:           events,
+		Visits:           objectnames.NewPostgresStore(db),
 	})
 	if err != nil {
 		logger.Error("build website api", "error", err)

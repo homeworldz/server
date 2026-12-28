@@ -56,6 +56,7 @@
 #include "homeworldz/http_response.h"
 #include "homeworldz/inventory_asset.h"
 #include "homeworldz/object_asset.h"
+#include "homeworldz/object_messages.h"
 #include "homeworldz/parcel.h"
 #include "homeworldz/physics_adapters.h"
 #include "homeworldz/physics_scene.h"
@@ -4032,7 +4033,29 @@ int main(int argc, char* argv[]) {
             return homeworldz::script::HostResult::sleep(std::move(answer), script_forced_delay);
         return answer;
     });
-    if (registration) falcon.set_region_id(registration->region_id());
+    // Names and messages that reach past this region (ADR 0041).
+    std::unique_ptr<homeworldz::region::GridCallQueue> grid_calls;
+    std::unique_ptr<homeworldz::region::ObjectDeliveryGuard> object_deliveries;
+    if (registration) {
+        falcon.set_region_id(registration->region_id());
+        const auto grid_url = configured_value("grid.url", "http://localhost:42000");
+        grid_calls = std::make_unique<homeworldz::region::GridCallQueue>(
+            [grid_url, region_access_key] {
+                return homeworldz::grid::socket_transport(grid_url, region_access_key);
+            },
+            registration->region_id());
+        object_deliveries = std::make_unique<homeworldz::region::ObjectDeliveryGuard>(
+            region_access_key, std::chrono::system_clock::now());
+        falcon.set_grid([&grid_calls](homeworldz::script::FalconGridCall call) {
+            grid_calls->call(std::move(call));
+        });
+    }
+    // When the grid is next told every name held here.
+    auto next_name_sync = std::chrono::steady_clock::time_point{};
+    // The names in objects gone to another region are there now.
+    const auto move_grid_names = [&](const std::string& region_id, std::vector<std::string> object_ids) {
+        if (grid_calls && !object_ids.empty()) grid_calls->move(region_id, std::move(object_ids));
+    };
     const auto rez_task_script = [&](const homeworldz::scene::Entity& entity,
                                      const homeworldz::scene::TaskInventoryItem& item,
                                      bool enabled, std::string_view saved_state = {},
@@ -4406,6 +4429,7 @@ int main(int argc, char* argv[]) {
     // afterwards would be done twice. They leave with the worn objects when
     // the wearer does; a hand-off that never completes starts them again.
     struct HeldWornScripts {
+        std::string destination_region_id;
         std::vector<std::pair<std::string, std::string>> scripts;
         std::chrono::steady_clock::time_point release_at;
     };
@@ -4420,6 +4444,7 @@ int main(int argc, char* argv[]) {
     // Catches what the scripts in everything `user_id` wears are doing, stops
     // them there, and gives the document that takes it to the destination.
     const auto carry_worn_scripts = [&](const std::string& user_id, std::string_view kind,
+                                        const std::string& destination_region_id,
                                         std::chrono::steady_clock::time_point when) {
         // The preparation is one request under the general body limit, and a
         // state travels as hex. A script past the limit is not carried, and
@@ -4448,6 +4473,7 @@ int main(int argc, char* argv[]) {
         }
         if (!held.scripts.empty()) {
             held.release_at = when + std::chrono::seconds(30);
+            held.destination_region_id = destination_region_id;
             held_worn_scripts.insert_or_assign(user_id, std::move(held));
         }
         return homeworldz::region::encode_arrival_scripts(arrival);
@@ -4552,15 +4578,26 @@ int main(int argc, char* argv[]) {
                         {homeworldz::script::Value::make_key(
                             "00000000-0000-0000-0000-000000000000")}));
         }
+        // A wearer handed to another region has its scripts there now, and
+        // the names they registered with them.
+        std::string destination_region_id;
+        std::vector<std::string> named;
+        if (const auto* worn = scene.find(root_id))
+            if (const auto held = held_worn_scripts.find(worn->owner_id); held != held_worn_scripts.end())
+                destination_region_id = held->second.destination_region_id;
+        const bool moving = !destination_region_id.empty();
         // Deferred is a wearer gone to another region.
         save_worn_object(root_id, defer_into == nullptr);
         std::vector<std::uint32_t> killed;
         for (const auto part : part_ids) {
             // Its scripts stop with it.
-            if (const auto* leaving = scene.find(part))
-                static_cast<void>(falcon.erase_object(leaving->object_id));
+            if (const auto* leaving = scene.find(part)) {
+                if (moving && falcon.has_grid_names(leaving->object_id)) named.push_back(leaving->object_id);
+                static_cast<void>(falcon.erase_object(leaving->object_id, moving));
+            }
             if (scene.remove(part)) killed.push_back(static_cast<std::uint32_t>(part));
         }
+        move_grid_names(destination_region_id, std::move(named));
         if (killed.empty()) return killed;
         if (defer_into) {
             defer_into->insert(defer_into->end(), killed.begin(), killed.end());
@@ -5148,6 +5185,7 @@ int main(int argc, char* argv[]) {
             return false;
         }
         std::vector<std::uint32_t> killed;
+        std::vector<std::string> named;
         for (const auto part : part_ids) {
             // Its body too, or the object it was stays behind as an invisible
             // solid: an avatar that stood up where the seat had been stood on
@@ -5155,8 +5193,10 @@ int main(int argc, char* argv[]) {
             remove_physics_object(part);
             // Its scripts go on in the next region from the state in the
             // document, so here they stop.
-            if (const auto* leaving = scene.find(part))
-                static_cast<void>(falcon.erase_object(leaving->object_id));
+            if (const auto* leaving = scene.find(part)) {
+                if (falcon.has_grid_names(leaving->object_id)) named.push_back(leaving->object_id);
+                static_cast<void>(falcon.erase_object(leaving->object_id, true));
+            }
             if (scene.remove(part)) killed.push_back(static_cast<std::uint32_t>(part));
         }
         try {
@@ -5213,6 +5253,7 @@ int main(int argc, char* argv[]) {
                       << std::endl;
             return false;
         }
+        move_grid_names(crossing.destination.id, std::move(named));
         // Each rider is put where the object left, past the edge, so the
         // tick's border crossing carries it to the same neighbour.
         for (const auto& rider_key : rider_keys) {
@@ -11795,6 +11836,45 @@ int main(int argc, char* argv[]) {
                     // crossing has never needed this; the gap is strictly the
                     // middle of a session.
                     static constexpr std::string_view refresh_prefix = "/appearance/refresh/";
+                    // From the grid alone: a name taken by an object elsewhere,
+                    // or a message for an object here (ADR 0041).
+                    if (response.path == "/api/v1/object-deliveries") {
+                        const auto header = [&](std::string_view name) {
+                            return homeworldz::http::request_header_value(request, name);
+                        };
+                        const auto body = http_request_body(request);
+                        const auto delivery = homeworldz::region::parse_object_delivery(body);
+                        if (response.method != "POST") {
+                            response = homeworldz::http::response_for_content(
+                                request, 405, "application/json",
+                                homeworldz::api::to_json(homeworldz::api::Error{
+                                    "method_not_allowed", "object deliveries require POST"}));
+                        } else if (!object_deliveries ||
+                                   !object_deliveries->accept(header("X-Homeworldz-Delivery-Id"),
+                                       header("X-Homeworldz-Delivery-Time"),
+                                       header("X-Homeworldz-Delivery-Signature"), body,
+                                       std::chrono::system_clock::now())) {
+                            response = homeworldz::http::response_for_content(
+                                request, 401, "application/json",
+                                homeworldz::api::to_json(homeworldz::api::Error{
+                                    "unauthorized", "the grid's signature is required"}));
+                        } else if (!delivery) {
+                            response = homeworldz::http::response_for_content(
+                                request, 400, "application/json",
+                                homeworldz::api::to_json(homeworldz::api::Error{
+                                    "invalid_delivery", "the object delivery is invalid"}));
+                        } else {
+                            homeworldz::script::FalconDelivery taken;
+                            if (delivery->lost_name)
+                                falcon.drop_grid_name(delivery->message.to_owner,
+                                                      delivery->message.to_name);
+                            else
+                                taken = falcon.deliver_message(delivery->message);
+                            response = homeworldz::http::response_for_content(
+                                request, 200, "application/json",
+                                homeworldz::region::encode_object_delivery_answer(taken));
+                        }
+                    }
                     if (response.path.starts_with(refresh_prefix)) {
                         const auto authorization =
                             homeworldz::http::request_header_value(request, "Authorization");
@@ -16089,7 +16169,7 @@ int main(int argc, char* argv[]) {
                                     // until it is known whether it went.
                                     if (!homeworldz::grid::prepare_avatar_arrival(
                                             *destination, transit_id,
-                                            carry_worn_scripts(agent_id, "teleport", now)))
+                                            carry_worn_scripts(agent_id, "teleport", target->id, now)))
                                         throw std::runtime_error("destination rejected transit preparation");
                                     const auto target_handle =
                                         (static_cast<std::uint64_t>(target->grid_x * 256) << 32) |
@@ -21678,6 +21758,27 @@ int main(int argc, char* argv[]) {
             if (queue.empty()) iterator = texture_packets.erase(iterator);
             else ++iterator;
         }
+        if (grid_calls) {
+            for (auto& outcome : grid_calls->take()) {
+                if (outcome.call) {
+                    falcon.grid_answer(*outcome.call, outcome.answer.result, outcome.answer.key);
+                } else if (outcome.lost) {
+                    // One that came here in the last minute may be here
+                    // before the grid has been told.
+                    for (const auto& name : *outcome.lost)
+                        falcon.drop_grid_name(name.owner, name.name, 60.0);
+                } else {
+                    next_name_sync = (std::min)(next_name_sync, now + std::chrono::seconds(30));
+                }
+            }
+            // Put off a little, for what brought a name here to tell the grid.
+            if (falcon.take_names_changed())
+                next_name_sync = (std::min)(next_name_sync, now + std::chrono::seconds(3));
+            if (now >= next_name_sync) {
+                next_name_sync = now + std::chrono::minutes(5);
+                grid_calls->sync(falcon.grid_names());
+            }
+        }
         const auto script_tick = falcon.run_tick();
         {
             const auto deferred = std::move(script_after_tick);
@@ -22438,7 +22539,8 @@ int main(int argc, char* argv[]) {
                         // it went.
                         if (!homeworldz::grid::prepare_avatar_arrival(
                                 *destination, transit_id,
-                                carry_worn_scripts(avatar.user_id, "crossing", now)))
+                                carry_worn_scripts(avatar.user_id, "crossing",
+                                                   crossing->destination.id, now)))
                             throw std::runtime_error("destination rejected border crossing preparation");
                         const auto target_handle =
                             (static_cast<std::uint64_t>(crossing->destination.grid_x * 256) << 32) |
@@ -23680,6 +23782,7 @@ int main(int argc, char* argv[]) {
     // writing to a socket the shutdown has closed and reading a database
     // it has shut.
     if (asset_bytes) asset_bytes->stop();
+    if (grid_calls) grid_calls->stop();
     if (registration) registration->stop();
     for (const auto& pending : pending_event_responses) close_socket(pending.client);
     for (const auto& pending : pending_upload_responses) close_socket(pending.client);

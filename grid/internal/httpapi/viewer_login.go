@@ -460,6 +460,7 @@ func (a *API) resolveViewerLogin(r *http.Request, firstRaw, lastRaw, passwd, sta
 		Kind: eventlog.KindLogin, UserID: session.UserID, RegionID: region.ID,
 		Detail: region.Name,
 	})
+	a.noteVisit(r.Context(), session.UserID, region.ID)
 	var activeGestures []gestures.Gesture
 	if a.gestures != nil {
 		if set, gestureErr := a.gestures.ListActive(r.Context(), session.UserID); gestureErr == nil {

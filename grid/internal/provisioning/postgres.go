@@ -145,6 +145,7 @@ func (s *PostgresStore) Update(ctx context.Context, id string, update Update) (R
 	if err != nil {
 		return Region{}, err
 	}
+	previousOwner := current.OwnerUserID
 	if update.Name != nil {
 		current.Name = normalize(*update.Name)
 	}
@@ -210,6 +211,16 @@ func (s *PostgresStore) Update(ctx context.Context, id string, update Update) (R
 			return Region{}, err
 		}
 		item.FacetNames = current.FacetNames
+		// People came here, and names were confirmed here, under someone
+		// else (ADR 0041).
+		if current.OwnerUserID != previousOwner {
+			if _, err := tx.ExecContext(ctx, `DELETE FROM region_visits WHERE region_id=$1`, id); err != nil {
+				return Region{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE object_names SET confirmed=false WHERE region_id=$1`, id); err != nil {
+				return Region{}, err
+			}
+		}
 		return item, nil
 	})
 	if err != nil {
@@ -236,8 +247,23 @@ func (s *PostgresStore) RotateAccessKey(ctx context.Context, id, accessKey strin
 	return item, nil
 }
 
+func (s *PostgresStore) AccessKeyHash(ctx context.Context, id string) ([]byte, error) {
+	var hash []byte
+	err := s.db.QueryRowContext(ctx, `SELECT access_key_hash FROM provisioned_regions WHERE id=$1`, id).Scan(&hash)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get region access key digest: %w", err)
+	}
+	return hash, nil
+}
+
 func (s *PostgresStore) Delete(ctx context.Context, id string) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM provisioned_regions WHERE id=$1`, id)
+	// What people did there went with it (ADR 0041).
+	result, err := s.db.ExecContext(ctx, `WITH visits AS (DELETE FROM region_visits WHERE region_id=$1),
+		names AS (DELETE FROM object_names WHERE region_id=$1)
+		DELETE FROM provisioned_regions WHERE id=$1`, id)
 	if err != nil {
 		return fmt.Errorf("delete provisioned region: %w", err)
 	}
