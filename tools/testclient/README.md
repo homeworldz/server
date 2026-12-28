@@ -86,6 +86,28 @@ dotnet <dll> --first test --last bot --pass testpass123 \
 `forward`, `jump`, `fly`, `location`; a scriptfile ending in `quit` drives a run
 to completion.
 
+## Friends test (two bots)
+
+`friends/` is a scripted test on the LibreMetaverse library rather than on
+TestClient: two bots go through friendship offers, the online and map rights, a
+friend who hides, and messages between them, and each reply is checked. It
+prints `PASS` or `FAIL` for each and exits 0 when all pass.
+
+It takes LibreMetaverse from the clone's `bin/net10.0`, so build TestClient
+first (above). `run-local.sh` starts a local grid, Welcome and Sandbox, makes two
+accounts, runs the test and stops everything:
+
+```sh
+tools/testclient/friends/run-local.sh
+```
+
+Against a running grid, with two existing accounts that are not friends:
+
+```sh
+HOMEWORLDZ_BOT_PASSWORD=... dotnet tools/testclient/friends/bin/Release/net10.0/friends.dll \
+  https://<grid>/login first.last first.last
+```
+
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 
 `grid/internal/httpapi/viewer_login.go` vs LMV `LoginResponseData.cs`:

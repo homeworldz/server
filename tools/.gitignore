@@ -7,3 +7,7 @@ testclient/cloud-userlist.txt
 
 # LibreMetaverse client cache/runtime output under the test harness.
 testclient/linden/
+
+# Build output of the bot tests.
+testclient/*/bin/
+testclient/*/obj/
