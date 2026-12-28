@@ -87,7 +87,7 @@ int main() {
     Canned done(204, "");
     if (!change_friendship(done, to, from, "accept", "Spicy Chicken") ||
         done.asked != "POST /api/v1/friends/" + to + "/" + from + "/accept" ||
-        done.sent != R"({"name":"Spicy Chicken","rights":0})" ||
+        done.sent != R"({"name":"Spicy Chicken"})" ||
         change_friendship(friends, to, from, "remove"))
         return 14;
 
@@ -102,6 +102,21 @@ int main() {
         return 16;
     Canned nobody(200, R"({"friends":[]})");
     if (const auto open = friends_hiding(nobody, to); !open || !open->empty()) return 17;
+
+    // Rights are what the grid kept, not what was asked.
+    Canned kept_rights(200, R"({"rights":3})");
+    if (grant_friend_rights(kept_rights, to, from, 2) != 3 || kept_rights.sent != R"({"rights":2})" ||
+        kept_rights.asked != "POST /api/v1/friends/" + to + "/" + from + "/rights" ||
+        grant_friend_rights(refused, to, from, 2))
+        return 18;
+    Canned placed(200, R"({"x":230528.5,"y":230410.25})");
+    const auto place = locate_friend(placed, to, from);
+    Canned unplaced(404, R"({"code":"location_unknown"})");
+    const auto nowhere = locate_friend(unplaced, to, from);
+    if (!place || !place->known || place->x != 230528.5 || place->y != 230410.25 ||
+        placed.asked != "GET /api/v1/friends/" + to + "/" + from + "/location" ||
+        !nowhere || nowhere->known || locate_friend(refused, to, from))
+        return 19;
 
     // Both ends of a conversation call it by the same name.
     const auto one = *homeworldz::viewer::parse_uuid(from), two = *homeworldz::viewer::parse_uuid(to);

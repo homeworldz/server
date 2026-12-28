@@ -41,7 +41,8 @@ struct MessageOutcome {
     bool stored{};
     bool online{};
     bool already_friends{};
-    // They do not let the sender see when they are online.
+    // They do not let the sender see when they are online, and are said to be
+    // offline whatever became of it.
     bool status_hidden{};
 };
 // nullopt when the grid refused the message.
@@ -72,10 +73,24 @@ struct FriendNotice {
 };
 std::optional<FriendNotice> parse_friend_notice(std::string_view body);
 
-// Does something to a friendship (accept, decline, remove, rights), true when
-// the grid did it.
+// Does something to a friendship (accept, decline, remove), true when the grid
+// did it.
 bool change_friendship(grid::Transport& grid, std::string_view user_id, std::string_view friend_id,
-                       std::string_view action, std::string_view name = {}, int rights = 0);
+                       std::string_view action, std::string_view name = {});
+// Lets a friend do what `rights` says, and answers with the rights the grid
+// kept. nullopt when it kept none of it.
+std::optional<int> grant_friend_rights(grid::Transport& grid, std::string_view user_id,
+                                       std::string_view friend_id, int rights);
+
+// Where a friend is, in metres across the grid. `known` is false when the
+// grid will not or cannot say; nullopt when it did not answer as it should.
+struct FriendPlace {
+    bool known{};
+    double x{};
+    double y{};
+};
+std::optional<FriendPlace> locate_friend(grid::Transport& grid, std::string_view user_id,
+                                         std::string_view friend_id);
 
 // The friends of a user who do not let them see when they are online. nullopt
 // when the grid did not answer as it should.

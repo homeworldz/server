@@ -13077,6 +13077,34 @@ int main(int argc, char* argv[]) {
                             response = homeworldz::http::response_for_content(request, 204, "application/json", {});
                         }
                     }
+                    // Where someone is, for the grid to tell a friend they
+                    // let see them on the map.
+                    constexpr std::string_view location_prefix = "/api/v1/agent-locations/";
+                    if (response.path.starts_with(location_prefix)) {
+                        const auto refuse = [&](int status, std::string code, std::string why) {
+                            response = homeworldz::http::response_for_content(
+                                request, status, "application/json",
+                                homeworldz::api::to_json(homeworldz::api::Error{std::move(code), std::move(why)}));
+                        };
+                        const auto user_id = response.path.substr(location_prefix.size());
+                        const homeworldz::scene::Entity* body = nullptr;
+                        for (const auto& [key, live] : avatars) {
+                            static_cast<void>(key);
+                            if (live.user_id == user_id) body = scene.find(live.entity_id);
+                        }
+                        if (response.method != "GET")
+                            refuse(405, "method_not_allowed", "a location is only read");
+                        else if (service_token.empty() ||
+                                 homeworldz::http::request_header_value(request, "Authorization") !=
+                                     "Bearer " + service_token)
+                            refuse(401, "unauthorized", "a valid grid service token is required");
+                        else if (!body)
+                            refuse(404, "agent_not_found", "nobody of that id is here");
+                        else
+                            response = homeworldz::http::response_for_content(request, 200, "application/json",
+                                "{\"x\":" + std::to_string(region_grid_x * 256.0 + body->position.x) +
+                                ",\"y\":" + std::to_string(region_grid_y * 256.0 + body->position.y) + "}");
+                    }
                     // What became of someone's friend, from the grid.
                     if (response.path == "/api/v1/friend-notices") {
                         const auto refuse = [&](int status, std::string code, std::string why) {
@@ -19213,24 +19241,41 @@ int main(int argc, char* argv[]) {
                             grant->session_id == identity->session_id) {
                             const auto user_id = homeworldz::viewer::format_uuid(grant->agent_id);
                             for (const auto& [friend_uuid, asked] : grant->rights) {
-                                // Only being seen online means anything yet.
-                                // The viewer shows what it is told was granted.
-                                const std::int32_t rights = asked & 1;
                                 const auto friend_id = homeworldz::viewer::format_uuid(friend_uuid);
-                                auto told = homeworldz::viewer::encode_change_user_rights(
-                                    grant->agent_id, friend_uuid, rights);
                                 message_calls.send(message_grid_url,
                                     homeworldz::viewer::format_uuid(identity->session_id), "friend rights",
-                                    [told_packets, user_id, friend_id, rights,
-                                     told = std::move(told)](homeworldz::grid::Transport& transport) {
-                                        if (!homeworldz::region::change_friendship(
-                                                transport, user_id, friend_id, "rights", {}, rights))
-                                            return false;
+                                    [told_packets, user_id, friend_id, asked = asked, friend_uuid = friend_uuid,
+                                     granter = grant->agent_id](homeworldz::grid::Transport& transport) {
+                                        const auto kept = homeworldz::region::grant_friend_rights(
+                                            transport, user_id, friend_id, asked);
+                                        if (!kept) return false;
+                                        // The viewer shows what it is told was granted.
                                         std::lock_guard<std::mutex> guard(told_packets->mutex);
-                                        told_packets->packets.emplace_back(user_id, told);
+                                        told_packets->packets.emplace_back(user_id,
+                                            homeworldz::viewer::encode_change_user_rights(
+                                                granter, friend_uuid, *kept));
                                         return true;
                                     });
                             }
+                        }
+                        if (const auto find = homeworldz::viewer::decode_find_agent(packet->payload);
+                            find && find->hunter == identity->agent_id) {
+                            const auto user_id = homeworldz::viewer::format_uuid(find->hunter);
+                            message_calls.send(message_grid_url,
+                                homeworldz::viewer::format_uuid(identity->session_id), "friend location",
+                                [told_packets, user_id, find = *find](homeworldz::grid::Transport& transport) {
+                                    const auto place = homeworldz::region::locate_friend(
+                                        transport, user_id, homeworldz::viewer::format_uuid(find.prey));
+                                    if (!place) return false;
+                                    // Not known is not answered, and the
+                                    // viewer stops tracking by itself.
+                                    if (!place->known) return true;
+                                    std::lock_guard<std::mutex> guard(told_packets->mutex);
+                                    told_packets->packets.emplace_back(user_id,
+                                        homeworldz::viewer::encode_agent_found(
+                                            find.hunter, find.prey, place->x, place->y));
+                                    return true;
+                                });
                         }
                         if (const auto said = homeworldz::viewer::decode_instant_message(packet->payload);
                             said && said->from_agent == identity->agent_id &&
@@ -19250,27 +19295,35 @@ int main(int argc, char* argv[]) {
                                 const bool offer = said->dialog == homeworldz::region::friendship_offered;
                                 const bool here = !offer && hand_over_message(to_id, message_between(
                                     said->from_agent, said->to_agent, from_name, said->dialog, said->message));
+                                // What the sender is told in the same
+                                // conversation when it could not be read now.
+                                auto notice = message_between(said->to_agent, said->from_agent,
+                                                              "System", 0, {});
+                                const bool worth_saying = said->dialog == 0 || offer;
+                                const auto tell_sender = [told_messages, from_id, notice,
+                                                          worth_saying](std::string text) {
+                                    if (!worth_saying) return;
+                                    auto message = notice;
+                                    message.message = std::move(text);
+                                    std::lock_guard<std::mutex> guard(told_messages->mutex);
+                                    told_messages->messages.emplace_back(from_id, std::move(message));
+                                };
+                                const std::string away =
+                                    "User not online - message will be stored and delivered later.";
+                                // Someone who hides from the sender is offline to
+                                // them here as everywhere, though they have it.
+                                if (here && worth_saying)
+                                    ask_who_hides(from_id, [tell_sender, away, to_id](const HidingFriends& hiding) {
+                                        if (hiding && hiding->contains(to_id)) tell_sender(away);
+                                    });
                                 if (!here) {
-                                    // What the sender is told in the same
-                                    // conversation when it could not be read now.
-                                    auto notice = message_between(said->to_agent, said->from_agent,
-                                                                  "System", 0, {});
-                                    const bool worth_saying = said->dialog == 0 || offer;
-                                    const auto tell_sender = [told_messages, from_id, notice,
-                                                              worth_saying](std::string text) {
-                                        if (!worth_saying) return;
-                                        auto message = notice;
-                                        message.message = std::move(text);
-                                        std::lock_guard<std::mutex> guard(told_messages->mutex);
-                                        told_messages->messages.emplace_back(from_id, std::move(message));
-                                    };
                                     homeworldz::region::PersonalMessage going{from_id, from_name, to_id,
                                         registration && !offer ? registration->region_id() : std::string{},
                                         said->dialog, said->message};
                                     message_calls.send(message_grid_url,
                                         homeworldz::viewer::format_uuid(identity->session_id),
                                         "instant message",
-                                        [going, tell_sender](homeworldz::grid::Transport& transport) {
+                                        [going, tell_sender, away](homeworldz::grid::Transport& transport) {
                                             const auto outcome =
                                                 homeworldz::region::send_personal_message(transport, going);
                                             if (!outcome) return false;
@@ -19278,10 +19331,9 @@ int main(int argc, char* argv[]) {
                                                 tell_sender("You are already friends.");
                                             else if (!outcome->delivered && !outcome->stored)
                                                 tell_sender("The message could not be sent.");
-                                            else if (!outcome->delivered && !outcome->online &&
-                                                     !outcome->status_hidden)
-                                                tell_sender("User not online - message will be stored and "
-                                                            "delivered later.");
+                                            else if (outcome->status_hidden ||
+                                                     (!outcome->delivered && !outcome->online))
+                                                tell_sender(away);
                                             return true;
                                         },
                                         [tell_sender] { tell_sender("The message could not be sent."); });

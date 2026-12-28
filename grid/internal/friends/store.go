@@ -12,7 +12,26 @@ import (
 )
 
 // What one friend lets another do, in the viewer's bits.
-const RightSeeOnline = 1
+const (
+	RightSeeOnline = 1
+	RightSeeOnMap  = 2
+)
+
+// SettleRights is what is kept of the rights asked for, given what they were.
+// Someone seen on the map is seen online, so the map alone means one of two
+// things: it was just allowed, and brings the other with it, or being seen
+// online was just refused, and takes the map with it. A right that would do
+// nothing here is not kept as granted.
+func SettleRights(before, asked int) int {
+	asked &= RightSeeOnline | RightSeeOnMap
+	if asked != RightSeeOnMap {
+		return asked
+	}
+	if before&RightSeeOnMap != 0 {
+		return 0
+	}
+	return RightSeeOnMap | RightSeeOnline
+}
 
 var (
 	// ErrNoOffer reports an answer to an offer nobody made.
@@ -49,8 +68,9 @@ type Store interface {
 	Accept(ctx context.Context, userID, fromUserID string) error
 	Decline(ctx context.Context, userID, fromUserID string) error
 	Remove(ctx context.Context, userID, friendID string) error
-	// SetRights answers with what the rights were before.
-	SetRights(ctx context.Context, userID, friendID string, rights int) (int, error)
+	// SetRights keeps what SettleRights makes of the rights asked for, and
+	// answers with what they were and what they are.
+	SetRights(ctx context.Context, userID, friendID string, asked int) (before, after int, err error)
 }
 
 // Lister is the part of a Store that Hides needs.
@@ -187,20 +207,30 @@ func (s *PostgresStore) Remove(ctx context.Context, userID, friendID string) err
 	return changed(result, err, "remove friendship", ErrNotFriends)
 }
 
-func (s *PostgresStore) SetRights(ctx context.Context, userID, friendID string, rights int) (int, error) {
-	var before int
-	err := s.db.QueryRowContext(ctx, `
-        UPDATE friendships SET rights_given = $3
-        FROM (SELECT rights_given AS before FROM friendships
-              WHERE user_id = $1 AND friend_id = $2 FOR UPDATE) old
-        WHERE user_id = $1 AND friend_id = $2 RETURNING old.before`, userID, friendID, rights).Scan(&before)
+func (s *PostgresStore) SetRights(ctx context.Context, userID, friendID string, asked int) (before, after int, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, fmt.Errorf("begin friend rights: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	err = tx.QueryRowContext(ctx, `
+        SELECT rights_given FROM friendships
+        WHERE user_id = $1 AND friend_id = $2 FOR UPDATE`, userID, friendID).Scan(&before)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, ErrNotFriends
+		return 0, 0, ErrNotFriends
 	}
 	if err != nil {
-		return 0, fmt.Errorf("set friend rights: %w", err)
+		return 0, 0, fmt.Errorf("read friend rights: %w", err)
 	}
-	return before, nil
+	after = SettleRights(before, asked)
+	if _, err := tx.ExecContext(ctx,
+		"UPDATE friendships SET rights_given = $3 WHERE user_id = $1 AND friend_id = $2", userID, friendID, after); err != nil {
+		return 0, 0, fmt.Errorf("set friend rights: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, 0, fmt.Errorf("commit friend rights: %w", err)
+	}
+	return before, after, nil
 }
 
 // changed turns a statement that touched no row into the error that means.

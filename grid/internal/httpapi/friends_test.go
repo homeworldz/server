@@ -84,19 +84,25 @@ func (s *memoryFriendStore) Remove(_ context.Context, user, friend string) error
 	return nil
 }
 
-func (s *memoryFriendStore) SetRights(_ context.Context, user, friend string, rights int) (int, error) {
+func (s *memoryFriendStore) SetRights(_ context.Context, user, friend string, asked int) (int, int, error) {
 	if _, ok := s.rights[[2]string{user, friend}]; !ok {
-		return 0, friends.ErrNotFriends
+		return 0, 0, friends.ErrNotFriends
 	}
 	before := s.rights[[2]string{user, friend}]
-	s.rights[[2]string{user, friend}] = rights
-	return before, nil
+	after := friends.SettleRights(before, asked)
+	s.rights[[2]string{user, friend}] = after
+	return before, after, nil
 }
 
 // A region that takes everything and says what it was given.
 type listeningRegion struct{ heard chan string }
 
 func (t *listeningRegion) RoundTrip(request *http.Request) (*http.Response, error) {
+	if request.Method == http.MethodGet && strings.Contains(request.URL.Path, "/agent-locations/") &&
+		request.Header.Get("Authorization") == "Bearer secret" {
+		return &http.Response{StatusCode: http.StatusOK, Request: request,
+			Body: io.NopCloser(strings.NewReader(`{"x":230528.5,"y":230410.25}`))}, nil
+	}
 	body, _ := io.ReadAll(request.Body)
 	var said struct {
 		ToUserID, FriendID, FromUserID, Kind string
@@ -248,15 +254,28 @@ func TestFriendshipIsOfferedAcceptedSeenAndEnded(t *testing.T) {
 	if got := retrieve(spicy.ID, "?login=1"); len(got.OnlineFriends) != 0 {
 		t.Fatalf("a hidden friend was listed: %+v", got)
 	}
-	// Another right than being seen changes nothing, and nobody is told.
+	place := "/api/v1/friends/" + spicy.ID + "/" + jim.ID + "/location"
+	requestRegion[Error](t, handler, http.MethodGet, place, "", http.StatusNotFound)
+	// The map brings being seen online with it.
 	act(jim.ID, spicy.ID, "rights", `{"rights":2}`, http.StatusOK)
-	hears()
-	act(jim.ID, spicy.ID, "rights", `{"rights":1}`, http.StatusOK)
 	hears("rights "+jim.ID+">"+spicy.ID, "online "+jim.ID+">"+spicy.ID)
+	if got := requestRegion[friendPlace](t, handler, http.MethodGet, place, "", http.StatusOK); got != (friendPlace{X: 230528.5, Y: 230410.25}) {
+		t.Fatalf("on the map at %+v", got)
+	}
+	// It was one way only.
+	requestRegion[Error](t, handler, http.MethodGet, "/api/v1/friends/"+jim.ID+"/"+spicy.ID+"/location", "", http.StatusNotFound)
+	// Without the map again, he did not just come online.
+	act(jim.ID, spicy.ID, "rights", `{"rights":1}`, http.StatusOK)
+	hears("rights " + jim.ID + ">" + spicy.ID)
+	requestRegion[Error](t, handler, http.MethodGet, place, "", http.StatusNotFound)
+	// A right that is not kept changes nothing, and nobody is told.
 	act(jim.ID, spicy.ID, "rights", `{"rights":5}`, http.StatusOK)
 	hears()
+	act(jim.ID, spicy.ID, "rights", `{"rights":3}`, http.StatusOK)
+	hears("rights " + jim.ID + ">" + spicy.ID)
 	leave(jim.ID)
 	hears("offline " + jim.ID + ">" + spicy.ID)
+	requestRegion[Error](t, handler, http.MethodGet, place, "", http.StatusNotFound)
 	if got := message(spicy.ID, jim.ID); !got.Stored || got.StatusHidden {
 		t.Fatalf("message to a friend who is away = %+v", got)
 	}

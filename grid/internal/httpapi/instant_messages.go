@@ -53,7 +53,7 @@ type instantMessageResult struct {
 	// just now: a stored message then follows within the minute.
 	Online bool `json:"online"`
 	// The recipient does not let the sender see when they are online, so the
-	// sender is not to be told that they are not.
+	// sender is to be told that they are not, whatever became of the message.
 	StatusHidden bool `json:"statusHidden"`
 }
 

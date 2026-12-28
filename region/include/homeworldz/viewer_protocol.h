@@ -1280,6 +1280,14 @@ std::vector<std::byte> encode_terminate_friendship(const Uuid& agent, const Uuid
 // What `granter` lets `friend_id` do, told to either of them.
 std::vector<std::byte> encode_change_user_rights(const Uuid& granter, const Uuid& friend_id,
                                                  std::int32_t rights);
+// FindAgent: asks where `prey` is, for a friend's place on the map, and is
+// answered by the same message with the place in metres across the grid.
+struct FindAgent {
+    Uuid hunter{};
+    Uuid prey{};
+};
+std::optional<FindAgent> decode_find_agent(std::span<const std::byte> payload);
+std::vector<std::byte> encode_agent_found(const Uuid& hunter, const Uuid& prey, double x, double y);
 // A message from an object to one person (llInstantMessage, and what an
 // object says when it gives something): ImprovedInstantMessage with the
 // dialog a viewer shows as coming from an object. `where` is the region and

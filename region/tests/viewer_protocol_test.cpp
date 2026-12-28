@@ -1468,6 +1468,16 @@ bool render_material_extra_params() {
         rights.size() != 41 || rights[3] != std::byte{0x41} || rights[20] != std::byte{1} ||
         !std::equal(object_id.begin(), object_id.end(), rights.begin() + 21) || rights[37] != std::byte{1})
         return false;
+    // Where a friend is: 1.5 and -2 as doubles, low byte first.
+    const auto found = homeworldz::viewer::encode_agent_found(owner_id, object_id, 1.5, -2.0);
+    const auto sought = homeworldz::viewer::decode_find_agent(found);
+    if (found.size() != 57 || found[2] != std::byte{1} || found[3] != std::byte{0} ||
+        found[40] != std::byte{1} || found[47] != std::byte{0xf8} || found[48] != std::byte{0x3f} ||
+        found[55] != std::byte{0} || found[56] != std::byte{0xc0} ||
+        !sought || sought->hunter != owner_id || sought->prey != object_id ||
+        homeworldz::viewer::decode_find_agent(std::span(found).first(56)) ||
+        homeworldz::viewer::decode_find_agent(rights))
+        return false;
     const auto page = homeworldz::viewer::encode_load_url(
         "Box", object_id, owner_id, "Read", "https://example.org/");
     if (page.size() != 4 + 5 + 32 + 1 + 6 + 22 || page[3] != std::byte{0xc2} ||

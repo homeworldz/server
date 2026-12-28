@@ -1743,6 +1743,30 @@ std::vector<std::byte> encode_change_user_rights(const Uuid& granter, const Uuid
     return output;
 }
 
+std::optional<FindAgent> decode_find_agent(std::span<const std::byte> payload) {
+    // FindAgent (Low 256). The place in a question says nothing.
+    const auto id = low_id(256);
+    if (payload.size() < 41 || !std::equal(id.begin(), id.end(), payload.begin()) ||
+        payload.size() != 41 + std::to_integer<std::size_t>(payload[40]) * 16)
+        return std::nullopt;
+    return FindAgent{read_uuid(payload, 4), read_uuid(payload, 20)};
+}
+
+std::vector<std::byte> encode_agent_found(const Uuid& hunter, const Uuid& prey, double x, double y) {
+    const auto id = low_id(256);
+    std::vector<std::byte> output(id.begin(), id.end());
+    append_uuid(output, hunter);
+    append_uuid(output, prey);
+    append_le_u32(output, 0); // SpaceIP
+    output.push_back(std::byte{1});
+    for (const double value : {x, y}) {
+        const auto bits = std::bit_cast<std::uint64_t>(value);
+        append_le_u32(output, static_cast<std::uint32_t>(bits));
+        append_le_u32(output, static_cast<std::uint32_t>(bits >> 32));
+    }
+    return output;
+}
+
 std::optional<AgentMessage> decode_retrieve_instant_messages(std::span<const std::byte> payload) {
     // RetrieveInstantMessages (Low 255), whose number is an 0xff byte of its own.
     constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},

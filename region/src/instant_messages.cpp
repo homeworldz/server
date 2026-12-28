@@ -106,12 +106,31 @@ std::optional<FriendNotice> parse_friend_notice(std::string_view body) {
 }
 
 bool change_friendship(grid::Transport& grid, std::string_view user_id, std::string_view friend_id,
-                       std::string_view action, std::string_view name, int rights) {
+                       std::string_view action, std::string_view name) {
     const auto status = grid.send("POST", "/api/v1/friends/" + std::string(user_id) + "/" +
                                               std::string(friend_id) + "/" + std::string(action),
-                                  "{\"name\":" + api::json_string(name) + ",\"rights\":" +
-                                      std::to_string(rights) + "}").status_code;
+                                  "{\"name\":" + api::json_string(name) + "}").status_code;
     return status == 200 || status == 204;
+}
+
+std::optional<int> grant_friend_rights(grid::Transport& grid, std::string_view user_id,
+                                       std::string_view friend_id, int rights) {
+    const auto response = grid.send("POST", "/api/v1/friends/" + std::string(user_id) + "/" +
+                                                std::string(friend_id) + "/rights",
+                                    "{\"rights\":" + std::to_string(rights) + "}");
+    const auto kept = session::json_number(response.body, "rights");
+    if (response.status_code != 200 || !kept) return std::nullopt;
+    return static_cast<int>(*kept);
+}
+
+std::optional<FriendPlace> locate_friend(grid::Transport& grid, std::string_view user_id,
+                                         std::string_view friend_id) {
+    const auto response = grid.send("GET", "/api/v1/friends/" + std::string(user_id) + "/" +
+                                               std::string(friend_id) + "/location", {});
+    if (response.status_code == 404) return FriendPlace{};
+    const auto x = session::json_number(response.body, "x"), y = session::json_number(response.body, "y");
+    if (response.status_code != 200 || !x || !y) return std::nullopt;
+    return FriendPlace{true, *x, *y};
 }
 
 std::optional<std::unordered_set<std::string>> friends_hiding(grid::Transport& grid, std::string_view user_id) {

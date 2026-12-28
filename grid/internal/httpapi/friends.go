@@ -59,7 +59,8 @@ type hidingFriends struct {
 
 // friendsByUser serves POST /api/v1/friends/{userId}/{friendId}/{action},
 // where the action is accept, decline, remove or rights, and
-// GET /api/v1/friends/{userId}/hiding.
+// GET /api/v1/friends/{userId}/hiding and
+// GET /api/v1/friends/{userId}/{friendId}/location.
 func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/friends/"), "/")
 	if len(parts) == 2 && validUUID(parts[0]) && parts[1] == "hiding" {
@@ -68,6 +69,10 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(parts) != 3 || !validUUID(parts[0]) || !validUUID(parts[1]) {
 		a.notFound(w, r)
+		return
+	}
+	if parts[2] == "location" && r.Method == http.MethodGet {
+		a.friendLocation(w, r, parts[0], parts[1])
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -85,10 +90,7 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
-	var before int
-	// Only seeing when a friend is online means anything here yet; another
-	// right is not recorded as granted when it would do nothing.
-	rights := request.Rights & friends.RightSeeOnline
+	var before, rights int
 	switch parts[2] {
 	case "accept":
 		err = a.friends.Accept(r.Context(), userID, friendID)
@@ -97,7 +99,7 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	case "remove":
 		err = a.friends.Remove(r.Context(), userID, friendID)
 	case "rights":
-		before, err = a.friends.SetRights(r.Context(), userID, friendID, rights)
+		before, rights, err = a.friends.SetRights(r.Context(), userID, friendID, request.Rights)
 	default:
 		a.notFound(w, r)
 		return
@@ -137,12 +139,15 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	case "rights":
 		writeJSON(w, http.StatusOK, friendRightsResult{Rights: rights})
 		if before == rights {
-			// Nothing to tell: being told again that a friend is online
-			// is shown as if they had just arrived.
 			return
 		}
 		a.afterwards(r.Context(), func(ctx context.Context) {
 			a.sendFriendNotice(ctx, friendNotice{ToUserID: friendID, FriendID: userID, Kind: friendRights, Rights: rights})
+			if (before^rights)&friends.RightSeeOnline == 0 {
+				// Being told again that a friend is online is shown as if
+				// they had just arrived.
+				return
+			}
 			seen := friendOffline
 			if rights&friends.RightSeeOnline != 0 && a.isOnline(ctx, userID) {
 				seen = friendOnline
@@ -179,6 +184,79 @@ func (a *API) friendsHiding(w http.ResponseWriter, r *http.Request, userID strin
 		}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// friendPlace is where a friend is, in metres across the whole grid.
+type friendPlace struct {
+	X float64 `json:"x"`
+	Y float64 `json:"y"`
+}
+
+// friendLocation says where a friend is to someone they let see them on the
+// map. Every reason it cannot is the same answer, or asking would tell a
+// friend who hides from one who is offline.
+func (a *API) friendLocation(w http.ResponseWriter, r *http.Request, userID, friendID string) {
+	if a.friends == nil {
+		writeJSON(w, http.StatusServiceUnavailable, Error{Code: "friends_unavailable", Message: "friends storage is unavailable"})
+		return
+	}
+	list, err := a.friends.List(r.Context(), userID)
+	if err != nil {
+		if a.logger != nil {
+			a.logger.Error("read who a friend lets see them", "error", err)
+		}
+		writeJSON(w, http.StatusInternalServerError, Error{Code: "friends_store_error", Message: "friends could not be read"})
+		return
+	}
+	for _, friend := range list {
+		if !strings.EqualFold(friend.UserID, friendID) || friend.RightsHeld&friends.RightSeeOnMap == 0 {
+			continue
+		}
+		if place, ok := a.whereIs(r.Context(), friend.UserID); ok {
+			writeJSON(w, http.StatusOK, place)
+			return
+		}
+	}
+	writeJSON(w, http.StatusNotFound, Error{Code: "location_unknown", Message: "that user's location is not known"})
+}
+
+// whereIs asks the region a user is in where they are.
+func (a *API) whereIs(ctx context.Context, userID string) (friendPlace, bool) {
+	var place friendPlace
+	if a.presence == nil || a.regions == nil || a.serviceToken == "" {
+		return place, false
+	}
+	where, err := a.presence.Get(ctx, userID)
+	if err != nil {
+		return place, false
+	}
+	region, err := a.regions.Get(ctx, where.RegionID)
+	if err != nil || strings.TrimSpace(region.PublicEndpoint) == "" || !region.LeaseExpiresAt.After(time.Now()) {
+		return place, false
+	}
+	endpoint, err := url.JoinPath(region.PublicEndpoint, "api", "v1", "agent-locations", userID)
+	if err != nil {
+		return place, false
+	}
+	callCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	request, err := http.NewRequestWithContext(callCtx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return place, false
+	}
+	request.Header.Set("Authorization", "Bearer "+a.serviceToken)
+	response, err := a.outfitHTTP.Do(request)
+	if err != nil {
+		if a.logger != nil {
+			a.logger.Warn("friend could not be located", "regionId", where.RegionID, "error", err)
+		}
+		return place, false
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusOK {
+		return place, false
+	}
+	return place, json.NewDecoder(io.LimitReader(response.Body, 4096)).Decode(&place) == nil
 }
 
 // hidesFrom says whether a user is a friend of another and does not let them
