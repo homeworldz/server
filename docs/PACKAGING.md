@@ -59,7 +59,9 @@ composition before a formal release build.
 
 ## Where the version comes from, in precedence order
 
-The root `VERSION` file is the single source. Three things can override it, and
+The version is `0.<progress>.<YYMMDDnn>-<channel>`, where `nn` counts the pushes
+of a day from `00`; `scripts/update-version.sh` writes it. The root `VERSION`
+file is the single source. Three things can override it, and
 because each is silent about the others, a deployment can report a version that
 exists nowhere in the repository — which is exactly what happened on the OVH box
 until 2026-08-05, where the answer was `0.1.0-ovh-preview`:
