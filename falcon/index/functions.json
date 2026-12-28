@@ -17875,7 +17875,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwDeliverInventory"
  },
  {
@@ -17913,7 +17913,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwDeliverInventoryList"
  },
  {
@@ -18810,7 +18810,7 @@
   "description": "",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "iwHasParcelPowers"
  },
  {

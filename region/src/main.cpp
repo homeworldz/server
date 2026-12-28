@@ -6452,7 +6452,9 @@ int main(int argc, char* argv[]) {
                 {"iwSearchLinkInventory", {"iwSearchInventory", 5}},
                 {"iwRemoveLinkInventory", {"llRemoveInventory", 0}},
                 {"iwGiveLinkInventory", {"llGiveInventory", 0}},
-                {"iwGiveLinkInventoryList", {"llGiveInventoryList", 0}}};
+                {"iwGiveLinkInventoryList", {"llGiveInventoryList", 0}},
+                {"iwDeliverInventory", {"llGiveInventory", 0}},
+                {"iwDeliverInventoryList", {"llGiveInventoryList", 0}}};
             const auto form = link_forms.find(name);
             if (form != link_forms.end() && !args.empty() && args[0].type == Type::Integer) {
                 const auto* whole = prim->attachment_point != 0 || prim->parent_id == 0
@@ -8973,6 +8975,13 @@ int main(int argc, char* argv[]) {
             case 8: return Value::make_string("0");
             default: return Value::make_string({});
             }
+        }
+        // Group powers are not kept here, so the land's owner and the
+        // region's have every power over a parcel and nobody else has any.
+        if (name == "iwHasParcelPowers" && args.size() == 1) {
+            const auto* parcel = parcel_under(here.x, here.y);
+            return Value::make_integer(parcel && (parcel->owner_id == prim->owner_id ||
+                                                  prim->owner_id == region_owner_id) ? 1 : 0);
         }
         // There are no Plus accounts on this grid.
         if (name == "iwIsPlusUser" && args.size() == 1) return Value::make_integer(0);

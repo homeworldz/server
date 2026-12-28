@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 414 |
+| Functions Falcon runs today | 417 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -641,8 +641,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float iwClampFloat(float value, float min, float max)` | lang | 3138 | yes |
 | `integer iwClampInt(integer value, integer min, integer max)` | lang | 3126 | yes |
 | `vector iwColorConvert(vector input, integer color1, integer color2)` | prim | 7473 | yes |
-| `integer iwDeliverInventory(integer linknumber, key destination, string inventory)` | inventory | 5475 |  |
-| `integer iwDeliverInventoryList(integer linknumber, key destination, string category, list inventory)` | inventory | 8536 |  |
+| `integer iwDeliverInventory(integer linknumber, key destination, string inventory)` | inventory | 5475 | yes |
+| `integer iwDeliverInventoryList(integer linknumber, key destination, string category, list inventory)` | inventory | 8536 | yes |
 | `key iwDetectedBot()` | sensor | 18103 |  |
 | `string iwFormatString(string str, list values)` | lang | 15924 | yes |
 | `string iwFormatTime(integer unixtime, integer isUTC, string format)` | lang | 2676 | yes |
@@ -674,7 +674,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `vector iwGroundSurfaceNormal(vector offset)` | motion | 8024 | yes |
 | `integer iwGroupEject(key group, key user)` | avatar | 17199 |  |
 | `integer iwGroupInvite(key group, key user, string roleName)` | avatar | 17170 |  |
-| `integer iwHasParcelPowers(integer operation)` | land | 10633 |  |
+| `integer iwHasParcelPowers(integer operation)` | land | 10633 | yes |
 | `string iwInt2Char(integer num)` | lang | 15910 | yes |
 | `integer iwIntRand(integer max)` | lang | 792 | yes |
 | `integer iwIntRandRange(integer min, integer max)` | lang | 785 | yes |
