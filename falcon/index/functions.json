@@ -1026,7 +1026,7 @@
   "phlox_syscall": 110,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.CollisionFilter"
  },
  {
@@ -1057,7 +1057,7 @@
   "phlox_syscall": 160,
   "area": "sound",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.CollisionSound"
  },
  {
@@ -1086,7 +1086,7 @@
   "phlox_syscall": 161,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.CollisionSprite"
  },
  {
@@ -9857,7 +9857,7 @@
   "phlox_syscall": 166,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.PassCollisions"
  },
  {
@@ -15743,7 +15743,7 @@
   "phlox_syscall": 247,
   "area": "sensor",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.VolumeDetect"
  },
  {

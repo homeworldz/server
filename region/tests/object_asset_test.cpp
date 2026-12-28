@@ -81,6 +81,7 @@ int main() {
     child.sound_radius = 12.0;
     child.touch_text = "Ring";
     child.pass_touches = 1;
+    child.pass_collisions = true;
     child.camera_eye_offset = {-1.5, 0.0, 1.0};
     child.camera_at_offset = {1.0, 0.0, 0.25};
     const std::array<const homeworldz::scene::Entity*, 1> children{&child};
@@ -181,6 +182,8 @@ int main() {
         linkset->children[0].sound_gain != 0.25 || linkset->children[0].sound_flags != 1 ||
         linkset->children[0].sound_radius != 12.0 ||
         linkset->children[0].touch_text != "Ring" || linkset->children[0].pass_touches != 1 ||
+        !linkset->children[0].pass_collisions || linkset->children[0].volume_detect ||
+        linkset->root.pass_collisions ||
         !linkset->root.touch_text.empty() || linkset->root.pass_touches != 0 ||
         linkset->root.omega.z != 0.0 || !linkset->root.particle_system.empty() ||
         !linkset->root.sound_id.empty() ||

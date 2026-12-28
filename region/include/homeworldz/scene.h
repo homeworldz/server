@@ -200,6 +200,12 @@ struct Entity {
     // script here handles touches, 1 always, 2 never.
     std::string touch_text;
     std::uint8_t pass_touches{};
+    // llVolumeDetect: a phantom object that still tells its scripts what
+    // enters and leaves it. Kept on the root, with phantom set beside it.
+    bool volume_detect{};
+    // llPassCollisions: a collision with this child prim is told to the
+    // root's scripts as well as its own.
+    bool pass_collisions{};
     std::uint8_t click_action{};
     Vector3 camera_eye_offset;
     Vector3 camera_at_offset;

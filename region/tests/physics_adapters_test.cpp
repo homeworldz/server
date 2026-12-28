@@ -438,6 +438,75 @@ bool jolt_flying_hover_test() {
     return state && std::abs(state->position.z - 2.6) < 0.001;
 }
 
+// What touches what, as collision events need it told: a body on a floor, a
+// body and a character passing into a sensor that stops neither, and a
+// character on the floor, each named by the entities they were made for.
+bool jolt_contacts_test() {
+    using namespace homeworldz;
+    auto world = physics::make_jolt_world();
+    physics::BodyDefinition floor;
+    floor.entity_id = 1;
+    floor.shape.half_extents = {20, 20, 0.5};
+    floor.position = {0, 0, -0.5};
+    world->create_body(floor);
+    physics::BodyDefinition crate;
+    crate.entity_id = 2;
+    crate.motion = physics::MotionType::Dynamic;
+    crate.position = {0, 0, 1.5};
+    world->create_body(crate);
+    physics::BodyDefinition gate;
+    gate.entity_id = 3;
+    gate.sensor = true;
+    gate.shape.half_extents = {1, 1, 1};
+    gate.position = {8, 0, 3};
+    world->create_body(gate);
+    physics::BodyDefinition stone;
+    stone.entity_id = 4;
+    stone.motion = physics::MotionType::Dynamic;
+    stone.position = {8, 0, 6};
+    const auto stone_body = world->create_body(stone);
+    physics::CharacterDefinition walker;
+    walker.entity_id = 5;
+    walker.position = {-8, 0, 1.0};
+    const auto walker_id = world->create_character(walker);
+    physics::BodyDefinition arch;
+    arch.entity_id = 6;
+    arch.sensor = true;
+    arch.shape.half_extents = {1, 1, 2};
+    arch.position = {-8, 0, 1};
+    world->create_body(arch);
+
+    const auto pair = [](const physics::Contact& contact, scene::EntityId one, scene::EntityId other) {
+        return (contact.first_entity == one && contact.second_entity == other) ||
+               (contact.first_entity == other && contact.second_entity == one);
+    };
+    bool crate_on_floor = false, stone_in_gate = false, walker_on_floor = false, walker_in_arch = false;
+    bool stray = false;
+    for (int step = 0; step < 180; ++step) {
+        // A character falls only as fast as it is told to: for the first
+        // second it is let down onto the floor, and then left at rest on it.
+        world->set_character_velocity(walker_id, {0.0, 0.0, step < 60 ? -1.0 : 0.0});
+        world->step(1.0 / 60.0);
+        if (step < 120) walker_on_floor = false;
+        for (const auto& contact : world->contacts()) {
+            crate_on_floor |= pair(contact, 1, 2);
+            stone_in_gate |= pair(contact, 3, 4);
+            walker_on_floor |= pair(contact, 5, 1);
+            walker_in_arch |= pair(contact, 5, 6);
+            // Far apart, these never meet.
+            stray |= pair(contact, 2, 4) || pair(contact, 2, 3) || pair(contact, 5, 3);
+        }
+    }
+    // The stone fell through the gate to the floor beneath it.
+    const auto fallen = world->body_state(stone_body);
+    // Once everything rests, a step with nothing touching anew still clears
+    // the last step's list rather than adding to it.
+    const auto resting = world->contacts().size();
+    world->step(1.0 / 60.0);
+    return crate_on_floor && stone_in_gate && walker_on_floor && walker_in_arch && !stray && fallen &&
+           fallen->position.z < 1.0 && world->contacts().size() <= resting + 4;
+}
+
 bool jolt_character_spawn_depenetration_test() {
     auto world = homeworldz::physics::make_jolt_world();
     homeworldz::physics::BodyDefinition platform;
@@ -473,6 +542,7 @@ int main() {
     if (!jolt_character_mass_response_test()) return 1;
     if (!jolt_flying_hover_test()) return 1;
     if (!jolt_character_spawn_depenetration_test()) return 1;
+    if (!jolt_contacts_test()) return 1;
     if (!smoke_test(homeworldz::physics::make_jolt_world())) return 1;
     if (!smoke_test(homeworldz::physics::make_physx_world())) return 1;
     return 0;

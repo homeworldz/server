@@ -86,6 +86,8 @@ struct ObjectAsset {
     std::string sit_text;
     std::string touch_text;
     std::uint8_t pass_touches{};
+    bool volume_detect{};
+    bool pass_collisions{};
     std::uint8_t click_action{};
     scene::Vector3 camera_eye_offset;
     scene::Vector3 camera_at_offset;

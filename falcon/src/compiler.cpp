@@ -303,6 +303,11 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llHTTPRequest",
     "llSignRSA",
     "llVerifyRSA",
+    "llVolumeDetect",
+    "llCollisionFilter",
+    "llPassCollisions",
+    "llCollisionSound",
+    "llCollisionSprite",
 };
 
 // The events the region raises today.
@@ -315,6 +320,12 @@ const std::unordered_set<std::string_view> implemented_events = {
     "timer",
     "attach",
     "on_rez",
+    "collision_start",
+    "collision",
+    "collision_end",
+    "land_collision_start",
+    "land_collision",
+    "land_collision_end",
 };
 
 // An index type as a Falcon type.

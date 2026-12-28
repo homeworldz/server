@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 361 |
+| Functions Falcon runs today | 366 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -83,9 +83,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer llClearPrimMedia(integer face)` | prim | 12052 |  |
 | `void llCloseRemoteDataChannel(key channel)` | net | 9035 |  |
 | `float llCloud(vector offset)` | environment | 1409 | yes |
-| `void llCollisionFilter(string name, key id, integer accept)` | motion | 3578 |  |
-| `void llCollisionSound(string impact_sound, float impact_volume)` | sound | 5812 |  |
-| `void llCollisionSprite(string impact_sprite)` | motion | 5833 (stub) |  |
+| `void llCollisionFilter(string name, key id, integer accept)` | motion | 3578 | yes |
+| `void llCollisionSound(string impact_sound, float impact_volume)` | sound | 5812 | yes |
+| `void llCollisionSprite(string impact_sprite)` | motion | 5833 (stub) | yes |
 | `string llComputeHash(string message, string algorithm)` | lang | none | yes |
 | `float llCos(float theta)` | lang | 739 | yes |
 | `void llCreateCharacter(list options)` | pathfinding | none |  |
@@ -382,7 +382,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llParseString2List(string src, list separators, list spacers)` | lang | 7777 | yes |
 | `list llParseStringKeepNulls(string src, list separators, list spacers)` | lang | 12424 | yes |
 | `void llParticleSystem(list rules)` | prim | 8391 | yes |
-| `void llPassCollisions(integer pass)` | motion | 6059 |  |
+| `void llPassCollisions(integer pass)` | motion | 6059 | yes |
 | `void llPassTouches(integer pass)` | prim | 5528 | yes |
 | `void llPatrolPoints(list patrolPoints, list options)` | pathfinding | none |  |
 | `void llPlaySound(string sound, float volume)` | sound | 2713 | yes |
@@ -570,7 +570,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `float llVecMag(vector vec)` | lang | 830 | yes |
 | `vector llVecNorm(vector vec)` | lang | 835 | yes |
 | `integer llVerifyRSA(string public_key, string msg, string signature, string algorithm)` | lang | none | yes |
-| `void llVolumeDetect(integer detect)` | sensor | 8860 |  |
+| `void llVolumeDetect(integer detect)` | sensor | 8860 | yes |
 | `void llWanderWithin(vector origin, vector dist, list options)` | pathfinding | none |  |
 | `float llWater(vector offset)` | environment | 5522 | yes |
 | `void llWhisper(integer channel, string msg)` | chat | 1054 | yes |
@@ -725,9 +725,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `attach(key avatar)` | yes |
 | `bot_update(key botID, integer flag, list parameters)` |  |
 | `changed(integer changes)` | yes |
-| `collision(integer num_detected)` |  |
-| `collision_end(integer num_detected)` |  |
-| `collision_start(integer num_detected)` |  |
+| `collision(integer num_detected)` | yes |
+| `collision_end(integer num_detected)` | yes |
+| `collision_start(integer num_detected)` | yes |
 | `control(key id, integer level, integer edge)` |  |
 | `dataserver(key queryid, string data)` |  |
 | `email(string time, string address, string subject, string msg, integer num_left)` |  |
@@ -737,9 +737,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `game_control(key id, integer button_levels, list axes)` |  |
 | `http_request(key request_id, string method, string body)` |  |
 | `http_response(key request_id, integer status, list metadata, string body)` |  |
-| `land_collision(vector pos)` |  |
-| `land_collision_end(vector pos)` |  |
-| `land_collision_start(vector pos)` |  |
+| `land_collision(vector pos)` | yes |
+| `land_collision_end(vector pos)` | yes |
+| `land_collision_start(vector pos)` | yes |
 | `link_message(integer sender_num, integer num, string str, key id)` |  |
 | `linkset_data(integer action, string name, string value)` |  |
 | `listen(integer channel, string name, key id, string msg)` |  |

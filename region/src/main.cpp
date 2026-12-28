@@ -43,6 +43,7 @@
 #include "homeworldz/falcon_runtime.h"
 #include "homeworldz/script/library.h"
 #include "homeworldz/linkset_data.h"
+#include "homeworldz/script_collisions.h"
 #include "homeworldz/script_crypto.h"
 #include "homeworldz/script_http.h"
 #include "homeworldz/script_prim.h"
@@ -1511,6 +1512,8 @@ void apply_object_asset(
     entity.sit_text = asset.sit_text;
     entity.touch_text = asset.touch_text;
     entity.pass_touches = asset.pass_touches;
+    entity.volume_detect = asset.volume_detect;
+    entity.pass_collisions = asset.pass_collisions;
     entity.hover_text = asset.hover_text;
     entity.hover_color = asset.hover_color;
     entity.omega = asset.omega;
@@ -6031,6 +6034,158 @@ int main(int argc, char* argv[]) {
         configured_value("region.script_http_require_post_quantum", "false") == "true");
     std::unique_ptr<homeworldz::region::ScriptHttp> script_http;
     std::unordered_map<std::string, std::deque<std::chrono::steady_clock::time_point>> script_http_recent;
+    // Collision events. Each physics step adds what it found touching; once
+    // the tick's steps are done the pairs are followed and their scripts told.
+    homeworldz::region::CollisionTracker collision_tracker;
+    std::vector<homeworldz::region::Touch> physics_touches;
+    // llCollisionFilter, by script. Not kept across a restart or a crossing.
+    std::unordered_map<std::string, homeworldz::region::CollisionFilter> script_collision_filters;
+    const auto raise_collisions = [&](std::chrono::steady_clock::time_point when) {
+        using homeworldz::script::Value;
+        using homeworldz::scene::EntityId;
+        using Phase = homeworldz::region::TouchPhase;
+        const auto changes = collision_tracker.advance(physics_touches, when);
+        physics_touches.clear();
+        if (changes.empty()) return;
+        std::unordered_map<EntityId, const std::string*> avatar_ids;
+        for (const auto& [live_endpoint, live] : avatars) {
+            static_cast<void>(live_endpoint);
+            avatar_ids.emplace(live.entity_id, &live.user_id);
+        }
+        const auto has_script = [](const homeworldz::scene::Entity& part) {
+            return std::any_of(part.task_inventory.begin(), part.task_inventory.end(),
+                               [](const auto& item) { return item.asset_type == 10; });
+        };
+        // The other party, as the llDetected functions tell of it: an avatar,
+        // or the object a prim belongs to.
+        struct Collider {
+            std::string key, name, owner;
+            homeworldz::scene::Vector3 position, rotation, velocity;
+            std::int32_t type{};
+        };
+        const auto collider_of = [&](EntityId id) -> std::optional<Collider> {
+            const auto* entity = scene.find(id);
+            if (!entity) return std::nullopt;
+            if (const auto avatar = avatar_ids.find(id); avatar != avatar_ids.end())
+                return Collider{*avatar->second, entity->name, *avatar->second, entity->position,
+                                entity->rotation, entity->velocity, 1};
+            const auto* root = entity->object_id.empty() ? nullptr : scene.find(root_of(id));
+            if (!root) return std::nullopt;
+            bool scripted = false;
+            for (const auto part_id : linkset_of(root->id))
+                if (const auto* part = scene.find(part_id)) scripted = scripted || has_script(*part);
+            const bool active = root->physical || scripted;
+            return Collider{root->object_id, root->name, root->owner_id, root->position, root->rotation,
+                            root->velocity, (active ? 2 : 4) | (scripted ? 8 : 0)};
+        };
+        // Who hears of what, gathered so that a prim touched by several
+        // things at once is told of them in one event.
+        std::map<std::pair<EntityId, Phase>, std::vector<Collider>> met;
+        std::map<std::pair<EntityId, Phase>, homeworldz::scene::Vector3> landed;
+        std::unordered_set<EntityId> worn;
+        for (const auto& change : changes) {
+            for (const auto& [self, other] : {std::pair{change.first, change.second},
+                                              std::pair{change.second, change.first}}) {
+                const auto* me = self == 0 ? nullptr : scene.find(self);
+                if (!me) continue;
+                const bool avatar = avatar_ids.contains(self);
+                if (!avatar && me->object_id.empty()) continue;
+                const auto* my_root = avatar ? me : scene.find(root_of(self));
+                if (!my_root) continue;
+                // A volume detector hears who comes and goes, not that they
+                // are still there; and nothing else hears of a detector.
+                if (!avatar && my_root->volume_detect && change.phase == Phase::continues) continue;
+                if (other == 0) {
+                    // What an avatar wears is not told of the land it walks on.
+                    if (!avatar) landed[{self, change.phase}] = change.point;
+                    continue;
+                }
+                const auto* them = scene.find(other);
+                if (!them) continue;
+                if (!avatar_ids.contains(other)) {
+                    const auto* their_root = scene.find(root_of(other));
+                    if (!their_root || their_root == my_root || their_root->volume_detect) continue;
+                }
+                const auto collider = collider_of(other);
+                if (!collider) continue;
+                if (!avatar) {
+                    met[{self, change.phase}].push_back(*collider);
+                    continue;
+                }
+                // An avatar's collisions are its attachments' to hear.
+                for (const auto& [worn_id, attachment] : scene.entities()) {
+                    if (attachment.attachment_point == 0 || attachment.parent_id != self) continue;
+                    for (const auto part_id : linkset_of(worn_id)) {
+                        const auto* part = scene.find(part_id);
+                        if (!part || !has_script(*part)) continue;
+                        worn.insert(part_id);
+                        met[{part_id, change.phase}].push_back(*collider);
+                    }
+                }
+            }
+        }
+        const auto event_for = [](Phase phase, bool land) -> std::string {
+            const std::string base = land ? "land_collision" : "collision";
+            return phase == Phase::began ? base + "_start" : phase == Phase::ended ? base + "_end" : base;
+        };
+        // Each script is told of what its own filter lets through.
+        const auto tell = [&](const homeworldz::scene::Entity& prim, Phase phase,
+                              const std::vector<Collider>& colliders, std::int32_t link) {
+            std::size_t told = 0;
+            for (const auto& item : prim.task_inventory) {
+                if (item.asset_type != 10) continue;
+                const auto filter = script_collision_filters.find(prim.object_id + '|' + item.item_id);
+                std::vector<Value> about;
+                for (const auto& collider : colliders) {
+                    if (filter != script_collision_filters.end() &&
+                        !homeworldz::region::collision_passes(filter->second, collider.name, collider.key))
+                        continue;
+                    const double w2 = 1.0 - (collider.rotation.x * collider.rotation.x +
+                        collider.rotation.y * collider.rotation.y + collider.rotation.z * collider.rotation.z);
+                    about.push_back(homeworldz::script::FalconRuntime::detected(
+                        collider.key, collider.name, collider.owner,
+                        {collider.position.x, collider.position.y, collider.position.z},
+                        {collider.rotation.x, collider.rotation.y, collider.rotation.z,
+                         w2 > 0.0 ? std::sqrt(w2) : 0.0},
+                        {collider.velocity.x, collider.velocity.y, collider.velocity.z}, collider.type, link));
+                }
+                if (about.empty()) continue;
+                if (falcon.dispatch_to_script(prim.object_id, item.item_id, event_for(phase, false),
+                        {Value::make_integer(static_cast<std::int32_t>(about.size()))}, about))
+                    ++told;
+            }
+            return told;
+        };
+        // Second Life's rule for a child prim: its own scripts hear first, and
+        // the root's as well when none of them took it or the prim passes
+        // collisions on.
+        const auto root_to_tell = [&](const homeworldz::scene::Entity& prim, std::size_t told)
+            -> const homeworldz::scene::Entity* {
+            if (worn.contains(prim.id) || prim.parent_id == 0 || prim.attachment_point != 0) return nullptr;
+            return told == 0 || prim.pass_collisions ? scene.find(prim.parent_id) : nullptr;
+        };
+        for (const auto& [whom, colliders] : met) {
+            const auto* prim = scene.find(whom.first);
+            if (!prim) continue;
+            std::int32_t link = 0;
+            if (!worn.contains(prim->id)) {
+                const auto order = linkset_of(root_of(prim->id));
+                if (order.size() > 1)
+                    link = static_cast<std::int32_t>(
+                        std::find(order.begin(), order.end(), prim->id) - order.begin()) + 1;
+            }
+            const auto told = tell(*prim, whom.second, colliders, link);
+            if (const auto* root = root_to_tell(*prim, told)) tell(*root, whom.second, colliders, link);
+        }
+        for (const auto& [whom, point] : landed) {
+            const auto* prim = scene.find(whom.first);
+            if (!prim) continue;
+            const std::vector<Value> at{Value::make_vector(point.x, point.y, point.z)};
+            const auto told = falcon.dispatch_event(prim->object_id, event_for(whom.second, true), at);
+            if (const auto* root = root_to_tell(*prim, told))
+                static_cast<void>(falcon.dispatch_event(root->object_id, event_for(whom.second, true), at));
+        }
+    };
     // One look. False when the script that asked is no longer there to tell.
     const auto run_script_sensor = [&](const ScriptSensor& sensor) {
         using homeworldz::script::Value;
@@ -6932,6 +7087,30 @@ int main(int argc, char* argv[]) {
             prims_changed(changes);
             return Value::make_integer(1);
         }
+        // llVolumeDetect: the whole object goes phantom and still tells its
+        // scripts who enters and leaves. Something worn collides with nothing.
+        if (name == "llVolumeDetect" && args.size() == 1) {
+            auto* whole = scene.find(own_root->id);
+            const bool detect = args[0].integer != 0;
+            if (!whole || whole->attachment_point != 0 || whole->volume_detect == detect)
+                return std::nullopt;
+            whole->volume_detect = detect;
+            whole->phantom = detect;
+            prims_changed({{whole->id, homeworldz::region::prim_changed | homeworldz::region::prim_reshaped}});
+            return std::nullopt;
+        }
+        if (name == "llCollisionFilter" && args.size() == 3) {
+            script_collision_filters[script_key] = {args[0].str, args[1].str, args[2].integer != 0};
+            return std::nullopt;
+        }
+        if (name == "llPassCollisions" && args.size() == 1) {
+            prim->pass_collisions = args[0].integer != 0;
+            return std::nullopt;
+        }
+        // The sound and the sprite of a collision are the viewer's own here.
+        if ((name == "llCollisionSound" && args.size() == 2) ||
+            (name == "llCollisionSprite" && args.size() == 1))
+            return std::nullopt;
         // llDie: the object leaves the world when this tick's scripts are
         // done. Anyone sitting on it is stood up first. Something worn is not
         // an object in the world and stays.
@@ -21601,9 +21780,20 @@ int main(int argc, char* argv[]) {
             }
             next_session_interest_sweep = now + std::chrono::milliseconds(100);
         }
-        if (physics_world)
-            for (std::size_t step = 0; step < fixed_steps; ++step)
+        if (physics_world) {
+            const auto land = [&](homeworldz::physics::BodyId body) {
+                return body != 0 && std::find(physics_terrain_bodies.begin(), physics_terrain_bodies.end(),
+                                              body) != physics_terrain_bodies.end();
+            };
+            for (std::size_t step = 0; step < fixed_steps; ++step) {
                 physics_world->step(simulation.step_seconds());
+                for (const auto& contact : physics_world->contacts())
+                    physics_touches.push_back({land(contact.first) ? 0 : contact.first_entity,
+                                               land(contact.second) ? 0 : contact.second_entity,
+                                               contact.point});
+            }
+            if (fixed_steps != 0) raise_collisions(now);
+        }
         if (physics_world && physics_scene && now >= next_dynamic_sync) {
             // Objects that have left the extent and have somewhere to go. The
             // crossing itself removes entities, which cannot happen while the

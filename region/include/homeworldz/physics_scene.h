@@ -56,7 +56,7 @@ public:
 
     bool synchronize(
         const scene::Entity& entity,
-        std::optional<MotionType> linked_motion = std::nullopt);
+        std::optional<MotionType> linked_motion = std::nullopt, bool sensor = false);
     bool synchronize_linkset(const scene::Scene& scene, scene::EntityId entity_id,
                              bool suspend_dynamic = false);
     void synchronize(const scene::Scene& scene);

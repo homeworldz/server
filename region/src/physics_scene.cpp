@@ -290,16 +290,17 @@ bool body_transform_changed(const BodyState& previous, const BodyState& current,
 }
 
 bool StaticSceneMirror::synchronize(
-    const scene::Entity& entity, std::optional<MotionType> linked_motion) {
-    if (entity.object_id.empty() || (entity.parent_id != 0 && !linked_motion) || entity.phantom ||
-        entity.physics_shape_type == 0x01) {
+    const scene::Entity& entity, std::optional<MotionType> linked_motion, bool sensor) {
+    if (entity.object_id.empty() || (entity.parent_id != 0 && !linked_motion) ||
+        (entity.phantom && !sensor) || entity.physics_shape_type == 0x01) {
         static_cast<void>(remove(entity.id));
         return true;
     }
     BodyDefinition definition;
     definition.entity_id = entity.id;
-    definition.motion = linked_motion.value_or(
+    definition.motion = sensor ? MotionType::Static : linked_motion.value_or(
         entity.physical ? MotionType::Dynamic : MotionType::Static);
+    definition.sensor = sensor;
     definition.shape = prim_collision_shape(entity);
     definition.position = entity.position;
     definition.velocity = entity.velocity;
@@ -341,6 +342,14 @@ bool StaticSceneMirror::synchronize_linkset(
         if (candidate.parent_id == root_id) children.push_back(&candidate);
     }
     if (root->phantom) {
+        if (root->volume_detect) {
+            // It stops nothing and stays where it is, each prim a sensor of
+            // its own so that what entered which is known.
+            if (!synchronize(*root, MotionType::Static, true)) return false;
+            for (const auto* child : children)
+                if (!synchronize(*child, MotionType::Static, true)) return false;
+            return true;
+        }
         static_cast<void>(remove(root_id));
         for (const auto* child : children) static_cast<void>(remove(child->id));
         return true;
@@ -442,7 +451,13 @@ void StaticSceneMirror::synchronize(const scene::Scene& scene) {
         if (!entity.object_id.empty() && !entity.phantom &&
             (entity.physics_shape_type != 0x01 || (entity.physical && collidable_child)))
             present.insert(entity_id);
-        if (!entity.physical) {
+        if (entity.phantom && entity.volume_detect) {
+            if (!entity.object_id.empty() && entity.physics_shape_type != 0x01) present.insert(entity_id);
+            for (const auto& [child_id, child] : scene.entities())
+                if (child.parent_id == entity_id && !child.object_id.empty() &&
+                    child.physics_shape_type != 0x01)
+                    present.insert(child_id);
+        } else if (!entity.physical) {
             for (const auto& [child_id, child] : scene.entities())
                 if (child.parent_id == entity_id && !child.object_id.empty() && !child.phantom &&
                     child.physics_shape_type != 0x01)

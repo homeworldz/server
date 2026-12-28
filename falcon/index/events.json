@@ -133,7 +133,7 @@
    "physics",
    "sensor"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "collision_end",
@@ -151,7 +151,7 @@
    "physics",
    "sensor"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "collision_start",
@@ -169,7 +169,7 @@
    "physics",
    "sensor"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "control",
@@ -414,7 +414,7 @@
   "categories": [
    "physics"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "land_collision_end",
@@ -430,7 +430,7 @@
   "categories": [
    "physics"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "land_collision_start",
@@ -446,7 +446,7 @@
   "categories": [
    "physics"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "link_message",

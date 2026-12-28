@@ -406,6 +406,8 @@ std::string object_json(const scene::Entity& entity, bool child, const ScriptSta
     if (!entity.touch_text.empty()) result += ",\"touchText\":" + json_string(entity.touch_text);
     if (entity.pass_touches != 0)
         result += ",\"passTouches\":" + std::to_string(entity.pass_touches);
+    if (entity.volume_detect) result += ",\"volumeDetect\":1";
+    if (entity.pass_collisions) result += ",\"passCollisions\":1";
     if (entity.click_action != 0)
         result += ",\"clickAction\":" + std::to_string(entity.click_action);
     if (entity.camera_eye_offset.x != 0.0 || entity.camera_eye_offset.y != 0.0 ||
@@ -665,6 +667,8 @@ std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content
     result.touch_text = string_after(text, R"("touchText":")").value_or(std::string{});
     if (const auto pass = integer_after<unsigned>(text, R"("passTouches":)"); pass && *pass <= 2)
         result.pass_touches = static_cast<std::uint8_t>(*pass);
+    result.volume_detect = integer_after<unsigned>(text, R"("volumeDetect":)").value_or(0) == 1;
+    result.pass_collisions = integer_after<unsigned>(text, R"("passCollisions":)").value_or(0) == 1;
     if (const auto click = integer_after<unsigned>(text, R"("clickAction":)"); click && *click <= 255)
         result.click_action = static_cast<std::uint8_t>(*click);
     result.camera_eye_offset =

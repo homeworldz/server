@@ -234,6 +234,28 @@ int main() {
         !close(physics::linkset_bounding_radius(
             linked_scene, *linked_scene.find(root_id)), 2.8660254037844386))
         return 16;
+    {
+        // Phantom, an object has no bodies at all; a volume detector keeps
+        // one for each prim, as sensors that stay put, physical or not.
+        scene::Scene detector_scene = linked_scene;
+        RecordingWorld detector_world;
+        physics::StaticSceneMirror detector(detector_world);
+        detector_scene.find(root_id)->phantom = true;
+        detector.synchronize(detector_scene);
+        if (detector.size() != 0) return 60;
+        detector_scene.find(root_id)->volume_detect = true;
+        detector.synchronize(detector_scene);
+        if (detector.size() != 2 || detector.body_id(root_id) == 0 || detector.body_id(child_id) == 0 ||
+            !detector_world.last_definition.sensor ||
+            detector_world.last_definition.motion != physics::MotionType::Static)
+            return 61;
+        if (!detector.synchronize_linkset(detector_scene, child_id) || detector.size() != 2 ||
+            !detector_world.last_definition.sensor)
+            return 62;
+        detector_scene.find(root_id)->volume_detect = false;
+        detector.synchronize(detector_scene);
+        if (detector.size() != 0) return 63;
+    }
     // The one-pass form agrees with the per-root one, for every root.
     const auto radii = physics::linkset_bounding_radii(linked_scene);
     for (const auto& [entity_id, entity] : linked_scene.entities()) {

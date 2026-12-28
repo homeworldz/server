@@ -9,6 +9,7 @@
 #include <Jolt/Physics/Collision/CastResult.h>
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
+#include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -164,7 +165,7 @@ struct JoltCharacter {
     bool flying{};
 };
 
-class JoltWorld final : public World {
+class JoltWorld final : public World, private JPH::ContactListener {
 public:
     JoltWorld()
         : allocator_(16 * 1024 * 1024),
@@ -179,6 +180,7 @@ public:
                                          const JPH::Body& second, const JPH::SubShapeID&) {
             return 0.5F * (first.GetRestitution() + second.GetRestitution());
         });
+        system_.SetContactListener(this);
     }
 
     BodyId create_body(const BodyDefinition& definition) override {
@@ -188,6 +190,7 @@ public:
         settings.mFriction = static_cast<float>(definition.friction);
         settings.mRestitution = static_cast<float>(definition.restitution);
         settings.mGravityFactor = static_cast<float>(definition.gravity_multiplier);
+        settings.mIsSensor = definition.sensor;
         if (definition.motion == MotionType::Dynamic && definition.mass > 0) {
             settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
             settings.mMassPropertiesOverride.mMass = static_cast<float>(definition.mass);
@@ -472,6 +475,33 @@ public:
     }
 
 private:
+    // Bodies touching, told by the solver's threads while it steps. The maps
+    // are only read here: nothing is made or removed during a step.
+    void touching(const JPH::Body& first, const JPH::Body& second, const JPH::ContactManifold& manifold) {
+        const auto one = native_to_body_.find(first.GetID().GetIndexAndSequenceNumber());
+        const auto other = native_to_body_.find(second.GetID().GetIndexAndSequenceNumber());
+        if (one == native_to_body_.end() || other == native_to_body_.end()) return;
+        Contact contact;
+        contact.first = one->second;
+        contact.second = other->second;
+        contact.first_entity = bodies_.at(one->second).entity;
+        contact.second_entity = bodies_.at(other->second).entity;
+        if (!manifold.mRelativeContactPointsOn1.empty())
+            contact.point = vec(manifold.GetWorldSpaceContactPointOn1(0));
+        contact.normal = vec(manifold.mWorldSpaceNormal);
+        contact.penetration = manifold.mPenetrationDepth;
+        const std::lock_guard lock(contacts_mutex_);
+        contacts_.push_back(contact);
+    }
+    void OnContactAdded(const JPH::Body& first, const JPH::Body& second,
+                        const JPH::ContactManifold& manifold, JPH::ContactSettings&) override {
+        touching(first, second, manifold);
+    }
+    void OnContactPersisted(const JPH::Body& first, const JPH::Body& second,
+                            const JPH::ContactManifold& manifold, JPH::ContactSettings&) override {
+        touching(first, second, manifold);
+    }
+
     void update_character(JoltCharacter& entry, float seconds) {
         auto& character = *entry.character;
         const JPH::Vec3 gravity{0, 0, -9.81F};
@@ -522,6 +552,38 @@ private:
             }
         }
         character.FinishTrackingContactChanges();
+        // What the character is against: a real collision, or a sensor it
+        // stands within, which stops nothing and so never counts as one.
+        // What it stands on counts as well: a character at rest presses on
+        // nothing, and would otherwise touch nothing.
+        const auto ground = character.GetGroundState() == JPH::CharacterBase::EGroundState::InAir
+            ? JPH::BodyID() : character.GetGroundBodyID();
+        bool ground_told = ground.IsInvalid();
+        const auto tell = [&](const JPH::BodyID& body, JPH::Vec3Arg point, JPH::Vec3Arg normal,
+                              float distance) {
+            const auto other = native_to_body_.find(body.GetIndexAndSequenceNumber());
+            if (other == native_to_body_.end()) return;
+            Contact contact;
+            contact.second = other->second;
+            contact.first_entity = entry.entity;
+            contact.second_entity = bodies_.at(other->second).entity;
+            contact.point = vec(point);
+            contact.normal = vec(normal);
+            contact.penetration = -distance;
+            contacts_.push_back(contact);
+        };
+        for (const auto& touched : character.GetActiveContacts()) {
+            const bool stood_on = !ground_told && touched.mBodyB == ground;
+            if (!touched.mHadCollision && !stood_on && !(touched.mIsSensorB && touched.mDistance <= 0.0F))
+                continue;
+            if (touched.mBodyB == ground) {
+                if (ground_told) continue;
+                ground_told = true;
+            }
+            tell(touched.mBodyB, JPH::Vec3(touched.mPosition), touched.mContactNormal, touched.mDistance);
+        }
+        if (!ground_told)
+            tell(ground, JPH::Vec3(character.GetGroundPosition()), character.GetGroundNormal(), 0.0F);
     }
 
     BroadPhaseLayers broad_layers_;
@@ -536,6 +598,7 @@ private:
     std::unordered_map<JPH::uint32, BodyId> native_to_body_;
     std::unordered_map<CharacterId, JoltCharacter> characters_;
     std::vector<Contact> contacts_;
+    std::mutex contacts_mutex_;
 };
 
 } // namespace

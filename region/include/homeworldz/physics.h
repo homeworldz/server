@@ -46,6 +46,8 @@ struct BodyDefinition {
     double restitution{};
     double gravity_multiplier{1.0};
     std::array<double, 4> rotation{0.0, 0.0, 0.0, 1.0};
+    // A body that reports what enters it and stops nothing (llVolumeDetect).
+    bool sensor{};
 };
 
 struct BodyState {
@@ -102,12 +104,17 @@ struct HeightFieldDefinition {
     double restitution{0.4};
 };
 
+// Two things touching during a step. A body is named by its id and by the
+// entity it was made for; a character has no body id and is named by its
+// entity alone. Terrain is a body made for no entity.
 struct Contact {
     BodyId first{};
     BodyId second{};
     scene::Vector3 point;
     scene::Vector3 normal;
     double penetration{};
+    scene::EntityId first_entity{};
+    scene::EntityId second_entity{};
 };
 
 struct RayHit {
