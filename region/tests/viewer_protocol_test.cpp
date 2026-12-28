@@ -1393,6 +1393,35 @@ bool render_material_extra_params() {
         told[86] != std::byte{19} || told[87] != std::byte{0x89} || told[103] != std::byte{7} ||
         !std::equal(tail.begin(), tail.end(), told.end() - static_cast<std::ptrdiff_t>(tail.size())))
         return false;
+    // The same packet from one person to another, read back as it was
+    // written but for the session, which is never passed on.
+    homeworldz::viewer::InstantMessage said;
+    said.from_agent = owner_id;
+    said.session_id = object_id;
+    said.to_agent = object_id;
+    said.position = {1.0F, 2.0F, 3.0F};
+    said.offline = true;
+    said.id = lively.sound_id;
+    said.timestamp = 1764500000;
+    said.from_name = "Jo Doe";
+    said.message = "Hello";
+    const auto packed = homeworldz::viewer::encode_instant_message(said);
+    const auto heard = homeworldz::viewer::decode_instant_message(packed);
+    if (!heard || heard->from_agent != owner_id || heard->session_id != homeworldz::viewer::Uuid{} ||
+        heard->from_group || heard->to_agent != object_id || heard->position != said.position ||
+        !heard->offline || heard->dialog != 0 || heard->id != lively.sound_id ||
+        heard->timestamp != 1764500000 || heard->from_name != "Jo Doe" || heard->message != "Hello" ||
+        packed[85] != std::byte{1} || told[85] != std::byte{0})
+        return false;
+    for (std::size_t kept = 0; kept < packed.size() - 5; ++kept)
+        if (homeworldz::viewer::decode_instant_message(std::span(packed).first(kept))) return false;
+    std::vector<std::byte> retrieve{std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{0xff}};
+    retrieve.insert(retrieve.end(), owner_id.begin(), owner_id.end());
+    retrieve.insert(retrieve.end(), object_id.begin(), object_id.end());
+    const auto asking = homeworldz::viewer::decode_retrieve_instant_messages(retrieve);
+    if (!asking || asking->agent_id != owner_id || asking->session_id != object_id ||
+        homeworldz::viewer::decode_retrieve_instant_messages(packed))
+        return false;
     const auto page = homeworldz::viewer::encode_load_url(
         "Box", object_id, owner_id, "Read", "https://example.org/");
     if (page.size() != 4 + 5 + 32 + 1 + 6 + 22 || page[3] != std::byte{0xc2} ||

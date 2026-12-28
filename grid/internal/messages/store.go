@@ -15,6 +15,13 @@ import (
 	"github.com/homeworldz/server/grid/internal/identifier"
 )
 
+// How many undelivered messages are kept for one recipient: this many of the
+// oldest and this many of the newest.
+const (
+	KeepOldest = 100
+	KeepNewest = 100
+)
+
 type Message struct {
 	ID          string     `json:"id"`
 	FromUserID  string     `json:"fromUserId"`
@@ -54,6 +61,22 @@ func (s *PostgresStore) Create(ctx context.Context, fromUserID, toUserID, text s
 	).Scan(&message.SentAt)
 	if err != nil {
 		return Message{}, fmt.Errorf("create instant message: %w", err)
+	}
+	// What waits for one person is bounded: the first KeepOldest and the
+	// last KeepNewest are kept and whatever lies between is dropped, so a
+	// long absence still shows how it began and how it stands.
+	if _, err := s.db.ExecContext(ctx, `
+        DELETE FROM instant_messages WHERE id IN (
+            SELECT id FROM (
+                SELECT id,
+                       row_number() OVER (ORDER BY sent_at, id) AS from_oldest,
+                       row_number() OVER (ORDER BY sent_at DESC, id DESC) AS from_newest
+                FROM instant_messages
+                WHERE to_user_id = $1 AND delivered_at IS NULL
+            ) waiting
+            WHERE from_oldest > $2 AND from_newest > $3)`,
+		toUserID, KeepOldest, KeepNewest); err != nil {
+		return Message{}, fmt.Errorf("trim waiting instant messages: %w", err)
 	}
 	return message, nil
 }

@@ -162,6 +162,20 @@ func (a *API) serveChannel(ctx context.Context, conn *websocket.Conn) {
 	// anything else: it is already in sent order, the writer above preserves
 	// queue order, and live deliveries land behind it.
 	a.deliverMessageBacklog(ctx, client, account.ID)
+	// Messages sent from viewers are stored by the grid process, which has no
+	// way to reach this one's connections, so an open channel looks for them.
+	go func() {
+		ticker := time.NewTicker(messagePollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+				a.deliverStoredMessages(ctx, account.ID)
+			}
+		}
+	}()
 
 	for {
 		message, ok := a.channelRead(ctx, conn, 0)

@@ -1232,6 +1232,29 @@ std::optional<ObjectGrab> decode_object_degrab(std::span<const std::byte> payloa
 // A script's dialog (ScriptDialog): the object asking, its name and its
 // owner, the message, the channel an answer is said on, and the buttons.
 // Empty when a part is too long to send.
+// ImprovedInstantMessage, which carries everything one person's viewer says
+// to another's: `dialog` is what kind of thing it is, `id` the conversation it
+// belongs to, and `offline` that it was kept while its reader was away.
+struct InstantMessage {
+    Uuid from_agent{};
+    Uuid session_id{};
+    bool from_group{};
+    Uuid to_agent{};
+    Uuid region_id{};
+    std::array<float, 3> position{};
+    bool offline{};
+    std::uint8_t dialog{};
+    Uuid id{};
+    std::uint32_t timestamp{};
+    std::string from_name;
+    std::string message;
+    std::string bucket;
+};
+std::optional<InstantMessage> decode_instant_message(std::span<const std::byte> payload);
+std::vector<std::byte> encode_instant_message(const InstantMessage& message);
+// RetrieveInstantMessages: a viewer that has just logged in asking for what
+// was kept for it.
+std::optional<AgentMessage> decode_retrieve_instant_messages(std::span<const std::byte> payload);
 // A message from an object to one person (llInstantMessage, and what an
 // object says when it gives something): ImprovedInstantMessage with the
 // dialog a viewer shows as coming from an object. `where` is the region and

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/homeworldz/server/grid/internal/messages"
@@ -17,6 +18,9 @@ import (
 // any delivery is attempted — durability is what distinguishes it from a
 // system notice — then delivered live to the recipient's open channels, and
 // otherwise replayed from the backlog on their next connection.
+
+// How often an open channel looks for messages stored by another process.
+var messagePollInterval = 5 * time.Second
 
 // clientMessages serves POST /v1/client/messages. The sender is the bearer
 // token's account, never a body field.
@@ -57,6 +61,10 @@ func (a *API) clientMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Held until the message is marked, or a channel looking for stored
+	// messages in between would send it a second time.
+	a.messageDelivery.Lock()
+	defer a.messageDelivery.Unlock()
 	stored, err := a.messages.Create(r.Context(), account.ID, request.To, text)
 	if err != nil {
 		a.internalError(w, r, "store instant message", err)
@@ -91,6 +99,40 @@ func (a *API) messagePayload(ctx context.Context, stored messages.Message) (json
 		Message: stored.Message,
 		SentAt:  stored.SentAt.UTC(),
 	})
+}
+
+// deliverStoredMessages sends every open channel of a user what another
+// process has stored for them since. What no channel had room for stays stored.
+func (a *API) deliverStoredMessages(ctx context.Context, userID string) {
+	if a.messages == nil {
+		return
+	}
+	const batchSize = 100
+	// Looked at without the lock first: nearly always there is nothing.
+	if waiting, err := a.messages.Undelivered(ctx, userID, 1); err != nil || len(waiting) == 0 {
+		return
+	}
+	a.messageDelivery.Lock()
+	defer a.messageDelivery.Unlock()
+	waiting, err := a.messages.Undelivered(ctx, userID, batchSize)
+	if err != nil {
+		return
+	}
+	handed := make([]string, 0, len(waiting))
+	for _, stored := range waiting {
+		payload, err := a.messagePayload(ctx, stored)
+		if err != nil {
+			continue
+		}
+		if a.channels.deliver(userID, channelEnvelope{
+			Type: "notification", Version: channelEnvelopeVersion, Payload: payload}) == 0 {
+			break
+		}
+		handed = append(handed, stored.ID)
+	}
+	if err := a.messages.MarkDelivered(ctx, handed); err != nil && a.logger != nil {
+		a.logger.Error("mark stored messages delivered", "error", err)
+	}
 }
 
 // deliverMessageBacklog replays a user's undelivered messages onto a newly

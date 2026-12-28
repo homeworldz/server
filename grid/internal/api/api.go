@@ -17,6 +17,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/homeworldz/server/grid/internal/arrival"
@@ -191,6 +192,7 @@ type API struct {
 	channelURL       string
 	channels         *channelHub
 	messages         messages.Store
+	messageDelivery  sync.Mutex
 	regionPublicBase string
 	stats            *stats.Collector
 	statsCache       *statsCache

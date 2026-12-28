@@ -1595,26 +1595,83 @@ std::vector<std::byte> encode_object_instant_message(const Uuid& owner_id, const
                                                      std::uint32_t timestamp,
                                                      std::string_view object_name,
                                                      std::string_view message, std::string_view where) {
+    InstantMessage told;
+    told.from_agent = owner_id;
+    told.to_agent = to_agent;
+    told.region_id = region_id;
+    told.position = position;
+    told.dialog = 19;    // from an object
+    told.id = object_id; // the conversation is the object's
+    told.timestamp = timestamp;
+    told.from_name = object_name;
+    told.message = message;
+    told.bucket = where;
+    return encode_instant_message(told);
+}
+
+std::vector<std::byte> encode_instant_message(const InstantMessage& message) {
     // ImprovedInstantMessage (Low 254).
     std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
                                   std::byte{0xfe}};
-    append_uuid(output, owner_id);
-    append_uuid(output, Uuid{}); // session
-    output.push_back(std::byte{0}); // not from a group
-    append_uuid(output, to_agent);
+    append_uuid(output, message.from_agent);
+    append_uuid(output, Uuid{}); // a session is its owner's secret, so never passed on
+    output.push_back(static_cast<std::byte>(message.from_group ? 1 : 0));
+    append_uuid(output, message.to_agent);
     append_le_u32(output, 1); // parent estate
-    append_uuid(output, region_id);
-    for (const auto value : position) append_f32(output, value);
-    output.push_back(std::byte{0}); // not kept for later
-    output.push_back(std::byte{19}); // from an object
-    append_uuid(output, object_id); // the conversation is the object's
-    append_le_u32(output, timestamp);
-    if (!append_variable1(output, object_name) || !append_variable2(output, message) ||
-        !append_variable2(output, where))
+    append_uuid(output, message.region_id);
+    for (const auto value : message.position) append_f32(output, value);
+    output.push_back(static_cast<std::byte>(message.offline ? 1 : 0));
+    output.push_back(static_cast<std::byte>(message.dialog));
+    append_uuid(output, message.id);
+    append_le_u32(output, message.timestamp);
+    if (!append_variable1(output, message.from_name) || !append_variable2(output, message.message) ||
+        !append_variable2(output, message.bucket))
         return {};
     append_le_u32(output, 1); // estate
     output.push_back(std::byte{0}); // no metadata
     return output;
+}
+
+std::optional<InstantMessage> decode_instant_message(std::span<const std::byte> payload) {
+    constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                          std::byte{0xfe}};
+    constexpr std::size_t name_at = 107;
+    if (payload.size() <= name_at || !std::equal(id.begin(), id.end(), payload.begin()))
+        return std::nullopt;
+    InstantMessage result;
+    result.from_agent = read_uuid(payload, 4);
+    result.session_id = read_uuid(payload, 20);
+    result.from_group = payload[36] != std::byte{0};
+    result.to_agent = read_uuid(payload, 37);
+    result.region_id = read_uuid(payload, 57);
+    for (std::size_t axis = 0; axis < 3; ++axis)
+        result.position[axis] = read_f32(payload, 73 + axis * sizeof(float));
+    result.offline = payload[85] != std::byte{0};
+    result.dialog = std::to_integer<std::uint8_t>(payload[86]);
+    result.id = read_uuid(payload, 87);
+    result.timestamp = read_le_u32(payload, 103);
+    const auto name = read_variable1(payload, name_at);
+    if (!name) return std::nullopt;
+    result.from_name = name->first;
+    const auto message = read_variable2(payload, name->second);
+    if (!message) return std::nullopt;
+    result.message = message->first;
+    // The bucket is whatever the dialog makes of it, and need not be text.
+    const auto bucket_at = message->second;
+    if (bucket_at + 2 > payload.size()) return std::nullopt;
+    const auto bucket_size = std::to_integer<std::size_t>(payload[bucket_at]) |
+                             (std::to_integer<std::size_t>(payload[bucket_at + 1]) << 8);
+    if (bucket_at + 2 + bucket_size > payload.size()) return std::nullopt;
+    result.bucket.assign(reinterpret_cast<const char*>(payload.data() + bucket_at + 2), bucket_size);
+    return result;
+}
+
+std::optional<AgentMessage> decode_retrieve_instant_messages(std::span<const std::byte> payload) {
+    // RetrieveInstantMessages (Low 255), whose number is an 0xff byte of its own.
+    constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00},
+                                          std::byte{0xff}};
+    if (payload.size() != 36 || !std::equal(id.begin(), id.end(), payload.begin())) return std::nullopt;
+    return AgentMessage{read_uuid(payload, 4), read_uuid(payload, 20)};
 }
 
 std::vector<std::byte> encode_load_url(std::string_view object_name, const Uuid& object_id,

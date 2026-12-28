@@ -29,6 +29,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/identity"
 	"github.com/homeworldz/server/grid/internal/inventory"
 	"github.com/homeworldz/server/grid/internal/locations"
+	"github.com/homeworldz/server/grid/internal/messages"
 	"github.com/homeworldz/server/grid/internal/presence"
 	"github.com/homeworldz/server/grid/internal/provisioning"
 	"github.com/homeworldz/server/grid/internal/regions"
@@ -208,6 +209,7 @@ func main() {
 			Regions:           regionStore(db),
 			Identity:          identityStore(db),
 			Presence:          presenceStore(db),
+			Messages:          messageStore(db),
 			Inventory:         inventoryStore(db),
 			Assets:            assetStore(db),
 			Vault:             assetVault,
@@ -342,6 +344,13 @@ func presenceStore(db *sql.DB) presence.Store {
 		return nil
 	}
 	return presence.NewPostgresStore(db)
+}
+
+func messageStore(db *sql.DB) messages.Store {
+	if db == nil {
+		return nil
+	}
+	return messages.NewPostgresStore(db)
 }
 
 func locationStore(db *sql.DB) locations.Store {

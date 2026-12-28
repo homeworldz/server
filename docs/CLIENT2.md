@@ -797,6 +797,14 @@ server-initiated, no correlation:
   `sentAt` a rendered line needs), so a client that renders conversations
   from channel traffic alone shows only half of every exchange, and a
   self-send test hides exactly that mistake.
+  Messages **from a viewer** join the same store. The sender's region hands
+  one over itself when the recipient is in a viewer there, and otherwise posts
+  it to the grid (`POST /api/v1/instant-messages`), which passes it to the
+  region presence names or stores it. A viewer is given what waits when it
+  logs in and every 30 seconds after; an open channel is checked every 5.
+  Whichever of the two asks first takes the message. Undelivered messages are
+  kept to the 100 oldest and 100 newest for each recipient, those between
+  being dropped. Typing notices and do-not-disturb answers are never stored.
 
 Still without producers or tables: inventory offers and friendship requests.
 

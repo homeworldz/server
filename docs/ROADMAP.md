@@ -32,7 +32,7 @@ client.
 | 2. Connected Multi-region World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="78" aria-label="Phase 2 progress: 78%">78%</progress> | 78% |
 | 3. Interactive Physical World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 3 progress: 50%">50%</progress> | 50% |
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
-| 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="6" aria-label="Phase 5 progress: 6%">6%</progress> | 6% |
+| 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="10" aria-label="Phase 5 progress: 10%">10%</progress> | 10% |
 | 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="54" aria-label="Phase 6 progress: 54%">54%</progress> | 54% |
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
@@ -235,7 +235,9 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 ### Identity, profiles, and communication
 
 - [ ] Implement names, profiles, interests, images, privacy, and account administration.
-- [ ] Implement direct, offline, group, and conference messages, with mute and block.
+- [x] Send instant messages between viewers in any region.
+- [x] Keep instant messages for people who are offline and deliver them at login.
+- [ ] Implement group and conference messages, with mute and block.
 - [ ] Provide voice via WebRTC.
 - [ ] Implement friendship, calling cards, presence permissions, and offers.
 - [ ] Add abuse reporting and the moderation evidence grid operators need.

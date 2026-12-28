@@ -25,6 +25,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/identity"
 	"github.com/homeworldz/server/grid/internal/inventory"
 	"github.com/homeworldz/server/grid/internal/locations"
+	"github.com/homeworldz/server/grid/internal/messages"
 	"github.com/homeworldz/server/grid/internal/presence"
 	"github.com/homeworldz/server/grid/internal/provisioning"
 	"github.com/homeworldz/server/grid/internal/regions"
@@ -55,6 +56,7 @@ type API struct {
 	regions       regions.Store
 	identity      identity.Store
 	presence      presence.Store
+	messages      messages.Store
 	inventory     inventory.Store
 	// One AIS mutation per user at a time. A folder's version is read
 	// after the change commits, so two overlapping mutations each answer
@@ -123,9 +125,12 @@ type Options struct {
 	Regions        regions.Store
 	Identity       identity.Store
 	Presence       presence.Store
-	Inventory      inventory.Store
-	Assets         assetmeta.Store
-	Vault          vault.Store
+	// Messages keeps instant messages for people who are not online. Nil
+	// leaves a message that cannot be delivered at once unstored.
+	Messages  messages.Store
+	Inventory inventory.Store
+	Assets    assetmeta.Store
+	Vault     vault.Store
 	// Renditions stores derived encodings and the conversion queue
 	// (ADR 0033); WorkerToken is the conversion-worker credential that
 	// gates writing them. See renditions.go for why it is not the
@@ -175,7 +180,7 @@ func New(ready ReadinessChecker, version string, options Options) http.Handler {
 		passwordURL:   strings.TrimSpace(options.PasswordURL),
 		websiteAPIURL: strings.TrimRight(strings.TrimSpace(options.WebsiteAPIURL), "/"),
 		logger:        options.Logger,
-		regions:       options.Regions, identity: options.Identity, presence: options.Presence,
+		regions:       options.Regions, identity: options.Identity, presence: options.Presence, messages: options.Messages,
 		inventory: options.Inventory, assets: options.Assets, vault: options.Vault,
 		renditions: options.Renditions, workerToken: options.WorkerToken,
 		serviceToken: options.ServiceToken,
@@ -250,6 +255,8 @@ func New(ready ReadinessChecker, version string, options Options) http.Handler {
 	mux.HandleFunc("/api/v1/sessions/", a.sessionByID)
 	mux.HandleFunc("/api/v1/presence", a.presenceRoot)
 	mux.HandleFunc("/api/v1/presence/", a.presenceByUser)
+	mux.HandleFunc("/api/v1/instant-messages", a.instantMessagesRoot)
+	mux.HandleFunc("/api/v1/instant-messages/", a.instantMessagesByUser)
 	mux.HandleFunc("/api/v1/locations/", a.locationByUser)
 	mux.HandleFunc("/api/v1/gestures/", a.gesturesByUser)
 	mux.HandleFunc("/api/v1/attachments/", a.attachmentsByUser)

@@ -168,6 +168,32 @@ func TestMessageToOfflineUserWaitsInBacklogUntilConnect(t *testing.T) {
 	}
 }
 
+// A message another process stores while the channel is open arrives on it,
+// once, on every connection the user has.
+func TestMessageStoredElsewhereReachesAnOpenChannel(t *testing.T) {
+	interval := messagePollInterval
+	messagePollInterval = 20 * time.Millisecond
+	t.Cleanup(func() { messagePollInterval = interval })
+	harness, _, store := newMessagingHarness(t)
+	conn, done := dialChannel(t, harness)
+	defer done()
+	authenticate(t, conn, harness.token)
+
+	for _, text := range []string{"from a viewer", "and another"} {
+		if _, err := store.Create(context.Background(), testUserID, testUserID, text); err != nil {
+			t.Fatal(err)
+		}
+		var payload channelMessagePayload
+		if err := json.Unmarshal(readEnvelope(t, conn).Payload, &payload); err != nil {
+			t.Fatal(err)
+		}
+		// The second read would find the first again had it not been marked.
+		if payload.Message != text {
+			t.Fatalf("received %q, want %q", payload.Message, text)
+		}
+	}
+}
+
 // A backlog deeper than one batch drains fully on a single connection: 100
 // is a batch size, not a total.
 func TestMessageBacklogDeeperThanOneBatchDrains(t *testing.T) {
