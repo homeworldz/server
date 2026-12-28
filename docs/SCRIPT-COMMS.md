@@ -87,10 +87,9 @@ success, and every failure is negative.
 | `HW_ERR_BUSY` | -2 | The receiver has too many events waiting | Wait, then try again |
 | `HW_ERR_INVALID` | -3 | A bad scope or name, or a message that is too long | Fix the script |
 | `HW_ERR_LIMIT` | -4 | Too many messages or names | Slow down |
-| `HW_ERR_NOT_ALLOWED` | -5 | The grid cannot confirm who owns this object here | Visit the region once; see [Who may register](#who-may-register) |
+| `HW_ERR_IN_USE` | -5 | Another of your objects, in another region, has the name | Take that one up first, or use another name |
 | `HW_ERR_UNREACHABLE` | -6 | The other region is offline, or the grid cannot be reached | Try again later |
 | `HW_ERR_UNKNOWN` | -7 | No answer came back; the message may or may not have arrived | Send again only if hearing it twice does no harm |
-| `HW_ERR_IN_USE` | -8 | Another of your objects, in another region, has the name | Take that one up first, or use another name |
 
 ## Names
 
@@ -109,7 +108,8 @@ not collide.
 If you already have that name in that scope in the same region, it moves to the
 script that registered last. A grid-wide name held in **another** region is not
 taken over: the answer is `HW_ERR_IN_USE` until that object is taken up or its
-region has been offline for a day. In a region you own, you can always take it.
+region has been offline for a day. You can always take it in a region you own,
+or from an object registered where the grid could not confirm you.
 
 Register in both `state_entry` and `on_rez`:
 
@@ -160,6 +160,11 @@ event queue with messages it would only throw away.
 It covers everything sent to that script, by name or by key, for as long as it
 holds any owner-only name. The script would not hear a stranger's *answer*
 either, so talk to other people's objects from a second script.
+
+Your own objects are refused too when the grid cannot confirm they are yours
+(see [When the owner is `NULL_KEY`](#when-the-owner-is-null_key)). For things
+that travel by themselves, leave the flag off and use an
+[access key](#example-a-train-and-an-access-key).
 
 ### hwDeregisterName
 
@@ -263,7 +268,9 @@ object_message(key region, key object, key script, key owner, string message)
 | `message` | The text |
 
 **Anyone can send to your script**, unless its name is
-[owner-only](#owner-only-names). Check `owner` before doing what a message says:
+[owner-only](#owner-only-names). For some devices that is the whole point, and
+there is nothing to check: see the [survey](#example-an-open-survey) below. Where
+it does matter who is asking, check `owner` before doing what a message says:
 
 ```lsl
 object_message(key region, key object, key script, key owner, string message)
@@ -279,21 +286,31 @@ Every object has an owner. `NULL_KEY` means the grid cannot confirm who it is.
 
 It never happens between objects in the same region. Between regions, the owner
 comes from the region the message was sent from, and anyone may run a region, so
-the grid does not simply take its word. It confirms the owner if that person has
-ever been in that region, or owns it. An object is normally somewhere because
-its owner went there and rezzed it, so `NULL_KEY` should be rare.
+the grid does not simply take its word. It confirms the owner if:
 
-The check above needs nothing extra to handle it, as `NULL_KEY` is never equal
-to an owner.
+- that person has ever been in that region, or owns it; or
+- the object holds a grid-wide or nearby name that it registered somewhere the
+  owner was confirmed, and has traveled from there.
+
+Most objects are where they are because their owner went there and rezzed them,
+so this covers most messages. The usual exception is something that travels by
+itself, such as a train, into regions its owner has never seen. Give it a
+grid-wide name before it sets off, and it stays confirmed all the way.
+
+**The message still arrives.** What to do with it is up to your script:
+
+- ignore it, which the owner check above does by itself, since `NULL_KEY` is
+  never equal to an owner;
+- answer anyway, if that does no harm; or
+- accept an [access key](#example-a-train-and-an-access-key) in place of the
+  owner.
 
 ### How far to trust the owner
 
 The region a message comes from is always true. The owner is as good as the
 regions that person has visited: whoever runs one of those could alter it to
 send messages in that person's name. For switching a light on, that does not
-matter. For something valuable, sign the message with `llHMAC` and a secret both
-scripts hold, and keep copies of those scripts out of regions run by people you
-would not trust with the secret.
+matter. For something valuable, use an access key as well.
 
 ## Example: a remote control
 
@@ -416,8 +433,143 @@ default
 
 The two checks differ for a reason. The server answers anyone, because its
 answer is harmless. The product listens to one person, because a false answer
-could mislead its owner. The server's owner is confirmed, as only an object whose
-owner is confirmed can hold a grid-wide name.
+could mislead its owner.
+
+Rez the server yourself, in a region you have been to. The product ignores an
+answer whose owner the grid cannot confirm.
+
+## Example: an open survey
+
+Voting posts anywhere on the grid, owned by anyone, sending to one collector.
+There is nothing to protect, so the collector never looks at the owner, and it
+makes no difference whether the grid can confirm it.
+
+The collector:
+
+```lsl
+integer gYes;
+integer gNo;
+
+register()
+{
+    integer result = hwRegisterName("Survey", HW_SCOPE_GRID);
+    if (result != HW_OK) llOwnerSay("Could not register: " + (string)result);
+}
+
+default
+{
+    state_entry() { register(); }
+    on_rez(integer start) { register(); }
+
+    object_message(key region, key object, key script, key owner, string message)
+    {
+        if (message == "yes") ++gYes;
+        else if (message == "no") ++gNo;
+        else return;
+        llSetText("Yes: " + (string)gYes + "\nNo: " + (string)gNo, <1.0, 1.0, 1.0>, 1.0);
+    }
+}
+```
+
+A voting post, made by the collector's owner and given to anyone who wants one:
+
+```lsl
+string gAnswer = "yes";
+
+default
+{
+    touch_start(integer count)
+    {
+        if (hwMessageName(llGetCreator(), "Survey", HW_SCOPE_GRID, gAnswer) == HW_OK)
+            llSay(0, "Thank you.");
+        else
+            llSay(0, "The survey cannot be reached just now.");
+    }
+}
+```
+
+Even an open device should ignore what it does not understand, as this one does.
+It also takes every vote at its word: nothing stops someone from voting twice.
+
+## Example: a train and an access key
+
+A train tells a control panel each time it reaches a new region. The panel must
+hear it from places the owner has never been, so it checks a key that only the
+two scripts know, and not the owner.
+
+The key itself is never sent. Whoever received it could use it, and a message
+might reach the wrong object. The train sends a signature made with the key
+instead, and the time, so that an old message cannot be used again later.
+
+The train:
+
+```lsl
+string gKey = "change this to something long and private";
+string gRegion;
+
+// Sends text to one of the owner's names, signed with the key.
+integer signed(string name, string text)
+{
+    string stamped = (string)llGetUnixTime() + "|" + text;
+    return hwMessageName(llGetOwner(), name, HW_SCOPE_GRID,
+                         llHMAC(gKey, stamped, "sha256") + "|" + stamped);
+}
+
+default
+{
+    state_entry() { llSetTimerEvent(10.0); }
+
+    timer()
+    {
+        string here = llGetRegionName();
+        if (here == gRegion) return;
+        if (signed("Train Control", here) == HW_OK) gRegion = here;
+    }
+}
+```
+
+The control panel:
+
+```lsl
+string gKey = "change this to something long and private";
+
+// The text of a signed message, or "" if it is not genuine or is over a
+// minute old.
+string verified(string message)
+{
+    integer bar = llSubStringIndex(message, "|");
+    if (bar < 1) return "";
+    string stamped = llDeleteSubString(message, 0, bar);
+    if (llGetSubString(message, 0, bar - 1) != llHMAC(gKey, stamped, "sha256")) return "";
+
+    bar = llSubStringIndex(stamped, "|");
+    if (llAbs(llGetUnixTime() - (integer)stamped) > 60) return "";
+    return llDeleteSubString(stamped, 0, bar);
+}
+
+register()
+{
+    integer result = hwRegisterName("Train Control", HW_SCOPE_GRID);
+    if (result != HW_OK) llOwnerSay("Could not register: " + (string)result);
+}
+
+default
+{
+    state_entry() { register(); }
+    on_rez(integer start) { register(); }
+
+    object_message(key region, key object, key script, key owner, string message)
+    {
+        string place = verified(message);
+        if (place != "") llSetText("The train is in " + place, <1.0, 1.0, 1.0>, 1.0);
+    }
+}
+```
+
+Make the scripts no-modify if anyone else can get at the objects, since the key
+can be read in the source. Whoever runs a region can also read the scripts
+running in it, so change the key if the train has been somewhere you do not
+trust.
 
 ## Example: matching answers to questions
 
@@ -514,16 +666,12 @@ receiver is not there, it is gone.
 
 ## Who may register
 
-Anyone, wherever their scripts run. There is nothing to ask for and nobody to
-approve it.
+Anyone, in any scope, wherever their scripts run. There is nothing to ask for
+and nobody to approve it.
 
-For grid and nearby names the grid must be able to confirm the owner, which it
-does if they have been in that region, or own it. If you rezzed the object there
-yourself, you have. `HW_ERR_NOT_ALLOWED` means the object is somewhere you have
-never been, perhaps because someone gave it to you where it stands. Go there
-once, then reset the script.
-
-Region names need no confirmation. Sending never needs any.
+Where the grid cannot confirm the owner, the name still works. The difference is
+that messages from that object arrive with `NULL_KEY` as the owner, and that
+another object of yours, somewhere the grid can confirm you, may take the name.
 
 ## Limits
 

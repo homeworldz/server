@@ -72,10 +72,9 @@ Everything but `hwGetRegistrationKey` returns one of these:
 | `HW_ERR_BUSY` | -2 | Every script that could take it has a full event queue |
 | `HW_ERR_INVALID` | -3 | A bad scope or name, or a message that is too long |
 | `HW_ERR_LIMIT` | -4 | Too many messages or names |
-| `HW_ERR_NOT_ALLOWED` | -5 | The grid cannot confirm this object's owner here |
+| `HW_ERR_IN_USE` | -5 | Another of the owner's objects, in another region, holds the name |
 | `HW_ERR_UNREACHABLE` | -6 | The destination region is offline, or the grid cannot be reached |
 | `HW_ERR_UNKNOWN` | -7 | No answer came back; the message may or may not have arrived |
-| `HW_ERR_IN_USE` | -8 | Another of the owner's objects, in another region, holds the name |
 
 `HW_OK` on a send means queued, not handled. A script that changes state drops
 its queued events, these included. A sender that must know asks for a reply.
@@ -136,6 +135,11 @@ It holds for the whole script while it has any such name, and for messages sent
 by key as well, or `hwMessageObject` would be a way round it. A script that also
 has to hear from strangers needs a second script beside it.
 
+Between regions this rests on the grid confirming the sender's owner, described
+below. The owner's own object is refused where the grid cannot confirm it, so a
+script that must hear from such objects leaves the flag off and checks a secret
+instead.
+
 A script can check the owner for itself. What it cannot do is stop strangers
 from filling its event queue, which this does.
 
@@ -161,28 +165,29 @@ record of who owns a rezzed object to check that against. A hostile region could
 otherwise take a creator's "Update Server" name and receive its messages, or
 send that server commands as if from its creator.
 
-The grid does know where people have been: it takes part in every login,
-teleport and border crossing. An object is normally in a region because its
-owner went there and rezzed it. So the grid **confirms** an object's owner in a
-region where any of these holds:
+So registering and sending are open to every object in every region, and the
+grid says whether it can **confirm** the sender's owner. Where it can,
+`object_message` carries the owner. Where it cannot, the owner is `NULL_KEY`,
+which does not mean the object has none. What to do about that is the receiving
+script's decision. A survey collector may take messages from anyone and never
+look. Another script may ignore what is not confirmed, or accept a secret in
+place of an owner. The region key is always true. The object and script keys are
+the sending region's claim. Messages within a region always carry the owner.
+
+The grid takes part in every login, teleport and border crossing, so it knows
+where people have been, and an object is normally in a region because its owner
+went there and rezzed it. It confirms an object's owner in a region where any of
+these holds:
 
 - the owner has been in that region; or
 - the owner owns that region; or
-- the object holds a grid- or nearby-scope name that the grid itself moved there
-  with it from a region where its owner was confirmed.
+- the object holds a grid- or nearby-scope name that was registered where its
+  owner was confirmed, and that the grid itself has moved with it since.
 
-The last covers an object that crosses a border its owner has never crossed.
-
-Registering in grid or nearby scope needs a confirmed owner; without one the
-answer is `HW_ERR_NOT_ALLOWED`. Region scope has no such rule: a region is
-already the authority on itself.
-
-Sending is open to every object. Where the owner is not confirmed,
-`object_message` arrives with `NULL_KEY` as the owner. That does not mean the
-object has no owner, only that the grid cannot say who it is. It should be rare:
-an object given to someone who has never been where it stands, for example. The
-object and script keys are always the sending region's claim; the region key is
-always true. Messages within a region always carry the owner.
+The last is for trains and other things that travel by themselves. One that
+registers a name at home stays confirmed wherever it goes. One that holds no
+name still works everywhere, but arrives as `NULL_KEY` from regions its owner
+has never seen.
 
 Visits are kept in a table of their own, one row for each person and region,
 rather than read from the event log, which is a record for operators and may be
@@ -198,12 +203,13 @@ them.
 ### What this does not prevent
 
 A hostile region that someone *has* visited can send messages as that person,
-and can register a name of theirs that is not in use. This is accepted. The
-alternative is to ask people to approve regions one at a time, and the purpose
-here is that objects can talk across regions without anyone's leave. A script
-guarding something valuable can sign its messages with `llHMAC` and a secret,
-which holds as long as no copy of it runs in a region whose operator is not
-trusted with that secret.
+and can register a name of theirs that is not in use. One they have not visited
+can do the second, though what it then sends is not confirmed. This is accepted.
+The alternative is to ask people to approve regions one at a time, and the
+purpose here is that objects can talk across regions without anyone's leave. A
+script guarding something valuable can sign its messages with `llHMAC` and a
+secret, which holds as long as no copy of it runs in a region whose operator is
+not trusted with that secret.
 
 Logins are the grid's own knowledge. Teleports and crossings are reported by
 regions holding the shared service token, so a region with that token could
@@ -217,9 +223,11 @@ someone once visited could take their working server's name at any time. So whil
 a holder in another region is reachable, a new registration is refused with
 `HW_ERR_IN_USE`. Moving a server means taking up the old one first.
 
-There are two exceptions:
+There are three exceptions:
 
-- a region its owner owns can always take the name; and
+- a region its owner owns can always take the name;
+- an object whose owner is confirmed can take it from one registered where the
+  owner was not, so that a stranger's region cannot sit on a name; and
 - a name can be taken once the region holding it has been offline for a day, or
   has been removed from the grid.
 
@@ -305,9 +313,9 @@ scheduler's budget and the receiver's queue, as with `llMessageLinked`.
    restart, crossing, and a second copy rezzed from inventory.
 2. **Suspended calls.** Restoring a script caught in the middle of one.
 3. **Grid scope.** The visits and names tables, both routes and signed delivery.
-   Proven by tests that a region cannot register for someone who has never been
-   there, take a name in use elsewhere, move a name it does not hold, or forge or
-   replay a delivery; then by a message between two live regions.
+   Proven by tests that an owner is confirmed only where this ADR says, and that
+   a region cannot take a name in use elsewhere, move a name it does not hold,
+   or forge or replay a delivery; then by a message between two live regions.
 4. **Nearby scope.** The same routes, resolved over the neighbors.
 
 Until then, the wider scopes answer `HW_ERR_UNREACHABLE`.
@@ -331,8 +339,11 @@ region, script and owner.
 **Answer sends by event.** This avoids suspending the script, but makes the
 ordinary case — send, check, go on — into two handlers and a request key.
 
-**Take any region's word.** The person harmed is the creator whose name was
-taken, by a region they have never heard of.
+**Refuse grid names where the owner is not confirmed.** An earlier draft did. It
+would have stopped a train registering in any region its owner had not visited.
+
+**Pass on the owner any region names.** Simpler, but a script that checks the
+owner, as most will, would be fooled by any region at all.
 
 **Confirm only region owners, and people they list who accept.** An earlier
 draft did. It is stricter, but most people own no region, so grid scope would
