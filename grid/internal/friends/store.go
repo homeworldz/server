@@ -48,7 +48,8 @@ type Store interface {
 	Accept(ctx context.Context, userID, fromUserID string) error
 	Decline(ctx context.Context, userID, fromUserID string) error
 	Remove(ctx context.Context, userID, friendID string) error
-	SetRights(ctx context.Context, userID, friendID string, rights int) error
+	// SetRights answers with what the rights were before.
+	SetRights(ctx context.Context, userID, friendID string, rights int) (int, error)
 }
 
 type PostgresStore struct{ db *sql.DB }
@@ -165,10 +166,20 @@ func (s *PostgresStore) Remove(ctx context.Context, userID, friendID string) err
 	return changed(result, err, "remove friendship", ErrNotFriends)
 }
 
-func (s *PostgresStore) SetRights(ctx context.Context, userID, friendID string, rights int) error {
-	result, err := s.db.ExecContext(ctx,
-		"UPDATE friendships SET rights_given = $3 WHERE user_id = $1 AND friend_id = $2", userID, friendID, rights)
-	return changed(result, err, "set friend rights", ErrNotFriends)
+func (s *PostgresStore) SetRights(ctx context.Context, userID, friendID string, rights int) (int, error) {
+	var before int
+	err := s.db.QueryRowContext(ctx, `
+        UPDATE friendships SET rights_given = $3
+        FROM (SELECT rights_given AS before FROM friendships
+              WHERE user_id = $1 AND friend_id = $2 FOR UPDATE) old
+        WHERE user_id = $1 AND friend_id = $2 RETURNING old.before`, userID, friendID, rights).Scan(&before)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, ErrNotFriends
+	}
+	if err != nil {
+		return 0, fmt.Errorf("set friend rights: %w", err)
+	}
+	return before, nil
 }
 
 // changed turns a statement that touched no row into the error that means.

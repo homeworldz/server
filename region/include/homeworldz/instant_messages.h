@@ -4,6 +4,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <unordered_set>
 #include <vector>
 
 #include "homeworldz/grid_client.h"
@@ -40,6 +41,8 @@ struct MessageOutcome {
     bool stored{};
     bool online{};
     bool already_friends{};
+    // They do not let the sender see when they are online.
+    bool status_hidden{};
 };
 // nullopt when the grid refused the message.
 std::optional<MessageOutcome> send_personal_message(grid::Transport& grid, const PersonalMessage& message);
@@ -73,6 +76,10 @@ std::optional<FriendNotice> parse_friend_notice(std::string_view body);
 // the grid did it.
 bool change_friendship(grid::Transport& grid, std::string_view user_id, std::string_view friend_id,
                        std::string_view action, std::string_view name = {}, int rights = 0);
+
+// The friends of a user who do not let them see when they are online. nullopt
+// when the grid did not answer as it should.
+std::optional<std::unordered_set<std::string>> friends_hiding(grid::Transport& grid, std::string_view user_id);
 
 // The conversation two people share, as a viewer names it.
 viewer::Uuid conversation_id(const viewer::Uuid& one, const viewer::Uuid& other);

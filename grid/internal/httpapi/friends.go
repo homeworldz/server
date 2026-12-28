@@ -51,10 +51,21 @@ type friendRightsResult struct {
 	Rights int `json:"rights"`
 }
 
+// hidingFriends is who of a user's friends does not let them see when they
+// are online.
+type hidingFriends struct {
+	Friends []onlineFriend `json:"friends"`
+}
+
 // friendsByUser serves POST /api/v1/friends/{userId}/{friendId}/{action},
-// where the action is accept, decline, remove or rights.
+// where the action is accept, decline, remove or rights, and
+// GET /api/v1/friends/{userId}/hiding.
 func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/friends/"), "/")
+	if len(parts) == 2 && validUUID(parts[0]) && parts[1] == "hiding" {
+		a.friendsHiding(w, r, parts[0])
+		return
+	}
 	if len(parts) != 3 || !validUUID(parts[0]) || !validUUID(parts[1]) {
 		a.notFound(w, r)
 		return
@@ -74,6 +85,7 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var err error
+	var before int
 	// Only seeing when a friend is online means anything here yet; another
 	// right is not recorded as granted when it would do nothing.
 	rights := request.Rights & friends.RightSeeOnline
@@ -85,7 +97,7 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	case "remove":
 		err = a.friends.Remove(r.Context(), userID, friendID)
 	case "rights":
-		err = a.friends.SetRights(r.Context(), userID, friendID, rights)
+		before, err = a.friends.SetRights(r.Context(), userID, friendID, rights)
 	default:
 		a.notFound(w, r)
 		return
@@ -123,6 +135,12 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 			a.sendFriendNotice(ctx, friendNotice{ToUserID: friendID, FriendID: userID, Kind: friendRemoved})
 		})
 	case "rights":
+		writeJSON(w, http.StatusOK, friendRightsResult{Rights: rights})
+		if before == rights {
+			// Nothing to tell: being told again that a friend is online
+			// is shown as if they had just arrived.
+			return
+		}
 		a.afterwards(r.Context(), func(ctx context.Context) {
 			a.sendFriendNotice(ctx, friendNotice{ToUserID: friendID, FriendID: userID, Kind: friendRights, Rights: rights})
 			seen := friendOffline
@@ -131,10 +149,57 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 			}
 			a.sendFriendNotice(ctx, friendNotice{ToUserID: friendID, FriendID: userID, Kind: seen})
 		})
-		writeJSON(w, http.StatusOK, friendRightsResult{Rights: rights})
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *API) friendsHiding(w http.ResponseWriter, r *http.Request, userID string) {
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", http.MethodGet)
+		writeJSON(w, http.StatusMethodNotAllowed, Error{Code: "method_not_allowed", Message: "only GET is supported"})
+		return
+	}
+	if a.friends == nil {
+		writeJSON(w, http.StatusServiceUnavailable, Error{Code: "friends_unavailable", Message: "friends storage is unavailable"})
+		return
+	}
+	list, err := a.friends.List(r.Context(), userID)
+	if err != nil {
+		if a.logger != nil {
+			a.logger.Error("list hiding friends", "error", err)
+		}
+		writeJSON(w, http.StatusInternalServerError, Error{Code: "friends_store_error", Message: "friends could not be read"})
+		return
+	}
+	result := hidingFriends{Friends: make([]onlineFriend, 0)}
+	for _, friend := range list {
+		if friend.RightsHeld&friends.RightSeeOnline == 0 {
+			result.Friends = append(result.Friends, onlineFriend{UserID: friend.UserID})
+		}
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+// hidesFrom says whether a user is a friend of another and does not let them
+// see when they are online. When that cannot be read they are taken to.
+func (a *API) hidesFrom(ctx context.Context, userID, fromUserID string) bool {
+	if a.friends == nil {
+		return false
+	}
+	list, err := a.friends.List(ctx, fromUserID)
+	if err != nil {
+		if a.logger != nil {
+			a.logger.Error("read whether a friend hides", "error", err)
+		}
+		return true
+	}
+	for _, friend := range list {
+		if strings.EqualFold(friend.UserID, userID) {
+			return friend.RightsHeld&friends.RightSeeOnline == 0
+		}
+	}
+	return false
 }
 
 // afterwards runs what follows from a request already answered.

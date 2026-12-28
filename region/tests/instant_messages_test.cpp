@@ -42,7 +42,7 @@ int main() {
 
     Canned waiting(200, R"({"delivered":false,"stored":true,"online":false})");
     const auto outcome = send_personal_message(waiting, message);
-    if (!outcome || outcome->delivered || !outcome->stored || outcome->online ||
+    if (!outcome || outcome->delivered || !outcome->stored || outcome->online || outcome->status_hidden ||
         waiting.asked != "POST /api/v1/instant-messages" || waiting.sent != encode_personal_message(message))
         return 4;
     Canned refused(400, R"({"delivered":true})");
@@ -90,6 +90,18 @@ int main() {
         done.sent != R"({"name":"Spicy Chicken","rights":0})" ||
         change_friendship(friends, to, from, "remove"))
         return 14;
+
+    // Who hides, and a message to one of them.
+    Canned hidden(200, R"({"delivered":false,"stored":true,"online":false,"statusHidden":true})");
+    const auto quiet = send_personal_message(hidden, message);
+    if (!quiet || !quiet->status_hidden || quiet->online) return 15;
+    Canned hiding(200, R"({"friends":[{"userId":")" + from + R"("}]})");
+    const auto who = friends_hiding(hiding, to);
+    if (!who || *who != std::unordered_set<std::string>{from} ||
+        hiding.asked != "GET /api/v1/friends/" + to + "/hiding" || friends_hiding(refused, to))
+        return 16;
+    Canned nobody(200, R"({"friends":[]})");
+    if (const auto open = friends_hiding(nobody, to); !open || !open->empty()) return 17;
 
     // Both ends of a conversation call it by the same name.
     const auto one = *homeworldz::viewer::parse_uuid(from), two = *homeworldz::viewer::parse_uuid(to);

@@ -79,7 +79,9 @@ func TestPostgresFriendshipLifecycle(t *testing.T) {
 	if err := store.Offer(ctx, a, b, "again"); !errors.Is(err, ErrAlreadyFriends) {
 		t.Fatalf("offering to a friend = %v", err)
 	}
-	must(store.SetRights(ctx, a, b, 0))
+	if before, err := store.SetRights(ctx, a, b, 0); err != nil || before != 1 {
+		t.Fatalf("rights before = %d, %v", before, err)
+	}
 	mine, err := store.List(ctx, a)
 	must(err)
 	theirs, err := store.List(ctx, b)
@@ -91,7 +93,7 @@ func TestPostgresFriendshipLifecycle(t *testing.T) {
 	if mine, err = store.List(ctx, a); err != nil || len(mine) != 0 {
 		t.Fatalf("list after removal = %+v, %v", mine, err)
 	}
-	if err := store.SetRights(ctx, a, b, 1); !errors.Is(err, ErrNotFriends) {
+	if _, err := store.SetRights(ctx, a, b, 1); !errors.Is(err, ErrNotFriends) {
 		t.Fatalf("rights without a friendship = %v", err)
 	}
 }

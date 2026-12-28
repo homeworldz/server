@@ -84,12 +84,13 @@ func (s *memoryFriendStore) Remove(_ context.Context, user, friend string) error
 	return nil
 }
 
-func (s *memoryFriendStore) SetRights(_ context.Context, user, friend string, rights int) error {
+func (s *memoryFriendStore) SetRights(_ context.Context, user, friend string, rights int) (int, error) {
 	if _, ok := s.rights[[2]string{user, friend}]; !ok {
-		return friends.ErrNotFriends
+		return 0, friends.ErrNotFriends
 	}
+	before := s.rights[[2]string{user, friend}]
 	s.rights[[2]string{user, friend}] = rights
-	return nil
+	return before, nil
 }
 
 // A region that takes everything and says what it was given.
@@ -222,12 +223,45 @@ func TestFriendshipIsOfferedAcceptedSeenAndEnded(t *testing.T) {
 	// Jim hides from her: she sees him go, and is not told when he returns.
 	act(jim.ID, spicy.ID, "rights", `{"rights":0}`, http.StatusOK)
 	hears("rights "+jim.ID+">"+spicy.ID, "offline "+jim.ID+">"+spicy.ID)
+	hiding := func(user string) []onlineFriend {
+		t.Helper()
+		return requestRegion[hidingFriends](t, handler, http.MethodGet, "/api/v1/friends/"+user+"/hiding", "",
+			http.StatusOK).Friends
+	}
+	if got := hiding(spicy.ID); len(got) != 1 || got[0].UserID != jim.ID {
+		t.Fatalf("hiding from her = %+v", got)
+	}
+	if got := hiding(jim.ID); len(got) != 0 {
+		t.Fatalf("hiding from him = %+v", got)
+	}
 	leave(jim.ID)
+	message := func(from, to string) instantMessageResult {
+		t.Helper()
+		return requestRegion[instantMessageResult](t, handler, http.MethodPost, "/api/v1/instant-messages",
+			`{"fromUserId":"`+from+`","fromName":"A Friend","toUserId":"`+to+`","dialog":0,"message":"there?"}`, http.StatusOK)
+	}
+	if got := message(spicy.ID, jim.ID); !got.Stored || !got.StatusHidden {
+		t.Fatalf("message to a hidden friend = %+v", got)
+	}
 	arrive(jim.ID)
 	hears()
 	if got := retrieve(spicy.ID, "?login=1"); len(got.OnlineFriends) != 0 {
 		t.Fatalf("a hidden friend was listed: %+v", got)
 	}
+	// Another right than being seen changes nothing, and nobody is told.
+	act(jim.ID, spicy.ID, "rights", `{"rights":2}`, http.StatusOK)
+	hears()
+	act(jim.ID, spicy.ID, "rights", `{"rights":1}`, http.StatusOK)
+	hears("rights "+jim.ID+">"+spicy.ID, "online "+jim.ID+">"+spicy.ID)
+	act(jim.ID, spicy.ID, "rights", `{"rights":5}`, http.StatusOK)
+	hears()
+	leave(jim.ID)
+	hears("offline " + jim.ID + ">" + spicy.ID)
+	if got := message(spicy.ID, jim.ID); !got.Stored || got.StatusHidden {
+		t.Fatalf("message to a friend who is away = %+v", got)
+	}
+	arrive(jim.ID)
+	hears("online " + jim.ID + ">" + spicy.ID)
 
 	act(spicy.ID, jim.ID, "remove", `{}`, http.StatusNoContent)
 	hears("removed " + spicy.ID + ">" + jim.ID)

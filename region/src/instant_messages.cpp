@@ -73,7 +73,7 @@ std::optional<MessageOutcome> send_personal_message(grid::Transport& grid, const
     const auto said = [&](std::string_view name) {
         return response.body.find("\"" + std::string(name) + "\":true") != std::string::npos;
     };
-    return MessageOutcome{said("delivered"), said("stored"), said("online")};
+    return MessageOutcome{said("delivered"), said("stored"), said("online"), false, said("statusHidden")};
 }
 
 std::optional<Kept> retrieve_kept_messages(grid::Transport& grid, std::string_view user_id, bool login) {
@@ -112,6 +112,15 @@ bool change_friendship(grid::Transport& grid, std::string_view user_id, std::str
                                   "{\"name\":" + api::json_string(name) + ",\"rights\":" +
                                       std::to_string(rights) + "}").status_code;
     return status == 200 || status == 204;
+}
+
+std::optional<std::unordered_set<std::string>> friends_hiding(grid::Transport& grid, std::string_view user_id) {
+    const auto response = grid.send("GET", "/api/v1/friends/" + std::string(user_id) + "/hiding", {});
+    if (response.status_code != 200) return std::nullopt;
+    std::unordered_set<std::string> hiding;
+    for (const auto object : objects_of(response.body, "friends"))
+        hiding.insert(session::json_field(object, "userId"));
+    return hiding;
 }
 
 viewer::Uuid conversation_id(const viewer::Uuid& one, const viewer::Uuid& other) {

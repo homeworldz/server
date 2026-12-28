@@ -52,6 +52,9 @@ type instantMessageResult struct {
 	// The recipient is in the world, whether or not they could be reached
 	// just now: a stored message then follows within the minute.
 	Online bool `json:"online"`
+	// The recipient does not let the sender see when they are online, so the
+	// sender is not to be told that they are not.
+	StatusHidden bool `json:"statusHidden"`
 }
 
 type storedInstantMessage struct {
@@ -136,6 +139,9 @@ func (a *API) instantMessagesRoot(w http.ResponseWriter, r *http.Request) {
 
 	var result instantMessageResult
 	result.Delivered, result.Online = a.forwardInstantMessage(r.Context(), request)
+	if !passing && !offer {
+		result.StatusHidden = a.hidesFrom(r.Context(), request.ToUserID, request.FromUserID)
+	}
 	if offer {
 		result.Stored = true
 		if result.Delivered {

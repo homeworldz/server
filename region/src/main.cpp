@@ -6138,6 +6138,11 @@ int main(int argc, char* argv[]) {
     // itself out of its prim, or its whole object out of the world. Done when
     // the tick's scripts have all had their turn.
     std::vector<std::function<void()>> script_after_tick;
+    // Asks the grid which friends of a user do not let them see when they are
+    // online, and acts on the answer on this thread. No answer is nullopt,
+    // and is to be taken as everyone hiding.
+    using HidingFriends = std::optional<std::unordered_set<std::string>>;
+    std::function<void(const std::string&, std::function<void(const HidingFriends&)>)> ask_who_hides;
     // A script's look about itself (llSensor, llSensorRepeat): what it looks
     // for, how far and how wide, and for a repeating one how often and when
     // next. Repeating ones are kept by script; none outlives a restart.
@@ -7857,6 +7862,19 @@ int main(int argc, char* argv[]) {
                     }
                     return std::nullopt;
                 };
+                if (data == 1 && body && prim->owner_id != args[0].str) {
+                    // Someone may hide from the script's owner that they are
+                    // online, which only the grid can say.
+                    const auto query = homeworldz::viewer::random_uuid();
+                    ask_who_hides(prim->owner_id, [&falcon, object_id = caller.object_id,
+                                                   item_id = caller.inventory_item_id, query,
+                                                   who = args[0].str](const HidingFriends& hiding) {
+                        const bool seen = hiding && !hiding->contains(who);
+                        falcon.dispatch_to_script(object_id, item_id, "dataserver",
+                            {Value::make_key(query), Value::make_string(seen ? "1" : "0")});
+                    });
+                    return Value::make_key(query);
+                }
                 if (data == 1) answer = body ? "1" : "0";
                 else if (data == 2) {
                     answer = full_name();
@@ -9646,6 +9664,32 @@ int main(int argc, char* argv[]) {
         std::vector<std::pair<std::string, std::vector<std::byte>>> packets;
     };
     const auto told_packets = std::make_shared<ToldPackets>();
+    // What the grid has said of who hides, and who here is waiting to hear it:
+    // one question for each user at a time, however many ask it.
+    struct HidingAnswers {
+        std::mutex mutex;
+        std::vector<std::pair<std::string, HidingFriends>> answers;
+        void add(const std::string& user_id, HidingFriends hiding) {
+            std::lock_guard<std::mutex> guard(mutex);
+            answers.emplace_back(user_id, std::move(hiding));
+        }
+    };
+    const auto hiding_answers = std::make_shared<HidingAnswers>();
+    std::unordered_map<std::string, std::vector<std::function<void(const HidingFriends&)>>> awaiting_hiding;
+    ask_who_hides = [&, hiding_answers](const std::string& user_id,
+                                        std::function<void(const HidingFriends&)> then) {
+        auto& waiting = awaiting_hiding[user_id];
+        waiting.push_back(std::move(then));
+        if (waiting.size() > 1) return;
+        message_calls.send(message_grid_url, user_id, "friends hiding",
+            [hiding_answers, user_id](homeworldz::grid::Transport& transport) {
+                auto hiding = homeworldz::region::friends_hiding(transport, user_id);
+                if (!hiding) return false;
+                hiding_answers->add(user_id, std::move(hiding));
+                return true;
+            },
+            [hiding_answers, user_id] { hiding_answers->add(user_id, std::nullopt); });
+    };
     const auto packet_to_user = [&](const std::string& user_id, const std::vector<std::byte>& payload) {
         bool sent = false;
         for (const auto& [recipient_endpoint, recipient] : avatars) {
@@ -9740,6 +9784,14 @@ int main(int argc, char* argv[]) {
             });
     };
     const auto tell_messages = [&] {
+        std::vector<std::pair<std::string, HidingFriends>> hiding;
+        {
+            std::lock_guard<std::mutex> guard(hiding_answers->mutex);
+            hiding.swap(hiding_answers->answers);
+        }
+        for (const auto& [user_id, answer] : hiding)
+            if (const auto waiting = awaiting_hiding.extract(user_id))
+                for (const auto& then : waiting.mapped()) then(answer);
         std::vector<std::pair<std::string, std::vector<std::byte>>> packets;
         {
             std::lock_guard<std::mutex> guard(told_packets->mutex);
@@ -15091,11 +15143,30 @@ int main(int argc, char* argv[]) {
                                     owner.online = online.count(owner_id) != 0;
                                     owners.push_back(owner);
                                 }
-                                auto response =
-                                    homeworldz::viewer::encode_parcel_object_owners_reply(owners);
-                                if (const auto outgoing = circuits.send(
-                                        endpoint, std::move(response), true, now, true))
-                                    static_cast<void>(send_udp(viewer_server, endpoint, *outgoing));
+                                const auto reply = [&circuits, &viewer_server, endpoint](
+                                    const std::vector<homeworldz::viewer::ParcelObjectOwner>& listed) {
+                                    if (const auto outgoing = circuits.send(
+                                            endpoint, homeworldz::viewer::encode_parcel_object_owners_reply(listed),
+                                            true, std::chrono::steady_clock::now(), true))
+                                        static_cast<void>(send_udp(viewer_server, endpoint, *outgoing));
+                                };
+                                const auto asker = homeworldz::viewer::format_uuid(identity->agent_id);
+                                const bool others_online = std::ranges::any_of(owners, [&](const auto& owner) {
+                                    return owner.online && owner.owner_id != identity->agent_id;
+                                });
+                                // An owner may hide from the asker that they
+                                // are online, which only the grid can say.
+                                if (!others_online) reply(owners);
+                                else ask_who_hides(asker, [reply, owners, self = identity->agent_id](
+                                                              const HidingFriends& hiding) {
+                                    auto listed = owners;
+                                    for (auto& owner : listed)
+                                        if (owner.owner_id != self &&
+                                            (!hiding || hiding->contains(
+                                                homeworldz::viewer::format_uuid(owner.owner_id))))
+                                            owner.online = false;
+                                    reply(listed);
+                                });
                             }
                         }
                         if (const auto select =
@@ -19207,7 +19278,8 @@ int main(int argc, char* argv[]) {
                                                 tell_sender("You are already friends.");
                                             else if (!outcome->delivered && !outcome->stored)
                                                 tell_sender("The message could not be sent.");
-                                            else if (!outcome->delivered && !outcome->online)
+                                            else if (!outcome->delivered && !outcome->online &&
+                                                     !outcome->status_hidden)
                                                 tell_sender("User not online - message will be stored and "
                                                             "delivered later.");
                                             return true;
