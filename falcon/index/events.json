@@ -366,7 +366,7 @@
    "script_communication",
    "web"
   ],
-  "falcon": false
+  "falcon": true
  },
  {
   "name": "http_response",

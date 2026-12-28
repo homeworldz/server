@@ -38,7 +38,7 @@ const std::unordered_set<std::string> setting_names{
     "region.release_notes_url", "region.child_agents", "region.server_side_baking",
     "region.close_departed_circuits", "region.script_http_allow",
     "region.script_http_reject_local", "region.script_http_https_only",
-    "region.script_http_require_post_quantum", "grid.url",
+    "region.script_http_require_post_quantum", "region.script_url_limit", "grid.url",
     "grid.public_url", "grid.service_token"};
 
 } // namespace

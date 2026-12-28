@@ -33,7 +33,7 @@ client.
 | 3. Interactive Physical World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 3 progress: 50%">50%</progress> | 50% |
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
 | 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="6" aria-label="Phase 5 progress: 6%">6%</progress> | 6% |
-| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="52" aria-label="Phase 6 progress: 52%">52%</progress> | 52% |
+| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="54" aria-label="Phase 6 progress: 54%">54%</progress> | 54% |
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
 | 9. Modernized Communications Transport | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="70" aria-label="Phase 9 progress: 70%">70%</progress> | 70% |
@@ -294,6 +294,7 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Fetch web pages from scripts with `llHTTPRequest` under a per-region allow list.
 - [x] Ask avatars for script permissions by dialog, and link and unlink objects from scripts.
 - [x] Sign and verify with RSA keys from scripts.
+- [x] Receive web requests in scripts with `llRequestURL` and answer them with `llHTTPResponse`.
 - [ ] Implement the remaining LSL events.
 - [ ] Implement the LSL host functions.
 - [ ] Preserve Second Life event ordering and delays where they are observable.

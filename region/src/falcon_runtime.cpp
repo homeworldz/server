@@ -311,6 +311,9 @@ struct FalconRuntime::Impl {
                 if (name == "llSleep" && args.size() == 1)
                     return HostResult::sleep(std::nullopt, seconds_of(args[0]));
                 if (name == "llResetScript") {
+                    // The region is told, so it can let go of what it held
+                    // for the script as it was.
+                    if (region_call) static_cast<void>(region_call(host_identity, name, args));
                     runtime.set_timer(*this, 0.0);
                     pending.clear();
                     timer_pending = false;

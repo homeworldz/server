@@ -17,7 +17,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | of which bot* | 54 |
 | Constants | 1253 |
 | Events | 44 |
-| Functions Falcon runs today | 407 |
+| Functions Falcon runs today | 414 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -170,14 +170,14 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `list llGetExperienceList(key agentid)` | experience | none |  |
 | `vector llGetForce()` | motion | 2545 |  |
 | `integer llGetFreeMemory()` | script | 8045 | yes |
-| `integer llGetFreeURLs()` | net | 8069 |  |
+| `integer llGetFreeURLs()` | net | 8069 | yes |
 | `integer llGetGameControlMode(key id)` | avatar | none |  |
 | `list llGetGameControlModeAxes(key id)` | avatar | none |  |
 | `integer llGetGameControlModeButtons(key id)` | avatar | none |  |
 | `vector llGetGeometricCenter()` | motion | 10792 | yes |
 | `float llGetGMTclock()` | script | 12350 | yes |
 | `float llGetHealth(key id)` | combat | none |  |
-| `string llGetHTTPHeader(key request_id, string header)` | net | 12355 |  |
+| `string llGetHTTPHeader(key request_id, string header)` | net | 12355 | yes |
 | `string llGetInventoryAcquireTime(string item)` | inventory | none | yes |
 | `key llGetInventoryCreator(string item)` | inventory | 12714 | yes |
 | `string llGetInventoryDesc(string item)` | inventory | none | yes |
@@ -292,7 +292,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer llHash(string val)` | lang | none | yes |
 | `string llHMAC(string private_key, string msg, string algorithm)` | lang | none | yes |
 | `key llHTTPRequest(string url, list parameters, string body)` | net | 13747 | yes |
-| `void llHTTPResponse(key request_id, integer status, string body)` | net | 13918 |  |
+| `void llHTTPResponse(key request_id, integer status, string body)` | net | 13918 | yes |
 | `string llInsertString(string dst, integer index, string src)` | lang | 2934 | yes |
 | `void llInstantMessage(key agent, string msg)` | chat | 3926 | yes |
 | `string llIntegerToBase64(integer number)` | lang | 12230 | yes |
@@ -398,7 +398,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llRegionSayTo(key target, integer channel, string msg)` | chat | 1087 | yes |
 | `void llReleaseCamera(key avatar)` | avatar | 3870 (stub) |  |
 | `void llReleaseControls()` | avatar | 3756 |  |
-| `void llReleaseURL(string url)` | net | 3761 |  |
+| `void llReleaseURL(string url)` | net | 3761 | yes |
 | `void llRemoteDataReply(key channel, key message_id, string sdata, integer idata)` | net | 9027 |  |
 | `void llRemoteDataSetRegion()` | net | 10584 (stub) |  |
 | `void llRemoteLoadScript(key target, string script, integer running, integer start_param)` | inventory | 8886 |  |
@@ -415,9 +415,9 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llRequestExperiencePermissions(key agent, string name)` | experience | none |  |
 | `key llRequestInventoryData(string item)` | inventory | 5654 |  |
 | `void llRequestPermissions(key agent, integer permissions)` | avatar | 4499 | yes |
-| `key llRequestSecureURL()` | net | 12734 |  |
+| `key llRequestSecureURL()` | net | 12734 | yes |
 | `key llRequestSimulatorData(string region, integer data)` | land | 12742 |  |
-| `key llRequestURL()` | net | 12812 |  |
+| `key llRequestURL()` | net | 12812 | yes |
 | `key llRequestUserKey(string username)` | avatar | none | yes |
 | `key llRequestUsername(key id)` | avatar | 14853 | yes |
 | `void llResetAnimationOverride(string anim_state)` | avatar | 18537 |  |
@@ -464,7 +464,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void llSetCameraParams(list rules)` | avatar | 13582 |  |
 | `void llSetClickAction(integer action)` | prim | 1725 | yes |
 | `void llSetColor(vector color, integer face)` | prim | 1733 | yes |
-| `void llSetContentType(key request_id, integer content_type)` | net | 13861 |  |
+| `void llSetContentType(key request_id, integer content_type)` | net | 13861 | yes |
 | `void llSetDamage(float damage)` | combat | 5742 (stub) |  |
 | `integer llSetEnvironment(vector position, list params)` | environment | none |  |
 | `integer llSetExperienceKey(key experienceid)` | experience | none |  |
@@ -735,7 +735,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `experience_permissions_denied(key agent_id, integer reason)` |  |
 | `final_damage(integer num_detected)` |  |
 | `game_control(key id, integer button_levels, list axes)` |  |
-| `http_request(key request_id, string method, string body)` |  |
+| `http_request(key request_id, string method, string body)` | yes |
 | `http_response(key request_id, integer status, list metadata, string body)` |  |
 | `land_collision(vector pos)` | yes |
 | `land_collision_end(vector pos)` | yes |

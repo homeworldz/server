@@ -3516,7 +3516,7 @@
   "phlox_syscall": 341,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetFreeURLs"
  },
  {
@@ -3707,7 +3707,7 @@
   "phlox_syscall": 346,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetHTTPHeader"
  },
  {
@@ -6803,7 +6803,7 @@
   "phlox_syscall": 345,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.HTTPResponse"
  },
  {
@@ -10336,7 +10336,7 @@
   "phlox_syscall": 344,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ReleaseURL"
  },
  {
@@ -10889,7 +10889,7 @@
   "phlox_syscall": 343,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RequestSecureURL"
  },
  {
@@ -10941,7 +10941,7 @@
   "phlox_syscall": 342,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RequestURL"
  },
  {
@@ -12394,7 +12394,7 @@
   "phlox_syscall": 411,
   "area": "net",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetContentType"
  },
  {

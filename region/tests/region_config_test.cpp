@@ -73,8 +73,8 @@ child_agents = off
     // as empty, which is not the same as one left unset.
     const auto egress = homeworldz::config::parse_region_ini(
         "[region]\nscript_http_allow =\nscript_http_reject_local = true\nscript_http_https_only = true\n"
-        "script_http_require_post_quantum = true\n");
-    if (egress.size() != 4 || egress.at("region.script_http_require_post_quantum") != "true" || !egress.at("region.script_http_allow").empty() ||
+        "script_http_require_post_quantum = true\nscript_url_limit = 0\n");
+    if (egress.size() != 5 || egress.at("region.script_url_limit") != "0" || egress.at("region.script_http_require_post_quantum") != "true" || !egress.at("region.script_http_allow").empty() ||
         egress.at("region.script_http_reject_local") != "true" ||
         egress.at("region.script_http_https_only") != "true")
         return 1;

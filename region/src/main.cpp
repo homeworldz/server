@@ -45,6 +45,7 @@
 #include "homeworldz/script/library.h"
 #include "homeworldz/linkset_data.h"
 #include "homeworldz/script_collisions.h"
+#include "homeworldz/script_urls.h"
 #include "homeworldz/script_crypto.h"
 #include "homeworldz/script_http.h"
 #include "homeworldz/script_prim.h"
@@ -409,6 +410,18 @@ std::vector<std::byte> task_inventory_file(const homeworldz::scene::Entity& enti
     return std::vector<std::byte>(reinterpret_cast<const std::byte*>(text.data()),
                                   reinterpret_cast<const std::byte*>(text.data() + text.size()));
 }
+
+// A request that came in at a script's URL and waits for the script to
+// answer it with llHTTPResponse.
+struct PendingScriptRequest {
+    socket_handle client{invalid_socket};
+    std::string request;
+    std::string id;
+    std::string url_id;
+    std::map<std::string, std::string> headers;
+    std::string content_type;
+    std::chrono::steady_clock::time_point deadline{};
+};
 
 struct PendingEventResponse {
     socket_handle client{invalid_socket};
@@ -3720,6 +3733,37 @@ int main(int argc, char* argv[]) {
         temporary_expirations;
     std::unordered_map<std::string, std::deque<std::string>> queued_viewer_events;
     std::vector<PendingEventResponse> pending_event_responses;
+    // The URLs scripts have been given (llRequestURL) and the requests at
+    // them still waiting on a script. The region gives out no more than its
+    // limit, and none at all when that is 0.
+    std::size_t script_url_limit = 500;
+    try {
+        script_url_limit = static_cast<std::size_t>(
+            std::stoul(configured_value("region.script_url_limit", "500")));
+    } catch (const std::exception&) {
+        std::cerr << "{\"level\":\"error\",\"message\":\"region.script_url_limit is not a number; "
+                     "using 500\"}" << std::endl;
+    }
+    homeworldz::region::ScriptUrls script_urls(script_url_limit);
+    std::vector<PendingScriptRequest> pending_script_requests;
+    // Whoever waits at a URL that is no longer anyone's is told so.
+    const auto drop_script_url_callers = [&](std::string_view url_id) {
+        std::erase_if(pending_script_requests, [&](const PendingScriptRequest& pending) {
+            if (pending.url_id != url_id) return false;
+            const auto response = homeworldz::http::response_for_content(
+                pending.request, 404, "text/plain; charset=utf-8",
+                "No script is listening at this address.");
+            static_cast<void>(send_all(pending.client, response.content));
+            finish_http_response(pending.client);
+            close_socket(pending.client);
+            return true;
+        });
+    };
+    // A script that starts over holds no URLs, as it knows of none.
+    const auto release_script_urls = [&](std::string_view object_id, std::string_view item_id) {
+        for (const auto& url_id : script_urls.release_script(object_id, item_id))
+            drop_script_url_callers(url_id);
+    };
     // The facet a session's avatar arrived on (login or teleport arrival),
     // which is the facet its unsuffixed event poll belongs to (ADR 0036).
     std::unordered_map<std::string, int> session_arrival_facets;
@@ -6385,6 +6429,12 @@ int main(int argc, char* argv[]) {
         if (!prim) return std::nullopt;
         const auto root_id = root_of(prim_id);
         const auto script_key = caller.object_id + '|' + caller.inventory_item_id;
+        // The runtime starts the script over itself and tells the region so
+        // that what the region held for it can go.
+        if (name == "llResetScript") {
+            release_script_urls(caller.object_id, caller.inventory_item_id);
+            return std::nullopt;
+        }
         // InWorldz's link forms of the inventory functions: the same question,
         // put to another prim of the object by its link number.
         {
@@ -7814,8 +7864,10 @@ int main(int argc, char* argv[]) {
             const bool run = !reset && args[1].integer != 0;
             // A script stopping itself stops when this event of it is over.
             script_after_tick.push_back([&, object_id, item_id, reset, run] {
-                if (reset) static_cast<void>(falcon.reset(object_id, item_id));
-                else static_cast<void>(falcon.set_enabled(object_id, item_id, run));
+                if (reset) {
+                    static_cast<void>(falcon.reset(object_id, item_id));
+                    release_script_urls(object_id, item_id);
+                } else static_cast<void>(falcon.set_enabled(object_id, item_id, run));
             });
             return std::nullopt;
         }
@@ -8619,6 +8671,71 @@ int main(int argc, char* argv[]) {
         // settings let scripts reach, and answered by http_response. An
         // object may make 25 requests in 20 seconds; past that it is given
         // the null key and nothing is sent.
+        // HTTP in. A script asks for an address and is told it, or told no,
+        // by http_request; requests at the address arrive the same way and
+        // wait for llHTTPResponse. A secure address is one only where the
+        // region itself is reached by https.
+        if ((name == "llRequestURL" || name == "llRequestSecureURL") && args.empty()) {
+            const auto query = homeworldz::viewer::random_uuid();
+            const auto id = homeworldz::viewer::random_uuid();
+            const bool secure = region_public_endpoint.starts_with("https://");
+            std::string told = "URL_REQUEST_GRANTED";
+            std::string what = region_public_endpoint + std::string(homeworldz::region::script_url_prefix) + id;
+            if (name == "llRequestSecureURL" && !secure) {
+                told = "URL_REQUEST_DENIED";
+                what = "This region is not reached by https.";
+            } else if (!script_urls.grant(id, caller.object_id, caller.inventory_item_id)) {
+                told = "URL_REQUEST_DENIED";
+                what = "This region has no URLs free.";
+            }
+            falcon.dispatch_to_script(caller.object_id, caller.inventory_item_id, "http_request",
+                {Value::make_key(query), Value::make_string(std::move(told)), Value::make_string(std::move(what))});
+            return Value::make_key(query);
+        }
+        if (name == "llReleaseURL" && args.size() == 1) {
+            const auto id = homeworldz::region::script_url_id(args[0].str);
+            if (script_urls.release(id, caller.object_id, caller.inventory_item_id))
+                drop_script_url_callers(id);
+            return std::nullopt;
+        }
+        if (name == "llGetFreeURLs") return Value::make_integer(static_cast<std::int32_t>(script_urls.free()));
+        // The three that speak of one waiting request, which only the script
+        // it was handed to may do.
+        const auto waiting_request = [&](const std::string& id) {
+            return std::find_if(pending_script_requests.begin(), pending_script_requests.end(),
+                [&](const PendingScriptRequest& pending) {
+                    if (pending.id != id) return false;
+                    const auto* owner = script_urls.find(pending.url_id);
+                    return owner && owner->object_id == caller.object_id &&
+                           owner->item_id == caller.inventory_item_id;
+                });
+        };
+        if (name == "llGetHTTPHeader" && args.size() == 2) {
+            const auto pending = waiting_request(args[0].str);
+            if (pending == pending_script_requests.end()) return Value::make_string({});
+            std::string wanted;
+            for (const char character : args[1].str)
+                wanted += static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+            const auto header = pending->headers.find(wanted);
+            return Value::make_string(header == pending->headers.end() ? std::string{} : header->second);
+        }
+        if (name == "llSetContentType" && args.size() == 2) {
+            const auto pending = waiting_request(args[0].str);
+            if (pending != pending_script_requests.end())
+                pending->content_type = homeworldz::region::script_content_type(args[1].integer);
+            return std::nullopt;
+        }
+        if (name == "llHTTPResponse" && args.size() == 3) {
+            const auto pending = waiting_request(args[0].str);
+            if (pending == pending_script_requests.end()) return std::nullopt;
+            const auto response = homeworldz::http::response_for_content(
+                pending->request, args[1].integer, pending->content_type, args[2].str);
+            static_cast<void>(send_all(pending->client, response.content));
+            finish_http_response(pending->client);
+            close_socket(pending->client);
+            pending_script_requests.erase(pending);
+            return std::nullopt;
+        }
         if (name == "llHTTPRequest" && args.size() == 3) {
             auto& recent = script_http_recent[caller.object_id];
             while (!recent.empty() && now_point - recent.front() > std::chrono::seconds(20))
@@ -11063,6 +11180,16 @@ int main(int argc, char* argv[]) {
                          "\"job\":" << pending.job << "}" << std::endl;
             return true;
         });
+        // A script that has not answered in time has its caller told so.
+        std::erase_if(pending_script_requests, [&](const PendingScriptRequest& pending) {
+            if (pending.deadline > http_now) return false;
+            const auto response = homeworldz::http::response_for_content(
+                pending.request, 504, "text/plain; charset=utf-8", "The script did not answer in time.");
+            static_cast<void>(send_all(pending.client, response.content));
+            finish_http_response(pending.client);
+            close_socket(pending.client);
+            return true;
+        });
         std::erase_if(pending_event_responses, [&](const PendingEventResponse& pending) {
             if (pending.deadline > http_now) return false;
             const auto response = homeworldz::http::response_for_content(
@@ -12763,6 +12890,51 @@ int main(int argc, char* argv[]) {
                                 response = homeworldz::http::response_for_content(
                                     request, 200, "application/json",
                                     homeworldz::api::to_json(homeworldz::api::Status{"accepted"}));
+                            }
+                        }
+                    }
+                    // A request at a script's URL is handed to the script as
+                    // http_request, and the caller is kept waiting for its
+                    // llHTTPResponse.
+                    if (const auto target = homeworldz::region::parse_script_url_path(response.path)) {
+                        const auto* owner = script_urls.find(target->id);
+                        const auto waiting = std::count_if(
+                            pending_script_requests.begin(), pending_script_requests.end(),
+                            [&](const PendingScriptRequest& pending) { return pending.url_id == target->id; });
+                        const auto refuse = [&](int status, std::string why) {
+                            response = homeworldz::http::response_for_content(
+                                request, status, "text/plain; charset=utf-8", std::move(why));
+                        };
+                        if (!owner) {
+                            refuse(404, "No script is listening at this address.");
+                        } else if (!falcon.running(owner->object_id, owner->item_id)) {
+                            script_urls.release(target->id);
+                            drop_script_url_callers(target->id);
+                            refuse(404, "No script is listening at this address.");
+                        } else if (waiting >= 64) {
+                            refuse(503, "The script has too many requests waiting.");
+                        } else {
+                            PendingScriptRequest pending;
+                            pending.id = homeworldz::viewer::random_uuid();
+                            pending.url_id = target->id;
+                            pending.headers = homeworldz::region::script_request_headers(request);
+                            pending.headers["x-script-url"] = region_public_endpoint +
+                                std::string(homeworldz::region::script_url_prefix) + target->id;
+                            pending.headers["x-path-info"] = target->path_info.substr(0, 255);
+                            pending.headers["x-query-string"] = target->query.substr(0, 255);
+                            pending.content_type = homeworldz::region::script_content_type(0);
+                            pending.deadline = std::chrono::steady_clock::now() + std::chrono::seconds(25);
+                            if (falcon.dispatch_to_script(owner->object_id, owner->item_id, "http_request",
+                                    {homeworldz::script::Value::make_key(pending.id),
+                                     homeworldz::script::Value::make_string(response.method),
+                                     homeworldz::script::Value::make_string(
+                                         homeworldz::region::script_request_body(http_request_body(request)))})) {
+                                pending.client = client;
+                                pending.request = std::string(request);
+                                pending_script_requests.push_back(std::move(pending));
+                                response_deferred = true;
+                            } else {
+                                refuse(503, "The script cannot take a request now.");
                             }
                         }
                     }

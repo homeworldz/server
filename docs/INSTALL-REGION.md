@@ -229,6 +229,7 @@ confirm registration at the assigned coordinates before inviting viewers.
 | `region.script_http_reject_local` | Refuse a script's request to any address that is not a public one (loopback, private, link-local, shared and the like), whatever name led to it and whatever the allow list says. Set to `false` only to let scripts reach services on the region's own network | `true` |
 | `region.script_http_https_only` | Refuse a script's request to a plain `http` address, and a redirect to one, so that nothing a script sends crosses the network in the clear | `false` |
 | `region.script_http_require_post_quantum` | Refuse a script's request unless its TLS key exchange is a post-quantum hybrid (ML-KEM), and plain `http` with it; many servers do not offer one yet and are then not reached. Needs a region built against OpenSSL 3.5 or later, as the Linux build is; any other build sends nothing while this is set | `false` |
+| `region.script_url_limit` | How many addresses the region gives its scripts to be reached at from outside (`llRequestURL`), each under `region.public_endpoint` at `/script-url/`. `0` gives none, so nothing outside can reach a script. | `500` |
 | `grid.url` | Grid API base URL | `http://localhost:42000` |
 | `grid.public_url` | Viewer-facing grid base URL | Grid URL |
 | `grid.service_token` | Transitional internal-API authentication secret | Required |
