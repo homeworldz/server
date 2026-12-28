@@ -28,6 +28,8 @@ Reads (nothing is modified):
       Halcyon's own compiler tables: the authority for the iw* and bot*
       signatures and for the constants only the compiler defines. Where an SL
       constant has another value in Halcyon, it is kept as "halcyon_value".
+  falcon/tools/homeworldz.json
+      Homeworldz's own hw* functions, HW_* constants and events (ADR 0041).
   falcon/src/compiler.cpp
       The functions and events Falcon runs (implemented_functions,
       implemented_events).
@@ -57,6 +59,7 @@ DEFAULTS = {
     "halcyon_root": "F:/halcyon",
     # Halcyon's compiler tables
     "phlox": os.path.join(REPO, "third_party", "halcyon-phlox"),
+    "homeworldz": os.path.join(FALCON, "tools", "homeworldz.json"),
     "falcon": os.path.join(FALCON, "src", "compiler.cpp"),
     "areas": os.path.join(HERE, "areas.json"),
     "out": os.path.join(FALCON, "index"),
@@ -467,6 +470,21 @@ def main():
         elif not same_value(info["type"], existing["value"], value):
             existing["halcyon_value"] = value
 
+    # Homeworldz's own additions, which no other source defines
+    with open(args.homeworldz, encoding="utf-8") as handle:
+        own = json.load(handle)
+    for kind, table in (("functions", functions), ("constants", constants), ("events", events)):
+        for entry in own[kind]:
+            if entry["name"] in table:
+                raise ValueError("homeworldz.json: %s is already defined" % entry["name"])
+            table[entry["name"]] = dict(entry, source="homeworldz")
+    for entry in own["functions"]:
+        functions[entry["name"]]["family"] = "hw"
+    for entry in own["constants"]:
+        constants[entry["name"]].update(type="integer", member_of=[])
+    for entry in own["events"]:
+        events[entry["name"]]["categories"] = []
+
     for name, entry in functions.items():
         entry["area"] = area_of(name, rules)
         entry.setdefault("halcyon", None)
@@ -523,7 +541,7 @@ def write_doc(path, functions, constants, events):
         "|---|---|",
         "| Functions | %d |" % len(functions),
     ]
-    for family in ("ll", "iw", "bot"):
+    for family in ("ll", "iw", "bot", "hw"):
         lines.append("| of which %s* | %d |" % (family, families.get(family, 0)))
     lines += [
         "| Constants | %d |" % len(constants),

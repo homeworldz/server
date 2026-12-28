@@ -84,6 +84,9 @@ public:
     FalconRuntime& operator=(const FalconRuntime&) = delete;
 
     void set_clock(Clock clock);
+    // This region's own key, which object_message gives as where a message
+    // came from.
+    void set_region_id(std::string region_id);
     // Completes a host call a script is suspended in, with the value the
     // function returns or nothing for one that returns none. False when that
     // script is not waiting on that token.
@@ -95,9 +98,13 @@ public:
     // instruction it had reached, a sleep or timer part-way through, and the
     // events still waiting for it. A state that does not fit, because it was
     // written for other source or by another bytecode ABI, is set aside and
-    // the script starts at state_entry.
+    // the script starts at state_entry. The names it had registered
+    // (hwRegisterName) come back only with `keep_names`: for the same object
+    // after a restart or a crossing, and not for a copy of it, which would
+    // take them from the original. A name another script holds here by now
+    // stays with that one.
     FalconRezResult rez(Identity identity, std::string_view source, bool enabled,
-                        std::string_view saved_state = {});
+                        std::string_view saved_state = {}, bool keep_names = false);
     // Everything one script would need to go on elsewhere, as opaque bytes;
     // empty when there is no such script or its state is too large to carry.
     // The script itself is untouched and keeps running.

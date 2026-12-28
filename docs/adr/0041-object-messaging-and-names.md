@@ -3,7 +3,11 @@
 Status: Accepted
 
 This ADR records **current expectation and intent**, not a commitment, and is
-expected to be revised as evidence arrives. Nothing in it is built.
+expected to be revised as evidence arrives.
+
+**Implementation state (2026-12-28).** Step 1 is built: region scope and
+owner-only names, proven by the runtime tests and not yet run in a live region.
+The wider scopes answer `HW_ERR_UNREACHABLE`.
 
 It adapts a 2013 InWorldz proposal, restated in
 [SCRIPTER-HEAVEN.md](../SCRIPTER-HEAVEN.md). Halcyon never implemented that

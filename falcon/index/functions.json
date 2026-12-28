@@ -17607,6 +17607,193 @@
   "lua": "botWhisper"
  },
  {
+  "name": "hwDeregisterName",
+  "returns": "integer",
+  "params": [
+   {
+    "type": "string",
+    "name": "name",
+    "description": "The name to give up."
+   },
+   {
+    "type": "integer",
+    "name": "scope",
+    "description": "The HW_SCOPE_* it was registered in."
+   }
+  ],
+  "description": "Gives up a name this script registered. Returns HW_OK or an HW_ERR_* code.",
+  "source": "homeworldz",
+  "family": "hw",
+  "area": "chat",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "hwDeregisterName"
+ },
+ {
+  "name": "hwGetRegistrationKey",
+  "returns": "key",
+  "params": [
+   {
+    "type": "key",
+    "name": "owner",
+    "description": "Whose name it is."
+   },
+   {
+    "type": "string",
+    "name": "name",
+    "description": "The name to look up."
+   },
+   {
+    "type": "integer",
+    "name": "scope",
+    "description": "The HW_SCOPE_* it was registered in."
+   }
+  ],
+  "description": "Returns the key of the prim holding a registered name, or NULL_KEY.",
+  "source": "homeworldz",
+  "family": "hw",
+  "area": "chat",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "hwGetRegistrationKey"
+ },
+ {
+  "name": "hwMessageName",
+  "returns": "integer",
+  "params": [
+   {
+    "type": "key",
+    "name": "owner",
+    "description": "Whose name it is."
+   },
+   {
+    "type": "string",
+    "name": "name",
+    "description": "The name to send to."
+   },
+   {
+    "type": "integer",
+    "name": "scope",
+    "description": "The HW_SCOPE_* it was registered in."
+   },
+   {
+    "type": "string",
+    "name": "message",
+    "description": "Up to 1024 bytes."
+   }
+  ],
+  "description": "Sends an object_message to the script holding a name. Returns HW_OK or an HW_ERR_* code.",
+  "source": "homeworldz",
+  "family": "hw",
+  "area": "chat",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "hwMessageName"
+ },
+ {
+  "name": "hwMessageObject",
+  "returns": "integer",
+  "params": [
+   {
+    "type": "key",
+    "name": "object",
+    "description": "A prim in this region."
+   },
+   {
+    "type": "string",
+    "name": "message",
+    "description": "Up to 1024 bytes."
+   }
+  ],
+  "description": "Sends an object_message to every script in a prim in this region. Returns HW_OK or an HW_ERR_* code.",
+  "source": "homeworldz",
+  "family": "hw",
+  "area": "chat",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "hwMessageObject"
+ },
+ {
+  "name": "hwMessageRemoteObject",
+  "returns": "integer",
+  "params": [
+   {
+    "type": "key",
+    "name": "region",
+    "description": "The prim's region; NULL_KEY for this one."
+   },
+   {
+    "type": "key",
+    "name": "object",
+    "description": "The prim."
+   },
+   {
+    "type": "key",
+    "name": "script",
+    "description": "The script in it; NULL_KEY for every one."
+   },
+   {
+    "type": "string",
+    "name": "message",
+    "description": "Up to 1024 bytes."
+   }
+  ],
+  "description": "Sends an object_message to a prim in a named region, as an answer does. Returns HW_OK or an HW_ERR_* code.",
+  "source": "homeworldz",
+  "family": "hw",
+  "area": "chat",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "hwMessageRemoteObject"
+ },
+ {
+  "name": "hwRegisterName",
+  "returns": "integer",
+  "params": [
+   {
+    "type": "string",
+    "name": "name",
+    "description": "1 to 63 bytes."
+   },
+   {
+    "type": "integer",
+    "name": "scope",
+    "description": "An HW_SCOPE_*, with HW_OWNER_ONLY added to hear only from the same owner."
+   }
+  ],
+  "description": "Gives this script a name other scripts can send to. Returns HW_OK or an HW_ERR_* code.",
+  "source": "homeworldz",
+  "family": "hw",
+  "area": "chat",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "hwRegisterName"
+ },
+ {
   "name": "iwActiveGroup",
   "returns": "integer",
   "params": [

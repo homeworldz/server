@@ -45,7 +45,9 @@ double seconds_of(const Value& value) {
 // keeps around the VM. Times are written as what is left of them, because
 // the clock they were counted on stays behind.
 constexpr char state_magic[4] = {'H', 'W', 'Z', 'R'};
-constexpr std::uint8_t state_version = 2;
+// Version 3 added the script's registered names; version 2 is still read.
+constexpr std::uint8_t state_version = 3;
+constexpr std::uint8_t state_version_without_names = 2;
 constexpr std::size_t max_state_bytes = 256 * 1024;
 constexpr std::uint8_t state_enabled = 1;
 constexpr std::uint8_t state_trapped = 2;
@@ -156,6 +158,24 @@ std::string lowered(std::string text) {
     return text;
 }
 
+// Messages between objects (ADR 0041). The values are the HW_* constants of
+// falcon/tools/homeworldz.json.
+constexpr std::int32_t scope_region = 2;
+constexpr std::int32_t owner_only_flag = 0x100;
+constexpr std::int32_t message_ok = 0;
+constexpr std::int32_t message_not_found = -1;
+constexpr std::int32_t message_busy = -2;
+constexpr std::int32_t message_invalid = -3;
+constexpr std::int32_t message_limit = -4;
+constexpr std::int32_t message_unreachable = -6;
+constexpr std::size_t max_message_bytes = 1024;
+constexpr std::size_t max_name_bytes = 63;
+constexpr std::size_t max_names = 16;
+
+std::string name_key(const std::string& owner, const std::string& name) {
+    return lowered(owner) + '|' + name;
+}
+
 } // namespace
 
 struct FalconRuntime::Impl {
@@ -175,6 +195,11 @@ struct FalconRuntime::Impl {
             std::string id;
             std::string message;
             bool active{true};
+        };
+        // hwRegisterName: a name other scripts can send to.
+        struct Name {
+            std::string name;
+            bool owner_only{};
         };
         // Second Life's limit on one script's listens.
         static constexpr std::size_t max_listens = 65;
@@ -207,6 +232,8 @@ struct FalconRuntime::Impl {
         std::vector<Value> detected;
         std::vector<Listen> listens;
         std::int32_t next_listen{1};
+        // Kept across a state change, unlike listens.
+        std::vector<Name> names;
         // The state the VM was in when last looked at.
         std::int32_t state_seen{};
         std::uint64_t resets_seen{};
@@ -231,6 +258,12 @@ struct FalconRuntime::Impl {
             if (vm.resets() == resets_seen) return false;
             resets_seen = vm.resets();
             return true;
+        }
+
+        // Whether it hears only from objects of its own owner: it does while
+        // any name it holds says so.
+        bool owner_only() const {
+            return std::any_of(names.begin(), names.end(), [](const Name& n) { return n.owner_only; });
         }
 
         bool has_work() const { return !vm.finished() || !pending.empty(); }
@@ -318,9 +351,12 @@ struct FalconRuntime::Impl {
                     pending.clear();
                     timer_pending = false;
                     listens.clear();
+                    runtime.release_names(*this);
                     return std::nullopt;
                 }
                 if (auto answer = answer_here(name, args)) return std::move(*answer);
+                if (name.starts_with("hw"))
+                    if (auto answer = runtime.message_call(*this, name, args)) return std::move(*answer);
                 if (name == "llSetTimerEvent" && args.size() == 1) {
                     runtime.set_timer(*this, seconds_of(args[0]));
                     return std::nullopt;
@@ -387,6 +423,9 @@ struct FalconRuntime::Impl {
             .count();
     };
     std::unordered_map<std::string, std::unique_ptr<LiveScript>> scripts;
+    // Who holds each registered name, by owner and name.
+    std::unordered_map<std::string, LiveScript*> names;
+    std::string region_id = null_key_text;
     // The scripts in each object, so an event for one object does not walk
     // every script in the region.
     std::unordered_map<std::string, std::vector<LiveScript*>> by_object;
@@ -478,6 +517,105 @@ struct FalconRuntime::Impl {
         return program;
     }
 
+    void release_names(LiveScript& script) {
+        for (const auto& held : script.names) names.erase(name_key(script.identity.owner_id, held.name));
+        script.names.clear();
+    }
+
+    // Offers a message to one script. Anything but "no" is remembered in
+    // `result`, and one that took it outweighs one that was too busy.
+    void deliver(LiveScript& target, const LiveScript& sender, const std::string& text,
+                 std::int32_t& result) {
+        if (!target.enabled || target.trapped || !target.vm.handles("object_message")) return;
+        if (target.owner_only() &&
+            lowered(target.identity.owner_id) != lowered(sender.identity.owner_id))
+            return;
+        if (queue_event(target, "object_message",
+                        {Value::make_key(region_id), Value::make_key(lowered(sender.identity.object_id)),
+                         Value::make_key(lowered(sender.identity.inventory_item_id)),
+                         Value::make_key(lowered(sender.identity.owner_id)), Value::make_string(text)}))
+            result = message_ok;
+        else if (result != message_ok)
+            result = message_busy;
+    }
+
+    // The hw functions. Only region scope is answered here so far; the wider
+    // scopes need the grid, and say it cannot be reached.
+    std::optional<HostResult> message_call(LiveScript& caller, const std::string& name,
+                                           const std::vector<Value>& args) {
+        const auto answer = [](std::int32_t result) { return HostResult(Value::make_integer(result)); };
+        const auto known_scope = [](std::int32_t scope) {
+            const auto reach = scope & ~owner_only_flag;
+            return reach >= 0 && reach <= scope_region;
+        };
+        const auto in_region = [](std::int32_t scope) { return (scope & ~owner_only_flag) == scope_region; };
+        const auto good_name = [](const std::string& text) {
+            return !text.empty() && text.size() <= max_name_bytes;
+        };
+        if (name == "hwRegisterName" && args.size() == 2) {
+            const auto& wanted = args[0].str;
+            const auto scope = args[1].integer;
+            if (!good_name(wanted) || !known_scope(scope)) return answer(message_invalid);
+            if (!in_region(scope)) return answer(message_unreachable);
+            const bool owner_only = (scope & owner_only_flag) != 0;
+            const auto key = name_key(caller.identity.owner_id, wanted);
+            const auto holder = names.find(key);
+            const auto matches = [&](const LiveScript::Name& held) { return held.name == wanted; };
+            if (holder != names.end() && holder->second == &caller) {
+                std::find_if(caller.names.begin(), caller.names.end(), matches)->owner_only = owner_only;
+                return answer(message_ok);
+            }
+            if (caller.names.size() >= max_names) return answer(message_limit);
+            if (holder != names.end()) std::erase_if(holder->second->names, matches);
+            names.insert_or_assign(key, &caller);
+            caller.names.push_back({wanted, owner_only});
+            return answer(message_ok);
+        }
+        if (name == "hwDeregisterName" && args.size() == 2) {
+            if (!good_name(args[0].str) || !known_scope(args[1].integer)) return answer(message_invalid);
+            if (!in_region(args[1].integer)) return answer(message_unreachable);
+            const auto holder = names.find(name_key(caller.identity.owner_id, args[0].str));
+            if (holder == names.end() || holder->second != &caller) return answer(message_not_found);
+            names.erase(holder);
+            std::erase_if(caller.names, [&](const auto& held) { return held.name == args[0].str; });
+            return answer(message_ok);
+        }
+        if (name == "hwGetRegistrationKey" && args.size() == 3) {
+            const auto holder = names.find(name_key(args[0].str, args[1].str));
+            if (!in_region(args[2].integer) || holder == names.end() ||
+                (holder->second->owner_only() && lowered(holder->second->identity.owner_id) !=
+                                                     lowered(caller.identity.owner_id)))
+                return HostResult(Value::make_key(null_key_text));
+            return HostResult(Value::make_key(lowered(holder->second->identity.object_id)));
+        }
+        if (name == "hwMessageName" && args.size() == 4) {
+            if (!good_name(args[1].str) || !known_scope(args[2].integer) ||
+                args[3].str.size() > max_message_bytes)
+                return answer(message_invalid);
+            if (!in_region(args[2].integer)) return answer(message_unreachable);
+            auto result = message_not_found;
+            const auto holder = names.find(name_key(args[0].str, args[1].str));
+            if (holder != names.end()) deliver(*holder->second, caller, args[3].str, result);
+            return answer(result);
+        }
+        const bool remote = name == "hwMessageRemoteObject" && args.size() == 4;
+        if (!remote && !(name == "hwMessageObject" && args.size() == 2)) return std::nullopt;
+        const auto& text = args.back().str;
+        if (text.size() > max_message_bytes) return answer(message_invalid);
+        if (remote) {
+            const auto region = lowered(args[0].str);
+            if (region != null_key_text && region != region_id) return answer(message_unreachable);
+        }
+        const auto script_id = remote ? lowered(args[2].str) : null_key_text;
+        auto result = message_not_found;
+        const auto object = by_object.find(lowered(args[remote ? 1 : 0].str));
+        if (object != by_object.end())
+            for (auto* script : object->second)
+                if (script_id == null_key_text || lowered(script->identity.inventory_item_id) == script_id)
+                    deliver(*script, caller, text, result);
+        return answer(result);
+    }
+
     // One script's state, for restore() to read here or in another region.
     std::string capture(LiveScript& script) {
         const double now = clock();
@@ -507,6 +645,11 @@ struct FalconRuntime::Impl {
             out.text(listen.message);
             out.u8(listen.active ? 1 : 0);
         }
+        out.u32(static_cast<std::uint32_t>(script.names.size()));
+        for (const auto& held : script.names) {
+            out.text(held.name);
+            out.u8(held.owner_only ? 1 : 0);
+        }
         // The VM records a sleep as what is left of it, and only the runtime
         // knows how much that is by now.
         if (script.asleep) script.vm.set_sleep_remaining((std::max)(0.0, script.wake_at - now));
@@ -527,7 +670,9 @@ struct FalconRuntime::Impl {
         for (const auto character : state_magic)
             if (in.u8() != static_cast<std::uint8_t>(character))
                 throw std::runtime_error("not a script state");
-        if (in.u8() != state_version) throw std::runtime_error("script state of another version");
+        const auto version = in.u8();
+        if (version != state_version && version != state_version_without_names)
+            throw std::runtime_error("script state of another version");
         // The state belongs to the source it ran: the same asset, or nothing.
         if (in.text() != script.identity.asset_id)
             throw std::runtime_error("script state is for other source");
@@ -564,6 +709,17 @@ struct FalconRuntime::Impl {
             listen.active = in.u8() != 0;
             listens.push_back(std::move(listen));
         }
+        std::vector<LiveScript::Name> held_names;
+        if (version != state_version_without_names) {
+            const auto name_count = in.u32();
+            if (name_count > max_names) throw std::runtime_error("too many names");
+            for (std::uint32_t index = 0; index < name_count; ++index) {
+                LiveScript::Name held;
+                held.name = in.text();
+                held.owner_only = in.u8() != 0;
+                held_names.push_back(std::move(held));
+            }
+        }
         const auto vm_size = in.u32();
         const auto vm_bytes = in.take(vm_size);
         if (!in.done()) throw std::runtime_error("script state runs on past its end");
@@ -578,6 +734,7 @@ struct FalconRuntime::Impl {
         script.pending = std::move(pending);
         script.detected = std::move(detected);
         script.listens = std::move(listens);
+        script.names = std::move(held_names);
         script.next_listen = next_listen;
         script.timer_pending = std::any_of(script.pending.begin(), script.pending.end(),
                                            [](const auto& event) { return event.name == "timer"; });
@@ -595,6 +752,7 @@ struct FalconRuntime::Impl {
         const auto found = scripts.find(key);
         if (found == scripts.end()) return false;
         auto* script = found->second.get();
+        release_names(*script);
         if (script->queued) std::erase(ready, script);
         if (script->asleep) sleepers.erase({script->wake_at, script});
         if (script->timer_interval > 0.0) timers.erase({script->timer_due, script});
@@ -620,6 +778,8 @@ FalconRuntime::~FalconRuntime() = default;
 
 void FalconRuntime::set_clock(Clock clock) { impl_->clock = std::move(clock); }
 
+void FalconRuntime::set_region_id(std::string region_id) { impl_->region_id = lowered(std::move(region_id)); }
+
 bool FalconRuntime::resume(std::string_view object_id, std::string_view inventory_item_id,
                            std::uint64_t token, std::optional<Value> value) {
     const auto found = impl_->scripts.find(instance_key(object_id, inventory_item_id));
@@ -630,7 +790,8 @@ bool FalconRuntime::resume(std::string_view object_id, std::string_view inventor
 }
 
 FalconRezResult FalconRuntime::rez(Identity identity, std::string_view source,
-                                   bool enabled, std::string_view saved_state) {
+                                   bool enabled, std::string_view saved_state,
+                                   bool keep_names) {
     try {
         // Firestorm terminates script-editor uploads with a wire-format NUL.
         // It is not part of the LSL source and must not reach the lexer.
@@ -655,6 +816,12 @@ FalconRezResult FalconRuntime::rez(Identity identity, std::string_view source,
         impl_->erase(key);
         auto& stored = *impl_->scripts.emplace(key, std::move(live)).first->second;
         impl_->by_object[identity.object_id].push_back(&stored);
+        // The names it came with are entered now that the script it may have
+        // replaced has let go of its own.
+        std::erase_if(stored.names, [&](const auto& held) {
+            return !keep_names ||
+                   !impl_->names.emplace(name_key(identity.owner_id, held.name), &stored).second;
+        });
         // A restored script may be part-way through a sleep or a timer.
         if (stored.asleep) impl_->sleepers.emplace(stored.wake_at, &stored);
         if (stored.timer_interval > 0.0) impl_->timers.emplace(stored.timer_due, &stored);
@@ -703,6 +870,7 @@ bool FalconRuntime::reset(std::string_view object_id, std::string_view inventory
     script.pending.clear();
     script.timer_pending = false;
     script.listens.clear();
+    impl_->release_names(script);
     script.detected.clear();
     script.trapped = false;
     script.vm.start();

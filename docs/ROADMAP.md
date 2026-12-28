@@ -300,6 +300,8 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Ask avatars for script permissions by dialog, and link and unlink objects from scripts.
 - [x] Sign and verify with RSA keys from scripts.
 - [x] Receive web requests in scripts with `llRequestURL` and answer them with `llHTTPResponse`.
+- [x] Send messages between objects by registered name within a region.
+- [ ] Send messages between objects by registered name across the grid.
 - [ ] Implement the remaining LSL events.
 - [ ] Implement the LSL host functions.
 - [ ] Preserve Second Life event ordering and delays where they are observable.

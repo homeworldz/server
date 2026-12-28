@@ -4032,9 +4032,11 @@ int main(int argc, char* argv[]) {
             return homeworldz::script::HostResult::sleep(std::move(answer), script_forced_delay);
         return answer;
     });
+    if (registration) falcon.set_region_id(registration->region_id());
     const auto rez_task_script = [&](const homeworldz::scene::Entity& entity,
                                      const homeworldz::scene::TaskInventoryItem& item,
-                                     bool enabled, std::string_view saved_state = {}) {
+                                     bool enabled, std::string_view saved_state = {},
+                                     bool keep_names = false) {
         // Parcel script policy: a script only runs when its parcel allows scripts
         // for the object owner (AllowOtherScripts, or owner/region-owner). The item
         // stays in contents; it just does not execute where scripts are disallowed.
@@ -4051,7 +4053,7 @@ int main(int argc, char* argv[]) {
                 reinterpret_cast<const char*>(asset.data()), asset.size());
             return falcon.rez(
                 {item.asset_id, item.item_id, entity.object_id, entity.owner_id},
-                source, effective_enabled, saved_state);
+                source, effective_enabled, saved_state, keep_names);
         } catch (const std::exception& error) {
             return homeworldz::script::FalconRezResult{false, false, error.what(), error.what()};
         }
@@ -4067,17 +4069,19 @@ int main(int argc, char* argv[]) {
     // inventory, from another region, or as a copy. Each goes on from the
     // state that came with it, and starts at state_entry when none did or
     // it does not fit. The state is used once: left on the item, a later
-    // start would take the script back to it.
+    // start would take the script back to it. Only what comes from another
+    // region is still the same object, and keeps the names it registered.
     const auto start_object_scripts = [&](homeworldz::scene::EntityId entity_id,
                                           std::string_view arrival) {
         auto* entity = scene.find(entity_id);
         if (!entity) return false;
         bool started = false;
+        const bool keep_names = arrival == "crossing" || arrival == "teleport";
         for (auto& item : entity->task_inventory) {
             const auto saved_state = std::move(item.script_state);
             item.script_state.clear();
             if (item.asset_type != 10) continue; // LSL script asset type
-            const auto result = rez_task_script(*entity, item, true, saved_state);
+            const auto result = rez_task_script(*entity, item, true, saved_state, keep_names);
             started = started || result.compiled;
             if (result.compiled)
                 std::cout << "{\"level\":\"info\",\"message\":\"object script started\",\"arrival\":"
@@ -5809,7 +5813,8 @@ int main(int argc, char* argv[]) {
                 const auto result = rez_task_script(
                     entity, item, true,
                     kept == kept_states.end() ? std::string_view{}
-                                              : std::string_view(kept->second));
+                                              : std::string_view(kept->second),
+                    true);
                 if (result.compiled) {
                     ++restored_scripts;
                     if (result.restored) ++resumed_scripts;

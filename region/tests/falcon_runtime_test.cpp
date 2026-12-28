@@ -3,6 +3,7 @@
 // Every check here is an assert, and a release build would compile them all
 // away, calls and all, leaving a test that passes having run nothing.
 #undef NDEBUG
+#include <algorithm>
 #include <cassert>
 #include <string>
 #include <vector>
@@ -805,6 +806,246 @@ int main() {
         assert(other.running("reset-object", "reset"));
         assert(told.size() == 7 && told[0] == "entry 0" && told[1] == "touch 1" && told[2] == "entry 0" &&
                told[3] == "touch 1" && told[4] == "touch 2" && told[6] == "entry 0");
+    }
+    // Names and messages between objects (ADR 0041), within a region.
+    {
+        using homeworldz::script::Value;
+        const std::string here = "11111111-1111-1111-1111-111111111111";
+        std::vector<std::string> told;
+        FalconRuntime region([&](FalconHostMessage message) {
+            told.push_back(message.identity.object_id + ": " + message.text);
+        });
+        region.set_region_id(here);
+        const auto settle = [&] { for (int i = 0; i < 8; ++i) region.run_tick(); };
+        // Registers what link_message's text says, in the scope its number says.
+        const std::string holder = R"LSL(
+            default {
+                link_message(integer from, integer scope, string name, key action) {
+                    if (action == "drop") llOwnerSay("drop " + (string)hwDeregisterName(name, scope));
+                    else if (action == "state") state other;
+                    else if (action == "reset") llResetScript();
+                    else llOwnerSay("register " + (string)hwRegisterName(name, scope));
+                }
+                object_message(key region, key object, key script, key owner, string message) {
+                    llOwnerSay(message + " from " + (string)object + "/" + (string)script + "/" + (string)owner);
+                    if (message == "ping") hwMessageRemoteObject(region, object, script, "pong");
+                }
+            }
+            state other {
+                object_message(key region, key object, key script, key owner, string message) {
+                    llOwnerSay("other " + message);
+                }
+            }
+        )LSL";
+        // Sends link_message's text to the owner and name its key says.
+        const std::string sender = R"LSL(
+            default {
+                link_message(integer scope, integer times, string message, key to) {
+                    list parts = llParseString2List((string)to, ["/"], []);
+                    integer result;
+                    while (times-- > 0)
+                        result = hwMessageName(llList2Key(parts, 0), llList2String(parts, 1), scope, message);
+                    llOwnerSay("sent " + (string)result);
+                    llOwnerSay("key " + (string)hwGetRegistrationKey(llList2Key(parts, 0), llList2String(parts, 1), scope));
+                }
+                object_message(key region, key object, key script, key owner, string message) {
+                    llOwnerSay(message + " " + (string)region);
+                }
+            }
+        )LSL";
+        const auto registers = [&](const std::string& object, const std::string& name, std::int32_t scope,
+                                   const std::string& action = "") {
+            told.clear();
+            assert(region.dispatch_event(object, "link_message", {Value::make_integer(0), Value::make_integer(scope),
+                                         Value::make_string(name), Value::make_key(action)}) == 1);
+            settle();
+        };
+        const auto sends = [&](const std::string& object, const std::string& to, const std::string& message,
+                               std::int32_t scope = 2, std::int32_t times = 1) {
+            told.clear();
+            assert(region.dispatch_event(object, "link_message", {Value::make_integer(scope), Value::make_integer(times),
+                                         Value::make_string(message), Value::make_key(to)}) == 1);
+            settle();
+        };
+        const auto heard = [&](const std::string& line) {
+            return std::find(told.begin(), told.end(), line) != told.end();
+        };
+        const std::string nobody = "00000000-0000-0000-0000-000000000000";
+        assert(region.rez({"h", "h1", "door", "ann"}, holder, true).running);
+        assert(region.rez({"h", "h2", "gate", "ann"}, holder, true).running);
+        assert(region.rez({"h", "h3", "theirs", "bob"}, holder, true).running);
+        assert(region.rez({"s", "s1", "button", "ann"}, sender, true).running);
+        assert(region.rez({"s", "s2", "stranger", "bob"}, sender, true).running);
+        settle();
+
+        // Nobody has the name; then one does, and can answer.
+        sends("button", "ann/Door", "ping");
+        assert(heard("button: sent -1") && heard("button: key " + nobody));
+        registers("door", "Door", 2);
+        assert(heard("door: register 0"));
+        sends("button", "ann/Door", "ping");
+        assert(heard("button: sent 0") && heard("button: key door") &&
+               heard("door: ping from button/s1/ann") && heard("button: pong " + here));
+        // Capitals matter, and so does whose name it is.
+        sends("button", "ann/door", "x");
+        assert(heard("button: sent -1"));
+        sends("button", "bob/Door", "x");
+        assert(heard("button: sent -1"));
+        registers("theirs", "Door", 2);
+        sends("button", "ann/Door", "x");
+        assert(heard("door: x from button/s1/ann") && told.size() == 3);
+
+        // The latest to register has it, and only the holder can give it up.
+        registers("gate", "Door", 2);
+        sends("button", "ann/Door", "x");
+        assert(heard("gate: x from button/s1/ann") && told.size() == 3);
+        registers("door", "Door", 2, "drop");
+        assert(heard("door: drop -1"));
+        registers("gate", "Door", 2, "drop");
+        assert(heard("gate: drop 0"));
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent -1"));
+
+        // What is not allowed, and what is not here yet.
+        registers("door", "", 2);
+        assert(heard("door: register -3"));
+        registers("door", std::string(64, 'n'), 2);
+        assert(heard("door: register -3"));
+        registers("door", std::string(63, 'n'), 2);
+        assert(heard("door: register 0"));
+        registers("door", "Door", 3);
+        assert(heard("door: register -3"));
+        registers("door", "Door", -1);
+        assert(heard("door: register -3"));
+        registers("door", "Door", 0);
+        assert(heard("door: register -6"));
+        registers("door", "Door", 1);
+        assert(heard("door: register -6"));
+        registers("door", "Door", 2);
+        sends("button", "ann/Door", "x", 0);
+        assert(heard("button: sent -6") && heard("button: key " + nobody));
+        sends("button", "ann/Door", std::string(1024, 'm'));
+        assert(heard("button: sent 0"));
+        sends("button", "ann/Door", std::string(1025, 'm'));
+        assert(heard("button: sent -3"));
+        for (int i = 2; i < 16; ++i) registers("door", "n" + std::to_string(i), 2);
+        assert(heard("door: register 0"));
+        registers("door", "one too many", 2);
+        assert(heard("door: register -4"));
+        registers("door", "Door", 2); // held already, so not another
+        assert(heard("door: register 0"));
+
+        // A name marked owner-only is not there for anyone else, by name or by
+        // key, until the script gives it up.
+        const std::string by_key = R"LSL(
+            default { link_message(integer a, integer b, string object, key script) {
+                llOwnerSay((string)hwMessageObject((key)object, "hi") + " " +
+                           (string)hwMessageRemoteObject(NULL_KEY, (key)object, script, "hey") + " " +
+                           (string)hwMessageRemoteObject("22222222-2222-2222-2222-222222222222", (key)object, script, "far"));
+            } }
+        )LSL";
+        assert(region.rez({"k", "k1", "bobs", "bob"}, by_key, true).running);
+        const auto by_key_to = [&](const std::string& object, const std::string& script) {
+            told.clear();
+            region.dispatch_event("bobs", "link_message", {Value::make_integer(0), Value::make_integer(0),
+                                  Value::make_string(object), Value::make_key(script)});
+            settle();
+        };
+        by_key_to("door", "h1");
+        assert(heard("bobs: 0 0 -6") && heard("door: hi from bobs/k1/bob") && heard("door: hey from bobs/k1/bob"));
+        by_key_to("door", "h2");
+        assert(heard("bobs: 0 -1 -6"));
+        by_key_to("nothing", nobody);
+        assert(heard("bobs: -1 -1 -6"));
+        registers("door", "Door", 2 | 0x100);
+        by_key_to("door", nobody);
+        assert(heard("bobs: -1 -1 -6") && told.size() == 1);
+        sends("stranger", "ann/Door", "x");
+        assert(heard("stranger: sent -1") && heard("stranger: key " + nobody));
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent 0") && heard("button: key door"));
+        registers("door", "Door", 2);
+        sends("stranger", "ann/Door", "x");
+        assert(heard("stranger: sent 0") && heard("door: x from stranger/s2/bob"));
+
+        // A full queue is the receiver being busy, and loses nothing it took.
+        // The sender runs in one slice, so the receiver has no turn to keep up.
+        told.clear();
+        assert(region.dispatch_event("button", "link_message", {Value::make_integer(2), Value::make_integer(65),
+                                     Value::make_string("x"), Value::make_key("ann/Door")}) == 1);
+        region.run_tick(0x100000, 0x100000);
+        assert(heard("button: sent -2"));
+        for (int i = 0; i < 80; ++i) region.run_tick();
+        assert(std::count(told.begin(), told.end(), "door: x from button/s1/ann") == 64);
+
+        // A stopped script takes nothing, and its name waits for it.
+        assert(region.set_enabled("door", "h1", false));
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent -1"));
+        assert(region.set_enabled("door", "h1", true));
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent 0"));
+
+        // Kept across a state change; ended by a reset, from inside or out, and
+        // by the script going.
+        registers("door", "", 2, "state");
+        sends("button", "ann/Door", "x");
+        assert(heard("door: other x"));
+        assert(region.reset("door", "h1"));
+        settle();
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent -1"));
+        registers("door", "Door", 2);
+        registers("door", "", 2, "reset");
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent -1"));
+        registers("door", "Door", 2);
+        assert(region.erase_object("door") == 1);
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent -1"));
+
+        // The same object after a restart or a crossing has its names; a copy
+        // from inventory has not, and leaves the original's alone.
+        registers("gate", "Door", 2 | 0x100);
+        const auto state = region.capture("gate", "h2");
+        assert(region.rez({"h", "h4", "copy", "ann"}, holder, true, state).restored);
+        sends("button", "ann/Door", "x");
+        assert(heard("button: key gate"));
+        assert(region.erase_object("gate") == 1);
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent -1"));
+        assert(region.rez({"h", "h2", "gate", "ann"}, holder, true, state, true).restored);
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent 0") && heard("gate: x from button/s1/ann"));
+        sends("stranger", "ann/Door", "x");
+        assert(heard("stranger: sent -1"));
+        // One arriving where its owner's name is taken leaves it with its holder.
+        assert(region.rez({"h", "h5", "arrival", "ann"}, holder, true, state, true).restored);
+        assert(region.erase_object("arrival") == 1);
+        sends("button", "ann/Door", "x");
+        assert(heard("button: key gate"));
+        // The same script compiled again starts without its names.
+        assert(region.rez({"h", "h2", "gate", "ann"}, holder, true).running);
+        settle();
+        sends("button", "ann/Door", "x");
+        assert(heard("button: sent -1"));
+
+        // State saved before scripts had names is still taken up. It differs
+        // from today's in its version and in having no count of names, which
+        // stands before the VM's own length-prefixed snapshot.
+        const auto now = region.capture("gate", "h2");
+        const auto u32_at = [&](std::size_t at) {
+            std::uint32_t value = 0;
+            for (int i = 3; i >= 0; --i) value = (value << 8) | static_cast<unsigned char>(now[at + static_cast<std::size_t>(i)]);
+            return value;
+        };
+        std::size_t vm_length = 0;
+        for (std::size_t at = 8; at + 4 <= now.size() && vm_length == 0; ++at)
+            if (u32_at(at) == now.size() - at - 4 && u32_at(at) != 0) vm_length = at;
+        assert(vm_length != 0 && u32_at(vm_length - 4) == 0 && now[4] == 3);
+        auto older = now.substr(0, vm_length - 4) + now.substr(vm_length);
+        older[4] = 2;
+        assert(region.rez({"h", "h2", "gate", "ann"}, holder, true, older, true).restored);
     }
     return 0;
 }

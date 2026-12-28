@@ -359,6 +359,12 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "llGetHTTPHeader",
     "llSetContentType",
     "llHTTPResponse",
+    "hwRegisterName",
+    "hwDeregisterName",
+    "hwGetRegistrationKey",
+    "hwMessageName",
+    "hwMessageObject",
+    "hwMessageRemoteObject",
 };
 
 // The events the region raises today.
@@ -378,6 +384,7 @@ const std::unordered_set<std::string_view> implemented_events = {
     "land_collision",
     "land_collision_end",
     "http_request",
+    "object_message",
 };
 
 // An index type as a Falcon type.

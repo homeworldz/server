@@ -3556,6 +3556,102 @@
   ]
  },
  {
+  "name": "HW_ERR_BUSY",
+  "value": "-2",
+  "description": "Every script that could take the message has a full event queue.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_ERR_INVALID",
+  "value": "-3",
+  "description": "A bad scope or name, or a message that is too long.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_ERR_IN_USE",
+  "value": "-5",
+  "description": "Another of the owner's objects, in another region, holds the name.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_ERR_LIMIT",
+  "value": "-4",
+  "description": "Too many messages or names.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_ERR_NOT_FOUND",
+  "value": "-1",
+  "description": "No such name, prim or script, or none there takes the message.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_ERR_UNKNOWN",
+  "value": "-7",
+  "description": "No answer came back; the message may or may not have arrived.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_ERR_UNREACHABLE",
+  "value": "-6",
+  "description": "The other region is offline, or the grid cannot be reached.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_OK",
+  "value": "0",
+  "description": "Done, or on its way to at least one script.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_OWNER_ONLY",
+  "value": "0x100",
+  "description": "Added to a scope when registering: hear only from objects of the same owner.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_SCOPE_GRID",
+  "value": "0",
+  "description": "A name known everywhere on the grid.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_SCOPE_NEARBY",
+  "value": "1",
+  "description": "A name known in this region and those bordering it.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
+  "name": "HW_SCOPE_REGION",
+  "value": "2",
+  "description": "A name known in this region only.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
   "name": "IMG_USE_BAKED_AUX1",
   "type": "string",
   "value": "9742065b-19b5-297c-858a-29711d539043",

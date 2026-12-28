@@ -615,6 +615,40 @@
   "falcon": false
  },
  {
+  "name": "object_message",
+  "params": [
+   {
+    "type": "key",
+    "name": "region",
+    "description": "The region the message came from."
+   },
+   {
+    "type": "key",
+    "name": "object",
+    "description": "The prim that sent it."
+   },
+   {
+    "type": "key",
+    "name": "script",
+    "description": "The script that sent it."
+   },
+   {
+    "type": "key",
+    "name": "owner",
+    "description": "The sender's owner, or NULL_KEY when the grid cannot confirm who that is."
+   },
+   {
+    "type": "string",
+    "name": "message",
+    "description": "The text."
+   }
+  ],
+  "description": "Triggered by a message from another script, sent with hwMessageName, hwMessageObject or hwMessageRemoteObject.",
+  "source": "homeworldz",
+  "categories": [],
+  "falcon": true
+ },
+ {
   "name": "object_rez",
   "params": [
    {

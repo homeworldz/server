@@ -3,10 +3,13 @@
 How LSL scripts in different objects send each other messages in Homeworldz, and
 how they find each other by name.
 
-**None of this works yet.** It describes the design in
-[ADR 0041](adr/0041-object-messaging-and-names.md), so that it can be read and
-tried on paper before it is built. Messages within a region come first, then
-messages across the grid, then the nearby scope.
+**So far only `HW_SCOPE_REGION` works.** A script can register a name, find one
+and send to it within its own region, and `HW_OWNER_ONLY` works there too. Until
+the wider scopes are built, `HW_SCOPE_GRID`, `HW_SCOPE_NEARBY` and messages to
+another region answer `HW_ERR_UNREACHABLE`. The examples below use
+`HW_SCOPE_GRID` where it is the right choice; to try them now, put
+`HW_SCOPE_REGION` in its place. The design is
+[ADR 0041](adr/0041-object-messaging-and-names.md).
 
 It grew out of a [2013 InWorldz proposal](SCRIPTER-HEAVEN.md) that was never
 built there.

@@ -1,6 +1,7 @@
 {
   "about": "Which region subsystem each script function routes to, for the function index (falcon/tools/gen_function_index.py). Rules are tried in order; the first whose regular expression matches the function name wins; no match is area 'other'. Areas: lang (pure: math, strings, lists, JSON, hashing; no grid call), script (the script's own runtime: timers, sleep, memory, resets, time), chat (talking and dialogs), link (the linkset), prim (object appearance and properties), motion (position, physics, vehicles, targets), sensor (detected data and scans), avatar (permissions, animations, controls, camera, sitting, attachments, teleports, agent data), inventory (task inventory, rezzing, notecards, giving), land (parcels, estates, region info), money, net (HTTP, URLs, email, remote data), sound, pathfinding, experience (experiences and key-value storage), linkset_data, environment, npc (bot* NPCs), combat (damage and health).",
   "rules": [
+    {"area": "chat", "match": "^hw"},
     {"area": "npc", "match": "^bot"},
     {"area": "combat", "match": "(Damage|Health)"},
     {"area": "lang", "match": "(HMAC|SignRSA|VerifyRSA|Linear2sRGB|sRGB2Linear|ClampFloat|ClampInt|VerifyType)"},

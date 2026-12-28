@@ -11,13 +11,14 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 
 | What | Count |
 |---|---|
-| Functions | 665 |
+| Functions | 671 |
 | of which ll* | 529 |
 | of which iw* | 82 |
 | of which bot* | 54 |
-| Constants | 1253 |
-| Events | 44 |
-| Functions Falcon runs today | 417 |
+| of which hw* | 6 |
+| Constants | 1265 |
+| Events | 45 |
+| Functions Falcon runs today | 423 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -27,7 +28,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | Area | Functions |
 |---|---|
 | avatar | 76 |
-| chat | 13 |
+| chat | 19 |
 | combat | 5 |
 | environment | 17 |
 | experience | 15 |
@@ -633,6 +634,12 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void botTouchObject(key botID, key objectID)` | npc | 17986 |  |
 | `void botWanderWithin(key botID, vector origin, float xDistance, float yDistance, list options)` | npc | 17803 |  |
 | `void botWhisper(key botID, integer channel, string message)` | npc | 17870 |  |
+| `integer hwDeregisterName(string name, integer scope)` | chat | none | yes |
+| `key hwGetRegistrationKey(key owner, string name, integer scope)` | chat | none | yes |
+| `integer hwMessageName(key owner, string name, integer scope, string message)` | chat | none | yes |
+| `integer hwMessageObject(key object, string message)` | chat | none | yes |
+| `integer hwMessageRemoteObject(key region, key object, key script, string message)` | chat | none | yes |
+| `integer hwRegisterName(string name, integer scope)` | chat | none | yes |
 | `integer iwActiveGroup(key target, key group)` | avatar | 7937 |  |
 | `key iwAvatarName2Key(string firstname, string lastname)` | avatar | 14708 | yes |
 | `key iwAvatarOnLink(integer linknum)` | avatar | 8710 | yes |
@@ -749,6 +756,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `no_sensor()` |  |
 | `not_at_rot_target()` |  |
 | `not_at_target()` |  |
+| `object_message(key region, key object, key script, key owner, string message)` | yes |
 | `object_rez(key id)` |  |
 | `on_damage(integer num_detected)` |  |
 | `on_death()` |  |
