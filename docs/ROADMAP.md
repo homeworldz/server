@@ -13,8 +13,8 @@ client.
 <p>
 <label class="roadmap-overall-progress">
  <span>Legacy (Firestorm-compatible) services:</span>
-  <progress data-color="primary" max="100" value="49">49%</progress>
- <strong>49%</strong>
+  <progress data-color="primary" max="100" value="50">50%</progress>
+ <strong>50%</strong>
 </label>
 </p>
 
