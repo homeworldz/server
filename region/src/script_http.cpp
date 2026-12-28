@@ -43,10 +43,11 @@ bool ipv4_is_local(const std::uint8_t* a) {
 } // namespace
 
 HttpEgressPolicy parse_http_egress(std::string_view allowed_hosts, bool reject_local,
-                                   bool https_only) {
+                                   bool https_only, bool require_post_quantum) {
     HttpEgressPolicy policy;
     policy.reject_local = reject_local;
-    policy.https_only = https_only;
+    policy.https_only = https_only || require_post_quantum;
+    policy.require_post_quantum = require_post_quantum;
     std::string name;
     const auto finish = [&] {
         if (!name.empty()) policy.allowed_hosts.push_back(lowered(name));
@@ -58,6 +59,13 @@ HttpEgressPolicy parse_http_egress(std::string_view allowed_hosts, bool reject_l
     }
     finish();
     return policy;
+}
+
+bool http_post_quantum_enforceable() {
+    // Only OpenSSL is known to honour the list of key exchange groups; a
+    // library that ignored it would connect classically and look the same.
+    const auto* built = curl_version_info(CURLVERSION_NOW);
+    return built && built->ssl_version && std::string_view(built->ssl_version).starts_with("OpenSSL/");
 }
 
 bool http_host_allowed(const HttpEgressPolicy& policy, std::string_view host) {
@@ -207,6 +215,11 @@ struct ScriptHttp::State {
                                                         : "Not an http or https address"));
             return;
         }
+        if (policy.require_post_quantum && !http_post_quantum_enforceable()) {
+            answer(transfer->request, 499, false,
+                   "This region requires post-quantum key exchange, which this build cannot enforce");
+            return;
+        }
         auto* easy = curl_easy_init();
         if (!easy) {
             answer(transfer->request, 499, false, {});
@@ -224,6 +237,21 @@ struct ScriptHttp::State {
         curl_easy_setopt(easy, CURLOPT_TIMEOUT, 60L);
         curl_easy_setopt(easy, CURLOPT_SSL_VERIFYPEER, request.verify_certificate ? 1L : 0L);
         curl_easy_setopt(easy, CURLOPT_SSL_VERIFYHOST, request.verify_certificate ? 2L : 0L);
+        if (policy.require_post_quantum) {
+            // The hybrid groups and nothing else: a server that offers none
+            // of them fails the handshake, as does a library too old to
+            // know their names.
+            const bool held =
+                curl_easy_setopt(easy, CURLOPT_SSLVERSION, static_cast<long>(CURL_SSLVERSION_TLSv1_3)) == CURLE_OK &&
+                curl_easy_setopt(easy, CURLOPT_SSL_EC_CURVES,
+                                 "X25519MLKEM768:SecP256r1MLKEM768:SecP384r1MLKEM1024") == CURLE_OK;
+            if (!held) {
+                answer(request, 499, false,
+                       "This region requires post-quantum key exchange, which this build cannot enforce");
+                curl_easy_cleanup(easy);
+                return;
+            }
+        }
 #ifndef _WIN32
         // A packaged build of the library may know no certificate store of
         // its own; the system's is named when it is where Debian keeps it.
@@ -279,7 +307,9 @@ struct ScriptHttp::State {
             answer(transfer->request, 499, false,
                    transfer->refused_address
                        ? std::string("This region does not let scripts reach local addresses")
-                       : std::string(curl_easy_strerror(result)));
+                       : policy.require_post_quantum && result == CURLE_SSL_CONNECT_ERROR
+                             ? std::string("No post-quantum key exchange could be agreed, which this region requires")
+                             : std::string(curl_easy_strerror(result)));
             return;
         }
         // A redirect is followed here rather than by the library, so that

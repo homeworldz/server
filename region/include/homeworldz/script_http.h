@@ -26,12 +26,22 @@ struct HttpEgressPolicy {
     // Refuse plain http, so that nothing a script sends or is sent crosses
     // the network in the clear. A redirect to http is refused too.
     bool https_only{false};
+    // Refuse any connection whose TLS key exchange is not a post-quantum
+    // hybrid, so that what is recorded today cannot be read by a quantum
+    // computer later. Plain http is refused with it. A build whose TLS
+    // library cannot hold a connection to that sends nothing at all.
+    bool require_post_quantum{false};
 };
 
 // The allow list as the region's settings give it: names parted by commas
 // or spaces.
 HttpEgressPolicy parse_http_egress(std::string_view allowed_hosts, bool reject_local,
-                                   bool https_only = false);
+                                   bool https_only = false,
+                                   bool require_post_quantum = false);
+
+// Whether this build's TLS library can be held to a post-quantum key
+// exchange.
+bool http_post_quantum_enforceable();
 
 bool http_host_allowed(const HttpEgressPolicy& policy, std::string_view host);
 

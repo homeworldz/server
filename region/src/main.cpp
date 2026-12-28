@@ -6027,7 +6027,8 @@ int main(int argc, char* argv[]) {
     const auto script_http_policy = homeworldz::region::parse_http_egress(
         configured_value("region.script_http_allow", "*"),
         configured_value("region.script_http_reject_local", "true") != "false",
-        configured_value("region.script_http_https_only", "false") == "true");
+        configured_value("region.script_http_https_only", "false") == "true",
+        configured_value("region.script_http_require_post_quantum", "false") == "true");
     std::unique_ptr<homeworldz::region::ScriptHttp> script_http;
     std::unordered_map<std::string, std::deque<std::chrono::steady_clock::time_point>> script_http_recent;
     // One look. False when the script that asked is no longer there to tell.

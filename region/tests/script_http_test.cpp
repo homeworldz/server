@@ -262,6 +262,19 @@ int main() {
               !region::http_url_host("http://example.com/", true) &&
               !region::http_url_host("HTTP://example.com/", true), "and an https address is not");
     }
+    {
+        // Where the key exchange must be post-quantum, plain http has none.
+        const auto policy = region::parse_http_egress("*", false, false, true);
+        check(policy.https_only && policy.require_post_quantum,
+              "requiring post-quantum key exchange refuses plain http with it");
+        region::ScriptHttp http(policy);
+        const auto before = listener.connections.load();
+        region::ScriptHttpRequest request;
+        request.id = "four";
+        request.url = listener.url("/");
+        check(fetch(http, request).status == 499 && listener.connections.load() == before,
+              "so a plain http server is not reached");
+    }
     // Out to the real web, with certificates checked, only when asked: a
     // build machine may have no way out.
     if (std::getenv("HOMEWORLDZ_TEST_LIVE_HTTP")) {
@@ -273,6 +286,27 @@ int main() {
         check(answer.status == 200 && !answer.body.empty(), "a public https address is reached");
         std::cout << "live: status " << answer.status << ", " << answer.body.size() << " bytes"
                   << (answer.status == 499 ? ", " + answer.body : std::string{}) << '\n';
+    }
+    if (std::getenv("HOMEWORLDZ_TEST_LIVE_HTTP")) {
+        // A host known to offer a hybrid key exchange is reached where the
+        // build can insist on one, and nothing is where it cannot. The
+        // second host is printed, not judged: who offers what changes.
+        region::ScriptHttp http(region::parse_http_egress("*", true, false, true));
+        const bool enforceable = region::http_post_quantum_enforceable();
+        region::ScriptHttpRequest request;
+        request.id = "quantum";
+        request.url = "https://pq.cloudflareresearch.com/";
+        const auto hybrid = fetch(http, request);
+        check(hybrid.status == (enforceable ? 200 : 499),
+              "post-quantum key exchange is agreed where it can be required, and nothing sent where it cannot");
+        std::cout << "post-quantum enforceable: " << enforceable << ", hybrid host: status "
+                  << hybrid.status << (hybrid.status == 499 ? ", " + hybrid.body : std::string{}) << '\n';
+        if (const char* other = std::getenv("HOMEWORLDZ_TEST_CLASSICAL_HOST")) {
+            request.url = std::string("https://") + other + "/";
+            const auto classical = fetch(http, request);
+            std::cout << other << ": status " << classical.status
+                      << (classical.status == 499 ? ", " + classical.body : std::string{}) << '\n';
+        }
     }
     if (failures == 0) std::cout << "script http: all checks passed\n";
     return failures == 0 ? 0 : 1;
