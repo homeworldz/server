@@ -1274,7 +1274,7 @@ bool static_object_codec() {
     // The name rides in the same block, or the viewer has none for its user.
     const auto named = encode_avatar_object_update(0x0102030405060708ULL, 42, agent, {128.F, 128.F, 25.F},
                                                    {}, {}, 0, "Jim", "Tarber");
-    const std::string lines = "FirstName STRING RW SV Jim\nLastName STRING RW SV Tarber\n";
+    const std::string lines = "FirstName STRING RW SV Jim\nLastName STRING RW SV Tarber";
     const auto found = std::search(named.begin(), named.end(), lines.begin(), lines.end(),
         [](std::byte left, char right) { return left == static_cast<std::byte>(right); });
     if (named.size() != avatar.size() + lines.size() || found == named.end() ||
@@ -2326,7 +2326,9 @@ int main() {
             "ad369719-9832-4128-ab07-d75d70322a41");
         const auto encoded = homeworldz::viewer::encode_static_object_update(1, worn_object);
         const std::string wire(reinterpret_cast<const char*>(encoded.data()), encoded.size());
-        if (wire.find("AttachItemID STRING RW SV ad369719-9832-4128-ab07-d75d70322a41\n") ==
+        const std::string line = "AttachItemID STRING RW SV ad369719-9832-4128-ab07-d75d70322a41";
+        // The list's length before it, so that nothing follows its last line.
+        if (wire.find(std::string{static_cast<char>(line.size()), '\0'} + line) ==
             std::string::npos) return 53;
         // An ordinary prim carries no NameValue at all: a null AttachItemID on
         // something not worn is the collision this fixes, spelled differently.

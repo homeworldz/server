@@ -3670,17 +3670,18 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
     append_le_u16(output, object.profile_begin);
     append_le_u16(output, object.profile_end);
     append_le_u16(output, object.profile_hollow);
-    // NameValue. One line, "Name TYPE CLASS SENDTO Value", newline terminated,
-    // exactly as llnamevalue.cpp parses it.
+    // NameValue. Lines of "Name TYPE CLASS SENDTO Value" with a newline between
+    // them and none after the last: LibreMetaverse makes a blank entry of what
+    // follows one, and fails on it later. A viewer reads either.
     std::vector<std::byte> name_values;
     if (!object.first_name.empty()) {
         const auto lines = "FirstName STRING RW SV " + object.first_name +
-                           "\nLastName STRING RW SV " + object.last_name + "\n";
+                           "\nLastName STRING RW SV " + object.last_name;
         for (const char character : lines) name_values.push_back(static_cast<std::byte>(character));
     }
     if (object.attachment_item_id != Uuid{}) {
         const auto line = "AttachItemID STRING RW SV " +
-                          format_uuid(object.attachment_item_id) + "\n";
+                          format_uuid(object.attachment_item_id);
         name_values.reserve(line.size());
         for (const char character : line) name_values.push_back(static_cast<std::byte>(character));
     }
