@@ -1,5 +1,7 @@
 #include "homeworldz/physics_scene.h"
 
+#include "homeworldz/motion.h"
+
 #include <algorithm>
 #include <cmath>
 #include <unordered_set>
@@ -289,6 +291,12 @@ bool body_transform_changed(const BodyState& previous, const BodyState& current,
         rotation_epsilon * rotation_epsilon;
 }
 
+// A vehicle slides over what it touches: its own friction timescales say how
+// it slows, each way, and contact friction on top would only fight its motor.
+static bool is_vehicle(const scene::Entity& entity) {
+    return !entity.motion.empty() && motion::decode(entity.motion).vehicle.type != 0;
+}
+
 bool StaticSceneMirror::synchronize(
     const scene::Entity& entity, std::optional<MotionType> linked_motion, bool sensor) {
     if (entity.object_id.empty() || (entity.parent_id != 0 && !linked_motion) ||
@@ -309,6 +317,7 @@ bool StaticSceneMirror::synchronize(
     definition.friction = std::isfinite(entity.physics_friction)
         ? std::clamp(entity.physics_friction, 0.0, 255.0)
         : properties.friction;
+    if (is_vehicle(entity)) definition.friction = 0.0;
     definition.restitution = std::isfinite(entity.physics_restitution)
         ? std::clamp(entity.physics_restitution, 0.0, 1.0)
         : properties.restitution;
@@ -424,7 +433,7 @@ bool StaticSceneMirror::synchronize_linkset(
     definition.position = root->position;
     definition.velocity = root->velocity;
     definition.mass = total_mass;
-    definition.friction = weighted_friction / total_mass;
+    definition.friction = is_vehicle(*root) ? 0.0 : weighted_friction / total_mass;
     definition.restitution = weighted_restitution / total_mass;
     definition.gravity_multiplier = weighted_gravity / total_mass;
     definition.rotation = quaternion(root->rotation);

@@ -548,5 +548,28 @@ int main() {
         runner.step(0.25);
         if (std::abs(runner.state().velocity.x - ground_walk) < 1e-9) return 46;
     }
+    // Pushed by a script: up off the ground, or along it to a stop, and in the
+    // air for good. Carried, it goes just as fast as it is told.
+    {
+        homeworldz::viewer::AvatarController pushed;
+        pushed.teleport({100.0, 100.0, 30.0}, false);
+        pushed.set_ground_height(30.0);
+        pushed.step(0.02);
+        if (!pushed.state().grounded) return 50;
+        pushed.push({4.0, 0.0, 0.0});
+        pushed.step(0.02);
+        if (std::abs(pushed.state().velocity.x - 4.0) > 0.2 || !pushed.state().grounded) return 51;
+        for (int i = 0; i < 200; ++i) pushed.step(0.02);
+        if (std::abs(pushed.state().velocity.x) > 1e-6 || pushed.state().position.x < 101.0) return 52;
+        pushed.push({0.0, 0.0, 10.0});
+        pushed.step(0.02);
+        if (pushed.state().grounded || pushed.state().velocity.z < 9.0) return 53;
+        pushed.push({3.0, 0.0, 0.0});
+        pushed.step(0.02);
+        if (pushed.state().velocity.x < 2.9) return 54;
+        pushed.carry({1.0, 2.0, 3.0});
+        pushed.step(0.02);
+        if (pushed.state().velocity.y != 2.0 || pushed.state().velocity.z != 3.0) return 55;
+    }
     return 0;
 }

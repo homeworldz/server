@@ -227,7 +227,11 @@ public:
         const auto found = bodies_.find(id);
         if (found == bodies_.end()) return std::nullopt;
         const auto& interface = system_.GetBodyInterface();
-        const auto rotation = interface.GetRotation(found->second.native);
+        // The same turn has two quaternions. Everything here keeps x, y and z
+        // and takes w to be positive, so that is the one given out: a body
+        // past half a turn was otherwise put back facing the other way.
+        const auto turned = interface.GetRotation(found->second.native);
+        const auto rotation = turned.GetW() < 0.0F ? -turned : turned;
         return BodyState{id, found->second.entity, vec(interface.GetPosition(found->second.native)),
             vec(interface.GetLinearVelocity(found->second.native)),
             vec(interface.GetAngularVelocity(found->second.native)), !interface.IsActive(found->second.native), false,
@@ -247,6 +251,20 @@ public:
     void apply_impulse(BodyId id, scene::Vector3 impulse) override {
         if (const auto found = bodies_.find(id); found != bodies_.end())
             system_.GetBodyInterface().AddImpulse(found->second.native, vec(impulse));
+    }
+
+    void add_velocity(BodyId id, scene::Vector3 linear, scene::Vector3 angular) override {
+        const auto found = bodies_.find(id);
+        if (found == bodies_.end()) return;
+        auto& interface = system_.GetBodyInterface();
+        // A body at rest is left to sleep under what barely moves it.
+        if (!interface.IsActive(found->second.native)) {
+            const double size = linear.x * linear.x + linear.y * linear.y + linear.z * linear.z +
+                angular.x * angular.x + angular.y * angular.y + angular.z * angular.z;
+            if (size < 1e-6) return;
+            interface.ActivateBody(found->second.native);
+        }
+        interface.AddLinearAndAngularVelocity(found->second.native, vec(linear), vec(angular));
     }
 
     BodyId create_heightfield(const HeightFieldDefinition& definition) override {

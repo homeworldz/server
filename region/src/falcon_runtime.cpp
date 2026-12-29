@@ -1350,6 +1350,27 @@ bool FalconRuntime::dispatch_to_script(std::string_view object_id,
            impl_->queue_event(*found->second, event, args, detected);
 }
 
+void FalconRuntime::complain(const Identity& script, const std::string& text) {
+    if (impl_->sink) impl_->sink({script, true, 0, text});
+}
+
+bool FalconRuntime::dispatch_repeat(std::string_view object_id, std::string_view inventory_item_id,
+                                    const std::string& event, const std::vector<Value>& args) {
+    const auto found = impl_->scripts.find(instance_key(object_id, inventory_item_id));
+    if (found == impl_->scripts.end()) return false;
+    const auto& pending = found->second->pending;
+    return std::none_of(pending.begin(), pending.end(),
+                        [&](const auto& waiting) { return waiting.name == event; }) &&
+           impl_->queue_event(*found->second, event, args);
+}
+
+std::optional<std::uint64_t> FalconRuntime::times_reset(std::string_view object_id,
+                                                        std::string_view inventory_item_id) const {
+    const auto found = impl_->scripts.find(instance_key(object_id, inventory_item_id));
+    if (found == impl_->scripts.end()) return std::nullopt;
+    return found->second->vm.resets();
+}
+
 FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,
                                          std::uint64_t per_script_slice) {
     FalconTickResult result;

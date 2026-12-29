@@ -264,6 +264,16 @@ public:
     bool dispatch_to_script(std::string_view object_id, std::string_view inventory_item_id,
                             const std::string& event, const std::vector<Value>& args,
                             const std::vector<Value>& detected = {});
+    // Tells a script's owner what it did wrong, as the debug channel does.
+    void complain(const Identity& script, const std::string& text);
+    // dispatch_to_script for an event that repeats, as control does while a key is held:
+    // not queued while one of its name is already waiting, so a slow script is
+    // told how things stand and not how they stood.
+    bool dispatch_repeat(std::string_view object_id, std::string_view inventory_item_id,
+                         const std::string& event, const std::vector<Value>& args);
+    // How many times a script has started over, or nothing when it is gone.
+    std::optional<std::uint64_t> times_reset(std::string_view object_id,
+                                             std::string_view inventory_item_id) const;
     // Runs the scripts that have work, in the order they came to have it, one
     // slice each, until the tick's budget is spent. Scripts the budget did not
     // reach are first in line on the next tick; one that still has work after

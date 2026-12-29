@@ -302,6 +302,30 @@ std::optional<std::vector<ObjectTransitSitter>> json_sitter_array(
     return sitters;
 }
 
+std::vector<ScriptGrant> json_grant_array(std::string_view document) {
+    std::vector<ScriptGrant> grants;
+    constexpr std::string_view marker = "\"grants\":[";
+    const auto start = document.find(marker);
+    if (start == std::string_view::npos) return grants;
+    auto rest = document.substr(start + marker.size());
+    while (!rest.empty() && rest.front() != ']') {
+        const auto close = rest.find('}');
+        if (close == std::string_view::npos) break;
+        const auto element = rest.substr(0, close);
+        const auto number = [&](std::string_view name) {
+            return static_cast<std::int32_t>(json_number_field(element, name).value_or(0));
+        };
+        ScriptGrant grant{std::string(json_string_field(element, "scriptObjectId")),
+            std::string(json_string_field(element, "scriptItemId")),
+            std::string(json_string_field(element, "agentId")), number("mask"), number("controls"),
+            number("accept") != 0, number("passOn") != 0, number("held")};
+        if (!grant.object_id.empty() && !grant.item_id.empty() && !grant.agent_id.empty())
+            grants.push_back(std::move(grant));
+        rest.remove_prefix(close + 1);
+    }
+    return grants;
+}
+
 // The nested linkset asset, lifted out whole. It is itself JSON, so it travels
 // raw rather than escaped into a string: the crossing hands the destination
 // the same bytes a take would have written, and the destination reads them
@@ -392,6 +416,15 @@ std::string encode_object_transit(const ObjectTransit& transit) {
                    ",\"animationSources\":" + animation_sources + '}';
     }
     sitters.push_back(']');
+    std::string grants{'['};
+    for (const auto& grant : transit.grants)
+        grants += (grants.size() == 1 ? "" : ",") + std::string{"{\"scriptObjectId\":"} +
+            quoted_string(grant.object_id) + ",\"scriptItemId\":" + quoted_string(grant.item_id) +
+            ",\"agentId\":" + quoted_string(grant.agent_id) + ",\"mask\":" + std::to_string(grant.mask) +
+            ",\"controls\":" + std::to_string(grant.controls) + ",\"accept\":" + (grant.accept ? "1" : "0") +
+            ",\"passOn\":" + (grant.pass_on ? "1" : "0") +
+            ",\"held\":" + std::to_string(grant.held) + '}';
+    grants.push_back(']');
     return std::string{"{\"id\":"} + quoted_string(transit.id) +
         ",\"sourceRegionId\":" + quoted_string(transit.source_region_id) +
         ",\"destinationRegionId\":" + quoted_string(transit.destination_region_id) +
@@ -409,7 +442,7 @@ std::string encode_object_transit(const ObjectTransit& transit) {
         ",\"angularVelocity\":" + number_array(transit.angular_velocity) +
         // After every top-level field the parser finds by name, so a rider's
         // own "position" is never mistaken for the object's.
-        ",\"sitters\":" + sitters +
+        ",\"sitters\":" + sitters + ",\"grants\":" + grants +
         ",\"linkset\":" + transit.linkset + "}";
 }
 
@@ -432,6 +465,7 @@ std::optional<ObjectTransit> parse_object_transit(std::string_view document) {
         document.substr(0, document.find("\"linkset\":")), "sitters");
     if (!sitters) return std::nullopt;
     transit.sitters = *sitters;
+    transit.grants = json_grant_array(document.substr(0, document.find("\"linkset\":")));
     {
         const auto before_linkset = document.substr(0, document.find("\"linkset\":"));
         const auto facet_x = json_number_field(before_linkset, "facetGridX");

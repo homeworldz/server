@@ -206,6 +206,9 @@ struct Entity {
     // llPassCollisions: a collision with this child prim is told to the
     // root's scripts as well as its own.
     bool pass_collisions{};
+    // What scripts have the object doing, a vehicle or a steady force or
+    // target, as motion::encode writes it. On the root only.
+    std::string motion;
     std::uint8_t click_action{};
     Vector3 camera_eye_offset;
     Vector3 camera_at_offset;

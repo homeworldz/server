@@ -1942,6 +1942,30 @@ bool parcel_codecs() {
         if (!request || request->sequence_id != 3 || request->flags != 2 || request->local_id != 5)
             return false;
     }
+    // Script controls, cameras and the view's shape.
+    {
+        const auto take = encode_script_control_change(true, 0x33, false);
+        const std::vector<std::byte> wire{std::byte{0xff}, std::byte{0xff}, std::byte{0}, std::byte{189},
+            std::byte{1}, std::byte{1}, std::byte{0x33}, std::byte{0}, std::byte{0}, std::byte{0}, std::byte{0}};
+        if (take != wire) return false;
+        const std::vector<std::pair<std::int32_t, float>> rules{{12, 1.0F}, {7, 5.0F}};
+        const auto camera = encode_set_follow_cam({}, rules);
+        if (camera.size() != 4 + 16 + 1 + 16 || camera[3] != std::byte{159} || camera[20] != std::byte{2} ||
+            camera[21] != std::byte{12} || camera[29] != std::byte{7})
+            return false;
+        if (encode_clear_follow_cam({}).size() != 20) return false;
+        std::vector<std::byte> payload(48, std::byte{0});
+        payload[0] = std::byte{0xff}; payload[1] = std::byte{0xff}; payload[3] = std::byte{82};
+        write_u32(payload, 44, 0x3F800000);
+        const auto view = decode_agent_fov(payload);
+        if (!view || view->vertical_angle != 1.0F || decode_agent_height_width(payload)) return false;
+        payload[3] = std::byte{83};
+        write_u32(payload, 44, (1920U << 16) | 1080U);
+        const auto window = decode_agent_height_width(payload);
+        if (!window || window->height != 1080 || window->width != 1920) return false;
+        payload[3] = std::byte{192};
+        if (!decode_force_script_control_release(payload) || decode_agent_fov(payload)) return false;
+    }
     // ParcelSetOtherCleanTime (Low 200): [id][agent][session][local][minutes]
     {
         std::vector<std::byte> payload(44, std::byte{0});

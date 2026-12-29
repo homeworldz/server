@@ -33,7 +33,7 @@ client.
 | 3. Interactive Physical World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 3 progress: 50%">50%</progress> | 50% |
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
 | 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="14" aria-label="Phase 5 progress: 14%">14%</progress> | 14% |
-| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="55" aria-label="Phase 6 progress: 55%">55%</progress> | 55% |
+| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="61" aria-label="Phase 6 progress: 61%">61%</progress> | 61% |
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
 | 9. Modernized Communications Transport | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="70" aria-label="Phase 9 progress: 70%">70%</progress> | 70% |
@@ -321,12 +321,13 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 ### Vehicles and physical objects
 
 - [x] Move, edit, take, and restore dynamic objects without losing physics state.
-- [ ] Add the Second Life vehicle parameter model.
-- [ ] Make `llSetVehicleType` produce each standard vehicle type.
-- [ ] Synchronize driver controls, vehicle motion, cameras, and passengers.
-- [ ] Keep a vehicle's object, contents, permissions, passengers, and physics together as one bundle.
+- [x] Add the Second Life vehicle parameter model.
+- [x] Make `llSetVehicleType` produce each standard vehicle type.
+- [x] Synchronize driver controls, vehicle motion, cameras, and passengers.
+- [x] Keep a vehicle's object, contents, permissions, passengers, and physics together as one bundle.
 - [ ] Add load, tunneling, stacking, recovery, and abusive-object safeguards.
-- [ ] Cross a vehicle at a region border with its motion, script, and passengers intact.
+- [x] Push, hover, and steer objects and avatars by scripted forces, impulses, and targets.
+- [x] Cross a vehicle at a region border with its motion, script, and passengers intact.
 
 ## Phase 7: Reliable Operations and Distribution
 

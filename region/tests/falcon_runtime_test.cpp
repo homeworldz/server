@@ -1379,5 +1379,31 @@ int main() {
         assert(runtime.hold_object("box", true));
         assert(runtime.rez({"a", "one", "copy", "owner"}, source, true, runtime.capture("box", "one")).running);
     }
+    // An event that repeats is not piled up on a script that is behind, and a
+    // script that starts over can be told from one that has not.
+    {
+        std::vector<std::string> said;
+        homeworldz::script::FalconRuntime runtime(
+            [&](const homeworldz::script::FalconHostMessage& message) { said.push_back(message.text); });
+        assert(runtime.rez({"a", "one", "box", "owner"}, R"(default {
+            control(key id, integer level, integer edge) { llOwnerSay((string)level + "/" + (string)edge); }
+            touch_start(integer c) { llResetScript(); } })", true).running);
+        const auto settle = [&] { for (int i = 0; i < 8; ++i) runtime.run_tick(); };
+        settle();
+        using homeworldz::script::Value;
+        const std::vector<Value> held{Value::make_key("k"), Value::make_integer(1), Value::make_integer(0)};
+        assert(runtime.dispatch_repeat("box", "one", "control", held));
+        assert(!runtime.dispatch_repeat("box", "one", "control", held));
+        assert(runtime.dispatch_to_script("box", "one", "control",
+            {Value::make_key("k"), Value::make_integer(0), Value::make_integer(1)}));
+        settle();
+        assert((said == std::vector<std::string>{"1/0", "0/1"}));
+        assert(runtime.dispatch_repeat("box", "one", "control", held));
+        assert(!runtime.dispatch_repeat("box", "none", "control", held) && !runtime.times_reset("box", "none"));
+        const auto before = runtime.times_reset("box", "one");
+        assert(before && runtime.dispatch_touch_start("box") == 1);
+        settle();
+        assert(runtime.times_reset("box", "one") == *before + 1);
+    }
     return 0;
 }

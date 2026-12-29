@@ -840,6 +840,27 @@ struct ParcelAccessListEntry {
     std::uint32_t flags{};
 };
 
+// ScriptControlChange (Low 189): tells a viewer that a script has taken, or let
+// go of, some of its controls, and whether they still do what they usually do.
+std::vector<std::byte> encode_script_control_change(bool take, std::uint32_t controls, bool pass_on);
+// ForceScriptControlRelease (Low 192): Release Keys.
+std::optional<AgentMessage> decode_force_script_control_release(std::span<const std::byte> payload);
+// SetFollowCamProperties (Low 159) and ClearFollowCamProperties (Low 160): how
+// an object an avatar sits on or wears has its camera follow.
+std::vector<std::byte> encode_set_follow_cam(const Uuid& object_id,
+                                             std::span<const std::pair<std::int32_t, float>> properties);
+std::vector<std::byte> encode_clear_follow_cam(const Uuid& object_id);
+// AgentFOV (Low 82) and AgentHeightWidth (Low 83): the shape of its view.
+struct AgentFieldOfView : AgentMessage {
+    float vertical_angle{};
+};
+struct AgentWindow : AgentMessage {
+    std::uint16_t height{};
+    std::uint16_t width{};
+};
+std::optional<AgentFieldOfView> decode_agent_fov(std::span<const std::byte> payload);
+std::optional<AgentWindow> decode_agent_height_width(std::span<const std::byte> payload);
+
 // ParcelSetOtherCleanTime (Low 200): how many minutes others' objects may stay
 // on a parcel, 0 for as long as they like.
 struct ParcelCleanTime {

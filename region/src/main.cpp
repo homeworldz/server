@@ -44,11 +44,13 @@
 #include "homeworldz/falcon_runtime.h"
 #include "homeworldz/script/library.h"
 #include "homeworldz/linkset_data.h"
+#include "homeworldz/motion.h"
 #include "homeworldz/script_collisions.h"
 #include "homeworldz/script_urls.h"
 #include "homeworldz/instant_messages.h"
 #include "homeworldz/script_crypto.h"
 #include "homeworldz/script_http.h"
+#include "homeworldz/script_controls.h"
 #include "homeworldz/script_prim.h"
 #include "homeworldz/grid_client.h"
 #include "homeworldz/session_server.h"
@@ -220,6 +222,14 @@ struct LiveAvatar {
     // The viewer's walk/run gait, from SetAlwaysRun. False until the viewer
     // says otherwise, which it does on arrival as well as on toggle.
     bool always_run{};
+    // Its controls as they last came, before any script took some of them,
+    // and the mouse buttons it is holding.
+    std::uint32_t raw_controls{};
+    std::uint32_t mouse_buttons{};
+    // The shape of its view, once the viewer has said: radians up and down,
+    // and width over height.
+    float field_of_view{};
+    float view_aspect{};
     homeworldz::physics::CharacterId physics_character{};
     std::chrono::steady_clock::time_point restored_flying_until{};
     std::string outbound_transit_id;
@@ -1533,6 +1543,13 @@ void apply_object_asset(
     entity.pass_touches = asset.pass_touches;
     entity.volume_detect = asset.volume_detect;
     entity.pass_collisions = asset.pass_collisions;
+    entity.motion = asset.motion;
+    if (!entity.motion.empty()) {
+        // A target is a place in the region it was set in.
+        auto motion = homeworldz::motion::decode(entity.motion);
+        motion.move.reset();
+        entity.motion = homeworldz::motion::encode(motion);
+    }
     entity.hover_text = asset.hover_text;
     entity.hover_color = asset.hover_color;
     entity.omega = asset.omega;
@@ -3546,6 +3563,9 @@ int main(int argc, char* argv[]) {
         homeworldz::region::SeatPose pose;
         std::chrono::steady_clock::time_point expires;
         std::vector<homeworldz::viewer::AvatarAnimationEntry> animations;
+        // Until its region has handed it over, that region waits for this one
+        // and answers nothing, so nothing is asked of it.
+        std::chrono::steady_clock::time_point handed_over_by;
     };
     std::unordered_map<std::string, ExpectedRider> expected_riders;
     // Sessions whose avatar lives in a neighbour and which hold a child circuit
@@ -3857,13 +3877,43 @@ int main(int argc, char* argv[]) {
     std::uint64_t event_id{};
     std::uint64_t next_inventory_asset_xfer{1};
     // What each script has been granted (ADR 0040), keyed "object|item" as the
-    // runtime keys its scripts. Only PERMISSION_TRIGGER_ANIMATION exists, and
-    // only for the avatar seated on the script's linkset; standing revokes it.
+    // runtime keys its scripts, and what it has done with it: the controls it
+    // has taken, and whether it has moved the camera.
     struct ScriptPermission {
         std::string agent_id;
         std::int32_t mask{};
+        homeworldz::region::ControlGrab grab;
+        std::uint32_t held{};   // the controls it was last told are down
+        std::chrono::steady_clock::time_point next_repeat{};
+        bool camera{};
+        // How often the script had started over when this was granted, since
+        // starting over loses it. Unknown until the script is running here.
+        std::optional<std::uint64_t> resets;
+        std::chrono::steady_clock::time_point agent_seen{};
     };
     std::unordered_map<std::string, ScriptPermission> script_permissions;
+    // What scripts have moving objects doing, by root, as it runs. The entity
+    // keeps the same as text, for saving.
+    struct LiveMotion {
+        homeworldz::motion::Motion motion;
+        double mass{1.0};
+        homeworldz::scene::Vector3 size{1.0, 1.0, 1.0};
+        std::chrono::steady_clock::time_point next_measure{};
+    };
+    std::unordered_map<homeworldz::scene::EntityId, LiveMotion> live_motions;
+    // llTarget and llRotTarget: told while the object is there, or is not.
+    struct ScriptTarget {
+        std::string script_key;
+        std::int32_t handle{};
+        homeworldz::scene::EntityId root{};
+        bool rotation{};
+        homeworldz::scene::Vector3 position;
+        homeworldz::motion::Rotation facing{0.0, 0.0, 0.0, 1.0};
+        double within{};
+        std::optional<std::uint64_t> resets;
+    };
+    std::vector<ScriptTarget> script_targets;
+    std::int32_t next_script_target{1};
     // What a script has asked an avatar for by dialog and not yet heard
     // back about, with whatever came without asking.
     struct ScriptPermissionRequest {
@@ -4067,6 +4117,10 @@ int main(int argc, char* argv[]) {
     const auto land_runs_scripts = [&](const homeworldz::scene::Entity& entity) {
         const auto* root = entity.parent_id == 0 ? &entity : scene.find(entity.parent_id);
         if (!parcels || !root || root->attachment_point != 0) return true;
+        // One that someone is driving goes on, so that a vehicle does not die
+        // under its driver at a parcel line.
+        for (const auto& [key, granted] : script_permissions)
+            if (granted.grab.taken && key.compare(0, key.find('|'), entity.object_id) == 0) return true;
         const auto* parcel = parcels->parcel_at(static_cast<float>(root->position.x),
                                                 static_cast<float>(root->position.y));
         return !parcel || homeworldz::parcel::can_run_scripts(*parcel, root->owner_id, region_owner_id);
@@ -5060,6 +5114,17 @@ int main(int argc, char* argv[]) {
                       << std::endl;
             return false;
         }
+        for (const auto& grant : transit.grants) {
+            ScriptPermission kept{grant.agent_id, grant.mask};
+            kept.grab = {grant.controls != 0, static_cast<std::uint32_t>(grant.controls), grant.accept,
+                         grant.pass_on};
+            kept.held = static_cast<std::uint32_t>(grant.held);
+            kept.agent_seen = when;
+            script_permissions.insert_or_assign(grant.object_id + '|' + grant.item_id, std::move(kept));
+        }
+        // What drives it goes on from the next step.
+        if (const auto* root = scene.find(created.front()); root && !root->motion.empty())
+            live_motions[root->id].motion = homeworldz::motion::decode(root->motion);
         for (const auto entity_id : created) {
             const auto* entity = scene.find(entity_id);
             if (!entity) continue;
@@ -5216,9 +5281,27 @@ int main(int argc, char* argv[]) {
                                    state.linear_velocity.z};
         transit.angular_velocity = {state.angular_velocity.x, state.angular_velocity.y,
                                     state.angular_velocity.z};
+        if (const auto live = live_motions.find(root_id); live != live_motions.end())
+            root->motion = homeworldz::motion::encode(live->second.motion);
         transit.linkset = homeworldz::asset::serialize_linkset_asset(
             *root, children, running_script_state);
         transit.sitters = riders;
+        // What its riders have let its scripts do goes too, so that the driver
+        // of a vehicle goes on driving it.
+        for (const auto& [key, granted] : script_permissions) {
+            const auto bar = key.find('|');
+            const auto scripted = key.substr(0, bar);
+            if (std::none_of(riders.begin(), riders.end(),
+                    [&](const auto& rider) { return rider.agent_id == granted.agent_id; }) ||
+                std::none_of(part_ids.begin(), part_ids.end(), [&](const auto id) {
+                    const auto* part = scene.find(id);
+                    return part && part->object_id == scripted;
+                }))
+                continue;
+            transit.grants.push_back({scripted, key.substr(bar + 1), granted.agent_id, granted.mask,
+                granted.grab.taken ? static_cast<std::int32_t>(granted.grab.controls) : 0,
+                granted.grab.accept, granted.grab.pass_on, static_cast<std::int32_t>(granted.held)});
+        }
         // The same document, addressed back here: what rebuilds the object if
         // the far side never takes it. Built before the removal, because after
         // it there is nothing left to serialize.
@@ -5243,6 +5326,11 @@ int main(int argc, char* argv[]) {
         }
         std::vector<std::uint32_t> killed;
         std::vector<std::string> named;
+        std::erase_if(script_permissions, [&](const auto& entry) {
+            return std::any_of(transit.grants.begin(), transit.grants.end(), [&](const auto& grant) {
+                return entry.first == grant.object_id + '|' + grant.item_id;
+            });
+        });
         for (const auto part : part_ids) {
             // Its body too, or the object it was stays behind as an invisible
             // solid: an avatar that stood up where the seat had been stood on
@@ -5935,6 +6023,13 @@ int main(int argc, char* argv[]) {
     constexpr std::int32_t changed_link = 0x20;
     constexpr std::int32_t permission_trigger_animation = 0x10;
     constexpr std::int32_t permission_change_links = 0x80;
+    constexpr std::int32_t permission_take_controls = 0x4;
+    constexpr std::int32_t permission_track_camera = 0x400;
+    constexpr std::int32_t permission_control_camera = 0x800;
+    // What a seat may do to its sitter, and what is worn to its wearer,
+    // without asking.
+    constexpr std::int32_t permissions_unasked = permission_trigger_animation | permission_take_controls |
+        permission_track_camera | permission_control_camera;
     const auto entity_id_by_object_id = [&](std::string_view object_id) {
         for (const auto& [entity_id, candidate] : scene.entities())
             if (candidate.object_id == object_id) return entity_id;
@@ -6038,6 +6133,43 @@ int main(int argc, char* argv[]) {
     // passes `departing` and tells no viewer: the avatar is killed for this
     // region's viewers, and its own viewer, now seated by the destination,
     // would take the late animation list as standing up.
+    const auto tell_viewer_of = [&](const std::string& agent_id, const std::vector<std::byte>& payload) {
+        for (const auto& [endpoint, live] : avatars) {
+            if (live.user_id != agent_id || live.transport != AvatarTransport::lludp) continue;
+            if (const auto sent = circuits.send(endpoint, payload, true, std::chrono::steady_clock::now()))
+                static_cast<void>(send_udp(viewer_server, endpoint, *sent));
+        }
+    };
+    // Tells the viewer which of its controls a script has taken, or has let go
+    // of: the ones that no longer do what they usually do, or else the ones
+    // the script only hears of.
+    const auto tell_of_grab = [&](const ScriptPermission& granted, bool take) {
+        const auto blocked = homeworldz::region::blocked_controls(granted.grab);
+        const auto told = blocked != 0 ? blocked
+            : granted.grab.accept ? granted.grab.controls : 0U;
+        if (granted.grab.taken && told != 0)
+            tell_viewer_of(granted.agent_id,
+                           homeworldz::viewer::encode_script_control_change(take, told, blocked == 0));
+    };
+    const auto release_controls = [&](ScriptPermission& granted) {
+        tell_of_grab(granted, false);
+        granted.grab = {};
+        granted.held = 0;
+    };
+    const auto release_camera = [&](const std::string& script_key, ScriptPermission& granted) {
+        if (!granted.camera) return;
+        granted.camera = false;
+        if (const auto object = homeworldz::viewer::parse_uuid(script_key.substr(0, script_key.find('|'))))
+            tell_viewer_of(granted.agent_id, homeworldz::viewer::encode_clear_follow_cam(*object));
+    };
+    // Everything a script was granted, taken back.
+    const auto drop_permission = [&](const std::string& script_key) {
+        const auto found = script_permissions.find(script_key);
+        if (found == script_permissions.end()) return;
+        release_controls(found->second);
+        release_camera(script_key, found->second);
+        script_permissions.erase(found);
+    };
     const auto release_seat = [&](const std::string& key, std::chrono::steady_clock::time_point when,
                                   bool departing = false)
         -> std::optional<LiveAvatar::Seat> {
@@ -6062,7 +6194,9 @@ int main(int argc, char* argv[]) {
             if (entry.second.agent_id != live.user_id ||
                 !seat_objects.contains(entry.first.substr(0, entry.first.find('|'))))
                 return false;
-            entry.second.mask &= ~permission_trigger_animation;
+            entry.second.mask &= ~permissions_unasked;
+            release_controls(entry.second);
+            release_camera(entry.first, entry.second);
             return entry.second.mask == 0;
         });
         if (seat.prim != 0) tell_linkset_changed(seat.root);
@@ -6114,7 +6248,8 @@ int main(int argc, char* argv[]) {
                                    const homeworldz::scene::Entity& root,
                                    const homeworldz::region::SeatPose& pose,
                                    std::chrono::steady_clock::time_point when,
-                                   std::vector<homeworldz::viewer::AvatarAnimationEntry> carried = {}) {
+                                   std::vector<homeworldz::viewer::AvatarAnimationEntry> carried = {},
+                                   bool crossed = false) {
         if (physics_world && live.physics_character != 0) {
             physics_world->remove_character(live.physics_character);
             live.physics_character = 0;
@@ -6156,7 +6291,9 @@ int main(int argc, char* argv[]) {
                 key, homeworldz::viewer::encode_avatar_sit_response(response), true, when))
             static_cast<void>(send_udp(viewer_server, key, *outgoing));
         announce_avatar(live, when);
-        tell_linkset_changed(root.id);
+        // A rider arriving with its seat never left it, and nothing is linked
+        // that was not before.
+        if (!crossed) tell_linkset_changed(root.id);
         std::cout << "{\"level\":\"info\",\"message\":\"avatar seated\",\"agent\":"
                   << homeworldz::api::json_string(live.user_id) << ",\"prim\":" << seat_prim.id
                   << ",\"root\":" << root.id << ",\"sitTarget\":"
@@ -6284,13 +6421,274 @@ int main(int argc, char* argv[]) {
         const auto pending = script_permission_requests.find(object_id + '|' + item_id);
         if (pending == script_permission_requests.end() || pending->second.agent_id != agent_id) return;
         const auto granted = (questions & pending->second.asked) | pending->second.unasked;
-        if (granted != 0) script_permissions[pending->first] = {pending->second.agent_id, granted};
+        drop_permission(pending->first);
+        if (granted != 0) {
+            ScriptPermission given{pending->second.agent_id, granted};
+            given.resets = falcon.times_reset(object_id, item_id);
+            given.agent_seen = std::chrono::steady_clock::now();
+            script_permissions.insert_or_assign(pending->first, std::move(given));
+        }
         script_permission_requests.erase(pending);
         const bool queued = falcon.dispatch_to_script(
             object_id, item_id, "run_time_permissions", {homeworldz::script::Value::make_integer(granted)});
         std::cout << "{\"level\":\"info\",\"message\":\"script permission answered\","
                      "\"mask\":" << granted << ",\"eventQueued\":" << (queued ? "true" : "false")
                   << "}" << std::endl;
+    };
+    // An avatar's controls on their way to it: scripts that have taken some are
+    // told of what changed, and what they took is left out.
+    const auto through_script_controls = [&](LiveAvatar& live, std::uint32_t flags,
+                                             std::chrono::steady_clock::time_point when) {
+        live.raw_controls = flags;
+        const auto down = homeworldz::region::held_controls(flags, live.mouse_buttons);
+        std::uint32_t blocked = 0;
+        for (auto& [key, granted] : script_permissions) {
+            if (!granted.grab.taken || granted.agent_id != live.user_id) continue;
+            blocked |= homeworldz::region::blocked_controls(granted.grab);
+            const auto object_id = key.substr(0, key.find('|'));
+            bool seated = false;
+            if (live.seat && live.seat->prim != 0)
+                for (const auto part_id : linkset_of(live.seat->root))
+                    if (const auto* part = scene.find(part_id)) seated = seated || part->object_id == object_id;
+            const auto held = down & homeworldz::region::heard_controls(granted.grab, seated);
+            const auto edge = held ^ granted.held;
+            if (edge == 0) continue;
+            granted.held = held;
+            granted.next_repeat = when + std::chrono::milliseconds(100);
+            static_cast<void>(falcon.dispatch_to_script(object_id, key.substr(key.find('|') + 1), "control",
+                {homeworldz::script::Value::make_key(live.user_id),
+                 homeworldz::script::Value::make_integer(static_cast<std::int32_t>(held)),
+                 homeworldz::script::Value::make_integer(static_cast<std::int32_t>(edge))}));
+        }
+        return homeworldz::region::without_controls(flags, blocked);
+    };
+    // Whatever a script keeps the region doing ends when it starts over or
+    // goes. One whose object has just crossed here is not running yet, and is
+    // waited for.
+    const auto script_ended = [&](const std::string& key, std::optional<std::uint64_t>& resets) {
+        const auto object_id = key.substr(0, key.find('|'));
+        const auto item_id = key.substr(key.find('|') + 1);
+        const auto times = falcon.times_reset(object_id, item_id);
+        if (times) {
+            if (!resets) resets = times;
+            return *resets != *times;
+        }
+        const auto* holder = scene.find(entity_id_by_object_id(object_id));
+        return !holder || std::none_of(holder->task_inventory.begin(), holder->task_inventory.end(),
+                                       [&](const auto& item) { return item.item_id == item_id; });
+    };
+    // Changes what a root is doing, and keeps it with the object.
+    const auto change_motion = [&](homeworldz::scene::EntityId root_id, auto&& change) {
+        auto* root = scene.find(root_id);
+        if (!root) return;
+        auto [live, fresh] = live_motions.try_emplace(root_id);
+        if (fresh) live->second.motion = homeworldz::motion::decode(root->motion);
+        const int type = live->second.motion.vehicle.type;
+        change(live->second.motion);
+        root->motion = homeworldz::motion::encode(live->second.motion);
+        const bool slides = (type != 0) != (live->second.motion.vehicle.type != 0);
+        if (root->motion.empty()) live_motions.erase(live);
+        // Becoming a vehicle, or ceasing to be, changes how it rubs along.
+        if (slides && root->physical) synchronize_physics_object(*root);
+    };
+    // Its mass on llGetMass's scale and how big it is, now and then, since
+    // finding its prims means looking through the region.
+    const auto measure_motion = [&](const homeworldz::scene::Entity& root, LiveMotion& live,
+                                    std::chrono::steady_clock::time_point when) {
+        if (when < live.next_measure) return;
+        live.next_measure = when + std::chrono::seconds(1);
+        live.mass = 0.0;
+        homeworldz::scene::Vector3 reach;
+        for (const auto id : linkset_of(root.id)) {
+            const auto* part = scene.find(id);
+            if (!part) continue;
+            live.mass += part->scale.x * part->scale.y * part->scale.z * part->physics_density / 100.0;
+            const auto at = part->id == root.id ? homeworldz::scene::Vector3{} : part->local_position;
+            reach = {(std::max)(reach.x, std::abs(at.x) + part->scale.x / 2),
+                     (std::max)(reach.y, std::abs(at.y) + part->scale.y / 2),
+                     (std::max)(reach.z, std::abs(at.z) + part->scale.z / 2)};
+        }
+        live.size = {reach.x * 2, reach.y * 2, reach.z * 2};
+    };
+    // An avatar weighs what Second Life says one does.
+    constexpr double avatar_mass = 1.9;
+    const auto wearer_of = [&](const homeworldz::scene::Entity& root) -> LiveAvatar* {
+        if (root.attachment_point == 0) return nullptr;
+        for (auto& [key, live] : avatars) {
+            static_cast<void>(key);
+            if (live.entity_id == root.parent_id) return &live;
+        }
+        return nullptr;
+    };
+    // Changes at once how an object moves, or for something worn, its wearer.
+    // Only what is physical can be moved so.
+    const auto shove = [&](const homeworldz::scene::Entity& root, homeworldz::scene::Vector3 velocity,
+                           homeworldz::scene::Vector3 spin) {
+        constexpr double fastest = 200.0;
+        const double speed = std::sqrt(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z);
+        if (!std::isfinite(speed) || !std::isfinite(spin.x + spin.y + spin.z)) return;
+        if (speed > fastest)
+            velocity = {velocity.x * fastest / speed, velocity.y * fastest / speed, velocity.z * fastest / speed};
+        if (root.attachment_point != 0) {
+            if (auto* wearing = wearer_of(root); wearing && !wearing->seat) wearing->controller.push(velocity);
+            return;
+        }
+        if (!physics_world || !physics_scene || !root.physical || root.phantom ||
+            physics_edit_suspended.contains(root.id))
+            return;
+        physics_world->add_velocity(physics_scene->body_id(root.id), velocity, spin);
+    };
+    // One physics step's worth of what scripts have objects doing.
+    const auto drive_motions = [&](double seconds, std::chrono::steady_clock::time_point when, bool worn) {
+        for (auto entry = live_motions.begin(); entry != live_motions.end();) {
+            auto& [root_id, live] = *entry;
+            const auto* root = scene.find(root_id);
+            if (!root || root->motion.empty() || (root->parent_id != 0 && root->attachment_point == 0)) {
+                entry = live_motions.erase(entry);
+                continue;
+            }
+            ++entry;
+            if (worn != (root->attachment_point != 0)) continue;
+            homeworldz::motion::Surroundings around;
+            around.water = region_settings.water_height;
+            homeworldz::motion::Body body;
+            if (worn) {
+                auto* wearing = wearer_of(*root);
+                if (!wearing || wearing->seat) continue;
+                const auto& state = wearing->controller.state();
+                body.position = state.position;
+                body.velocity = state.velocity;
+                body.mass = avatar_mass;
+                around.ground = ground_height(*terrain_heightmap, body.position);
+                live.motion.turn.reset();
+                const auto change = homeworldz::motion::drive(live.motion, body, around, seconds);
+                if (live.motion.move) {
+                    wearing->controller.carry({body.velocity.x + change.velocity.x,
+                        body.velocity.y + change.velocity.y,
+                        body.velocity.z + change.velocity.z - homeworldz::motion::gravity * seconds});
+                } else if (!state.grounded || change.velocity.z > homeworldz::motion::gravity * seconds) {
+                    wearing->controller.lift_off();
+                    wearing->controller.push(change.velocity);
+                } else {
+                    wearing->controller.push({change.velocity.x, change.velocity.y, 0.0});
+                }
+                continue;
+            }
+            if (!root->physical || root->phantom || physics_edit_suspended.contains(root_id)) continue;
+            const auto body_id = physics_scene->body_id(root_id);
+            const auto state = physics_world->body_state(body_id);
+            if (!state) continue;
+            measure_motion(*root, live, when);
+            body.position = state->position;
+            body.velocity = state->linear_velocity;
+            body.spin = state->angular_velocity;
+            body.rotation = state->rotation;
+            body.mass = live.mass;
+            body.size = live.size;
+            around.ground = ground_height(*terrain_heightmap, body.position);
+            if (std::isfinite(root->physics_gravity_multiplier))
+                around.gravity_multiplier = root->physics_gravity_multiplier;
+            if ((live.motion.vehicle.flags &
+                 (homeworldz::motion::flag::mouselook_steer | homeworldz::motion::flag::mouselook_bank)) != 0)
+                for (const auto& [key, driver] : avatars) {
+                    static_cast<void>(key);
+                    if (!driver.seat || driver.seat->root != root_id ||
+                        (driver.raw_controls & homeworldz::region::agent_mouselook) == 0)
+                        continue;
+                    const auto& seen = driver.controller.state();
+                    const auto axis = [](const std::array<float, 3>& v) {
+                        return homeworldz::scene::Vector3{v[0], v[1], v[2]};
+                    };
+                    around.mouselook = homeworldz::motion::from_axes(
+                        axis(seen.camera_at), axis(seen.camera_left), axis(seen.camera_up));
+                    break;
+                }
+            const auto change = homeworldz::motion::drive(live.motion, body, around, seconds);
+            physics_world->add_velocity(body_id, change.velocity, change.spin);
+        }
+    };
+    auto next_target_sweep = std::chrono::steady_clock::now();
+    auto next_grant_sweep = next_target_sweep;
+    // Ten times a second: keys still held, and targets reached or not.
+    const auto sweep_script_motion = [&](std::chrono::steady_clock::time_point when) {
+        using homeworldz::script::Value;
+        for (auto& [key, granted] : script_permissions) {
+            if (granted.held == 0 || when < granted.next_repeat) continue;
+            granted.next_repeat = when + std::chrono::milliseconds(100);
+            static_cast<void>(falcon.dispatch_repeat(key.substr(0, key.find('|')), key.substr(key.find('|') + 1),
+                "control", {Value::make_key(granted.agent_id),
+                            Value::make_integer(static_cast<std::int32_t>(granted.held)), Value::make_integer(0)}));
+        }
+        if (when >= next_target_sweep) {
+            next_target_sweep = when + std::chrono::milliseconds(100);
+            std::erase_if(script_targets, [&](auto& target) { return script_ended(target.script_key, target.resets); });
+            // One not_at_ for each script, however many targets it has.
+            std::unordered_map<std::string, bool> reached;
+            for (const auto& target : script_targets) {
+                const auto* root = scene.find(target.root);
+                if (!root) continue;
+                const auto* wearer = root->attachment_point != 0 ? scene.find(root->parent_id) : nullptr;
+                const auto& at = wearer ? wearer->position : root->position;
+                const auto facing = homeworldz::motion::with_w(wearer ? wearer->rotation : root->rotation);
+                const auto bar = target.script_key.find('|');
+                const auto object_id = target.script_key.substr(0, bar), item_id = target.script_key.substr(bar + 1);
+                bool there = false;
+                if (target.rotation) {
+                    const auto turn = homeworldz::motion::turn_between(facing, target.facing);
+                    there = std::sqrt(turn.x * turn.x + turn.y * turn.y + turn.z * turn.z) <= target.within;
+                    const auto value = [](const homeworldz::motion::Rotation& r) {
+                        return Value::make_rotation(r[0], r[1], r[2], r[3]);
+                    };
+                    if (there)
+                        static_cast<void>(falcon.dispatch_repeat(object_id, item_id, "at_rot_target",
+                            {Value::make_integer(target.handle), value(target.facing), value(facing)}));
+                } else {
+                    const double x = at.x - target.position.x, y = at.y - target.position.y, z = at.z - target.position.z;
+                    there = std::sqrt(x * x + y * y + z * z) <= target.within;
+                    if (there)
+                        static_cast<void>(falcon.dispatch_repeat(object_id, item_id, "at_target",
+                            {Value::make_integer(target.handle),
+                             Value::make_vector(target.position.x, target.position.y, target.position.z),
+                             Value::make_vector(at.x, at.y, at.z)}));
+                }
+                auto& any = reached[target.script_key + (target.rotation ? "|r" : "|p")];
+                any = any || there;
+            }
+            for (const auto& [which, there] : reached) {
+                if (there) continue;
+                const auto bar = which.find('|'), end = which.rfind('|');
+                static_cast<void>(falcon.dispatch_repeat(which.substr(0, bar), which.substr(bar + 1, end - bar - 1),
+                    which.back() == 'r' ? "not_at_rot_target" : "not_at_target", {}));
+            }
+        }
+        if (when < next_grant_sweep) return;
+        next_grant_sweep = when + std::chrono::seconds(1);
+        std::vector<std::string> ended;
+        for (auto& [key, granted] : script_permissions) {
+            const LiveAvatar* agent = nullptr;
+            for (const auto& [endpoint, live] : avatars) {
+                static_cast<void>(endpoint);
+                if (live.user_id == granted.agent_id) agent = &live;
+            }
+            if (agent) granted.agent_seen = when;
+            // Keys last heard of as down by a viewer gone quiet are up.
+            // One that has just arrived has not been heard from here yet.
+            const auto heard = agent ? agent->last_agent_update : granted.agent_seen;
+            if (granted.held != 0 && heard != std::chrono::steady_clock::time_point{} &&
+                when - heard > std::chrono::seconds(2)) {
+                static_cast<void>(falcon.dispatch_to_script(key.substr(0, key.find('|')),
+                    key.substr(key.find('|') + 1), "control",
+                    {Value::make_key(granted.agent_id), Value::make_integer(0),
+                     Value::make_integer(static_cast<std::int32_t>(granted.held))}));
+                granted.held = 0;
+            }
+            // Someone who left takes their controls with them. A rider still
+            // on the way across a border has a minute to arrive.
+            if (script_ended(key, granted.resets) ||
+                (granted.grab.taken && when - granted.agent_seen > std::chrono::minutes(1)))
+                ended.push_back(key);
+        }
+        for (const auto& key : ended) drop_permission(key);
     };
     // Collision events. Each physics step adds what it found touching; once
     // the tick's steps are done the pairs are followed and their scripts told.
@@ -6570,6 +6968,8 @@ int main(int argc, char* argv[]) {
         // that what the region held for it can go.
         if (name == "llResetScript") {
             release_script_urls(caller.object_id, caller.inventory_item_id);
+            drop_permission(script_key);
+            std::erase_if(script_targets, [&](const auto& target) { return target.script_key == script_key; });
             return std::nullopt;
         }
         // InWorldz's link forms of the inventory functions: the same question,
@@ -6802,17 +7202,20 @@ int main(int argc, char* argv[]) {
             return std::nullopt;
         }
         if (name == "llRequestPermissions" && args.size() == 2) {
-            // PERMISSION_TRIGGER_ANIMATION comes without asking to the avatar
-            // sitting on this linkset (ADR 0040). Anyone else is asked for it
-            // by a dialog, as the owner is for PERMISSION_CHANGE_LINKS, and
-            // the answer grants it. No other permission exists.
-            script_permissions.erase(script_key);
+            // Animating, taking controls and the camera come without asking
+            // from the avatar sitting on this linkset (ADR 0040) or wearing
+            // it. Anyone else is asked for them by a dialog, as the owner is
+            // for PERMISSION_CHANGE_LINKS, and the answer grants it. No other
+            // permission exists.
+            drop_permission(script_key);
             script_permission_requests.erase(script_key);
             const auto sitter = sitter_on_linkset();
-            const bool seated = !sitter.empty() && avatars.at(sitter).user_id == args[0].str;
-            auto wanted = args[1].integer & (permission_trigger_animation | permission_change_links);
+            const auto* worn = prim->attachment_point != 0 || prim->parent_id == 0 ? prim : scene.find(prim->parent_id);
+            const bool seated = (!sitter.empty() && avatars.at(sitter).user_id == args[0].str) ||
+                (worn && worn->attachment_point != 0 && worn->owner_id == args[0].str);
+            auto wanted = args[1].integer & (permissions_unasked | permission_change_links);
             if (args[0].str != prim->owner_id) wanted &= ~permission_change_links;
-            const auto unasked = seated ? wanted & permission_trigger_animation : 0;
+            const auto unasked = seated ? wanted & permissions_unasked : 0;
             const auto asked = wanted & ~unasked;
             if (asked != 0) {
                 const auto task = homeworldz::viewer::parse_uuid(caller.object_id);
@@ -6855,7 +7258,12 @@ int main(int argc, char* argv[]) {
                           << "}" << std::endl;
                 return std::nullopt;
             }
-            script_permissions[script_key] = {args[0].str, unasked};
+            {
+                ScriptPermission given{args[0].str, unasked};
+                given.resets = falcon.times_reset(caller.object_id, caller.inventory_item_id);
+                given.agent_seen = now_point;
+                script_permissions.insert_or_assign(script_key, std::move(given));
+            }
             const bool queued = falcon.dispatch_to_script(caller.object_id, caller.inventory_item_id,
                 "run_time_permissions", {Value::make_integer(unasked)});
             std::cout << "{\"level\":\"info\",\"message\":\"script permission granted\",\"mask\":"
@@ -8086,11 +8494,12 @@ int main(int argc, char* argv[]) {
                     mass += part->scale.x * part->scale.y * part->scale.z * part->physics_density / 100.0;
             return mass;
         };
+        // Something worn weighs what its wearer does.
         if (name == "llGetMass" || name == "llGetMassMKS")
-            return Value::make_float(mass_of(*own_root) * (name == "llGetMassMKS" ? 100.0 : 1.0));
+            return Value::make_float((wearer ? avatar_mass : mass_of(*own_root)) *
+                                     (name == "llGetMassMKS" ? 100.0 : 1.0));
         if (name == "llGetObjectMass" && args.size() == 1) {
-            // An avatar weighs what Second Life says one does.
-            if (avatar_keyed(args[0].str)) return Value::make_float(1.9);
+            if (avatar_keyed(args[0].str)) return Value::make_float(avatar_mass);
             const auto* other = entity_keyed(args[0].str);
             if (!other) return Value::make_float(0.0);
             const auto* other_root = other->attachment_point != 0 || other->parent_id == 0
@@ -8131,6 +8540,312 @@ int main(int argc, char* argv[]) {
                                          ? other : scene.find(other->parent_id);
             const auto box = box_of(other_root ? *other_root : *other);
             return Value::make_list({vector_of(box.first), vector_of(box.second)});
+        }
+        // How this object, or for something worn its wearer, moves.
+        const auto own_facing = homeworldz::motion::with_w(wearer ? wearer->rotation : own_root->rotation);
+        const auto in_region = [&](homeworldz::scene::Vector3 value, bool local) {
+            return local ? homeworldz::motion::rotate(value, own_facing) : value;
+        };
+        const auto own_weight = [&] { return (std::max)(wearer ? avatar_mass : mass_of(*own_root), 0.001); };
+        const auto own_gyration = [&] {
+            const auto box = box_of(*own_root);
+            const double x = box.second.x - box.first.x, y = box.second.y - box.first.y,
+                         z = box.second.z - box.first.z;
+            return (std::max)((x * x + y * y + z * z) / 12.0, 0.01);
+        };
+        const auto scaled = [](homeworldz::scene::Vector3 value, double by) {
+            return homeworldz::scene::Vector3{value.x * by, value.y * by, value.z * by};
+        };
+        if (name == "llApplyImpulse" && args.size() == 2) {
+            shove(*own_root, scaled(in_region(as_vector(args[0]), args[1].integer != 0), 1.0 / own_weight()), {});
+            return std::nullopt;
+        }
+        if (name == "llApplyRotationalImpulse" && args.size() == 2) {
+            shove(*own_root, {}, scaled(in_region(as_vector(args[0]), args[1].integer != 0),
+                                        1.0 / (own_weight() * own_gyration())));
+            return std::nullopt;
+        }
+        if ((name == "llSetVelocity" || name == "llSetAngularVelocity") && args.size() == 2) {
+            auto wanted = in_region(as_vector(args[0]), args[1].integer != 0);
+            homeworldz::scene::Vector3 moving, turning;
+            if (wearer) {
+                if (const auto* wearing = wearer_of(*own_root)) moving = wearing->controller.state().velocity;
+            } else if (physics_world && physics_scene) {
+                if (const auto state = physics_world->body_state(physics_scene->body_id(own_root->id))) {
+                    moving = state->linear_velocity;
+                    turning = state->angular_velocity;
+                }
+            }
+            if (name == "llSetVelocity")
+                shove(*own_root, {wanted.x - moving.x, wanted.y - moving.y, wanted.z - moving.z}, {});
+            else shove(*own_root, {}, {wanted.x - turning.x, wanted.y - turning.y, wanted.z - turning.z});
+            return std::nullopt;
+        }
+        if ((name == "llSetForce" || name == "llSetTorque") && args.size() == 2) {
+            const auto wanted = in_region(as_vector(args[0]), args[1].integer != 0);
+            change_motion(own_root->id, [&](auto& motion) {
+                (name == "llSetForce" ? motion.force : motion.torque) = wanted;
+            });
+            return std::nullopt;
+        }
+        if (name == "llSetForceAndTorque" && args.size() == 3) {
+            change_motion(own_root->id, [&](auto& motion) {
+                motion.force = in_region(as_vector(args[0]), args[2].integer != 0);
+                motion.torque = in_region(as_vector(args[1]), args[2].integer != 0);
+            });
+            return std::nullopt;
+        }
+        if (name == "llGetForce" || name == "llGetTorque") {
+            const auto live = live_motions.find(own_root->id);
+            const auto motion = live != live_motions.end() ? live->second.motion
+                                                           : homeworldz::motion::decode(own_root->motion);
+            return vector_of(name == "llGetForce" ? motion.force : motion.torque);
+        }
+        if (name == "llSetBuoyancy" && args.size() == 1) {
+            change_motion(own_root->id, [&](auto& motion) { motion.buoyancy = args[0].number(); });
+            return std::nullopt;
+        }
+        if ((name == "llSetHoverHeight" || name == "llGroundRepel") && args.size() == 3) {
+            const bool repel = name == "llGroundRepel";
+            change_motion(own_root->id, [&](auto& motion) {
+                if (repel && args[0].number() <= 0.0) motion.hover.reset();
+                else motion.hover = homeworldz::motion::Hover{args[0].number(), args[1].integer != 0,
+                                                             args[2].number(), repel};
+            });
+            return std::nullopt;
+        }
+        if (name == "llStopHover") {
+            change_motion(own_root->id, [](auto& motion) { motion.hover.reset(); });
+            return std::nullopt;
+        }
+        if (name == "llMoveToTarget" && args.size() == 2) {
+            if (args[1].number() > 0.0)
+                change_motion(own_root->id, [&](auto& motion) {
+                    motion.move = homeworldz::motion::MoveTarget{as_vector(args[0]), args[1].number()};
+                });
+            return std::nullopt;
+        }
+        if (name == "llStopMoveToTarget") {
+            change_motion(own_root->id, [](auto& motion) { motion.move.reset(); });
+            return std::nullopt;
+        }
+        if ((name == "llLookAt" || name == "llRotLookAt") && args.size() == 3) {
+            if (wearer) return std::nullopt;
+            homeworldz::motion::Rotation facing;
+            if (name == "llRotLookAt") {
+                const auto wanted = as_rotation(args[0]);
+                facing = homeworldz::motion::with_w(wanted);
+            } else {
+                const auto target = as_vector(args[0]);
+                facing = homeworldz::motion::look_along({target.x - own_root->position.x,
+                    target.y - own_root->position.y, target.z - own_root->position.z}, own_facing);
+            }
+            if (own_root->physical) {
+                change_motion(own_root->id, [&](auto& motion) {
+                    if (args[1].number() <= 0.0) motion.turn.reset();
+                    else motion.turn = homeworldz::motion::TurnTarget{facing, args[2].number()};
+                });
+            } else if (auto* whole = scene.find(own_root->id)) {
+                apply_rules({whole}, {Value::make_integer(8),
+                                      Value::make_rotation(facing[0], facing[1], facing[2], facing[3])});
+            }
+            return std::nullopt;
+        }
+        if (name == "llStopLookAt") {
+            change_motion(own_root->id, [](auto& motion) { motion.turn.reset(); });
+            return std::nullopt;
+        }
+        if ((name == "llTarget" || name == "llRotTarget") && args.size() == 2) {
+            const auto held = std::count_if(script_targets.begin(), script_targets.end(),
+                [&](const auto& target) { return target.script_key == script_key; });
+            if (held >= 32) return Value::make_integer(0);
+            ScriptTarget target;
+            target.script_key = script_key;
+            target.handle = next_script_target++;
+            target.root = own_root->id;
+            target.rotation = name == "llRotTarget";
+            if (target.rotation) target.facing = homeworldz::motion::with_w(as_rotation(args[0]));
+            else target.position = as_vector(args[0]);
+            target.within = std::abs(args[1].number());
+            target.resets = falcon.times_reset(caller.object_id, caller.inventory_item_id);
+            script_targets.push_back(target);
+            return Value::make_integer(target.handle);
+        }
+        if ((name == "llTargetRemove" || name == "llRotTargetRemove") && args.size() == 1) {
+            std::erase_if(script_targets, [&](const auto& target) {
+                return target.script_key == script_key && target.handle == args[0].integer &&
+                       target.rotation == (name == "llRotTargetRemove");
+            });
+            return std::nullopt;
+        }
+        // Vehicles.
+        if (name == "llSetVehicleType" && args.size() == 1) {
+            change_motion(own_root->id, [&](auto& motion) {
+                static_cast<void>(homeworldz::motion::set_type(motion.vehicle, args[0].integer));
+            });
+            return std::nullopt;
+        }
+        if ((name == "llSetVehicleFlags" || name == "llRemoveVehicleFlags") && args.size() == 1) {
+            const auto flags = static_cast<std::uint32_t>(args[0].integer);
+            change_motion(own_root->id, [&](auto& motion) {
+                if (name == "llSetVehicleFlags") motion.vehicle.flags |= flags;
+                else motion.vehicle.flags &= ~flags;
+            });
+            return std::nullopt;
+        }
+        if (name.starts_with("llSetVehicle") && args.size() == 2) {
+            change_motion(own_root->id, [&](auto& motion) {
+                if (name == "llSetVehicleFloatParam")
+                    static_cast<void>(homeworldz::motion::set_number(motion.vehicle, args[0].integer, args[1].number()));
+                else if (name == "llSetVehicleVectorParam")
+                    static_cast<void>(homeworldz::motion::set_vector(motion.vehicle, args[0].integer, as_vector(args[1])));
+                else if (name == "llSetVehicleRotationParam")
+                    static_cast<void>(homeworldz::motion::set_rotation(motion.vehicle, args[0].integer, as_rotation(args[1])));
+            });
+            return std::nullopt;
+        }
+        if (name == "llSetPhysicsMaterial" && args.size() == 5) {
+            const auto mask = args[0].integer;
+            for (const auto id : own_links())
+                if (auto* part = scene.find(id)) {
+                    if ((mask & 8) != 0) part->physics_gravity_multiplier = (std::clamp)(args[1].number(), -1.0, 28.0);
+                    if ((mask & 4) != 0) part->physics_restitution = (std::clamp)(args[2].number(), 0.0, 1.0);
+                    if ((mask & 2) != 0) part->physics_friction = (std::clamp)(args[3].number(), 0.0, 255.0);
+                    if ((mask & 1) != 0) part->physics_density = (std::clamp)(args[4].number(), 1.0, 22587.0);
+                }
+            if (!wearer) synchronize_physics_object(*own_root);
+            return std::nullopt;
+        }
+        if (name == "llPushObject" && args.size() == 4) {
+            // Weaker from further than 17 metres, as in Halcyon.
+            const auto weakened = [&](const homeworldz::scene::Vector3& at) {
+                const auto& from = wearer ? wearer->position : prim->position;
+                const double x = at.x - from.x, y = at.y - from.y, z = at.z - from.z;
+                const double distance = std::sqrt(x * x + y * y + z * z);
+                return distance <= 17.0 ? 1.0 : 1.0 / (1.0 + (distance - 17.0) / 5.0);
+            };
+            for (auto& [key, live] : avatars) {
+                static_cast<void>(key);
+                if (live.user_id != args[0].str) continue;
+                const auto& at = live.controller.state();
+                // Land that restricts pushing protects the people on it, but
+                // not from its own owner, nor anyone from their own scripts.
+                const auto* parcel = parcels ? parcels->parcel_at(static_cast<float>(at.position.x),
+                                                                  static_cast<float>(at.position.y)) : nullptr;
+                if (parcel && (parcel->flags & homeworldz::parcel::flag_restrict_push_object) != 0 &&
+                    prim->owner_id != live.user_id && prim->owner_id != parcel->owner_id &&
+                    !is_estate_manager(prim->owner_id))
+                    return std::nullopt;
+                auto push = as_vector(args[1]);
+                if (args[3].integer != 0)
+                    push = homeworldz::motion::rotate(push, homeworldz::motion::with_w(
+                        {at.rotation[0], at.rotation[1], at.rotation[2]}));
+                push = scaled(push, weakened(at.position));
+                if (live.seat) {
+                    // Someone seated is pushed with what they sit on.
+                    if (const auto* seat = scene.find(live.seat->root))
+                        shove(*seat, scaled(push, 1.0 / (std::max)(mass_of(*seat), 0.001)), {});
+                } else live.controller.push(scaled(push, (std::min)(1.0 / avatar_mass,
+                    200.0 / (std::max)(std::sqrt(push.x * push.x + push.y * push.y + push.z * push.z), 0.001))));
+                return std::nullopt;
+            }
+            const auto* target = entity_keyed(args[0].str);
+            if (target && target->attachment_point == 0 && target->parent_id != 0) target = scene.find(target->parent_id);
+            if (!target || target->attachment_point != 0) return std::nullopt;
+            const auto facing = homeworldz::motion::with_w(target->rotation);
+            const auto turned = [&](const Value& value) {
+                const auto push = as_vector(value);
+                return scaled(args[3].integer != 0 ? homeworldz::motion::rotate(push, facing) : push,
+                              weakened(target->position));
+            };
+            const double weight = (std::max)(mass_of(*target), 0.001);
+            const auto box = box_of(*target);
+            const double x = box.second.x - box.first.x, y = box.second.y - box.first.y, z = box.second.z - box.first.z;
+            shove(*target, scaled(turned(args[1]), 1.0 / weight),
+                  scaled(turned(args[2]), 1.0 / (weight * (std::max)((x * x + y * y + z * z) / 12.0, 0.01))));
+            return std::nullopt;
+        }
+        // Controls and the camera, of whoever has let this script have them.
+        const auto granted_for = [&](std::int32_t permission) -> ScriptPermission* {
+            const auto granted = script_permissions.find(script_key);
+            return granted == script_permissions.end() || (granted->second.mask & permission) == 0
+                       ? nullptr : &granted->second;
+        };
+        const auto complain = [&](const std::string& text) -> std::optional<Value> {
+            falcon.complain(caller, text);
+            return std::nullopt;
+        };
+        if (name == "llTakeControls" && args.size() == 3) {
+            auto* granted = granted_for(permission_take_controls);
+            if (!granted) return complain("llTakeControls: PERMISSION_TAKE_CONTROLS permission not set");
+            release_controls(*granted);
+            granted->grab = {true, static_cast<std::uint32_t>(args[0].integer), args[1].integer != 0,
+                             args[2].integer != 0};
+            tell_of_grab(*granted, true);
+            return std::nullopt;
+        }
+        if (name == "llReleaseControls") {
+            if (auto* granted = granted_for(permission_take_controls)) {
+                release_controls(*granted);
+                granted->mask &= ~permission_take_controls;
+            }
+            return std::nullopt;
+        }
+        if (name == "llSetCameraParams" || name == "llClearCameraParams") {
+            auto* granted = granted_for(permission_control_camera);
+            if (!granted) return complain(name + ": PERMISSION_CONTROL_CAMERA permission not set");
+            if (name == "llClearCameraParams") {
+                granted->camera = true;
+                release_camera(script_key, *granted);
+                return std::nullopt;
+            }
+            const auto object = homeworldz::viewer::parse_uuid(prim->object_id);
+            if (!object || args.size() != 1) return std::nullopt;
+            std::vector<std::pair<std::int32_t, float>> properties;
+            const auto& rules = args[0].items();
+            for (std::size_t at = 0; at + 1 < rules.size(); at += 2) {
+                const auto rule = rules[at].integer;
+                // An offset or a place is followed by its three parts, each a
+                // property of its own.
+                if (rule == 1 || rule == 13 || rule == 17) {
+                    if (rules[at + 1].type != Type::Vector) continue;
+                    for (int part = 0; part < 3; ++part)
+                        properties.emplace_back(rule + 1 + part,
+                            static_cast<float>(rules[at + 1].components[static_cast<std::size_t>(part)]));
+                } else if (rule >= 0 && rule <= 22) {
+                    properties.emplace_back(rule, static_cast<float>(rules[at + 1].number()));
+                }
+            }
+            if (properties.empty()) return std::nullopt;
+            granted->camera = true;
+            tell_viewer_of(granted->agent_id, homeworldz::viewer::encode_set_follow_cam(*object, properties));
+            return std::nullopt;
+        }
+        if (name == "llGetCameraPos" || name == "llGetCameraRot" || name == "llGetCameraFOV" ||
+            name == "llGetCameraAspect") {
+            const auto* granted = granted_for(permission_track_camera);
+            const LiveAvatar* seen = nullptr;
+            int facet = 0;
+            if (granted)
+                for (const auto& [key, live] : avatars)
+                    if (live.user_id == granted->agent_id) {
+                        seen = &live;
+                        facet = live.transport == AvatarTransport::session ? 0 : endpoint_facet_of(key);
+                    }
+            if (!granted) static_cast<void>(complain(name + ": PERMISSION_TRACK_CAMERA permission not set"));
+            if (name == "llGetCameraFOV") return Value::make_float(seen ? seen->field_of_view : 0.0);
+            if (name == "llGetCameraAspect") return Value::make_float(seen ? seen->view_aspect : 0.0);
+            if (name == "llGetCameraPos") {
+                if (!seen) return Value::make_vector(0.0, 0.0, 0.0);
+                const auto& at = seen->controller.state().camera_center;
+                return Value::make_vector(at[0] + facet_origin_x(facet), at[1] + facet_origin_y(facet), at[2]);
+            }
+            if (!seen) return Value::make_rotation(0.0, 0.0, 0.0, 1.0);
+            const auto& state = seen->controller.state();
+            const auto axis = [](const std::array<float, 3>& v) { return homeworldz::scene::Vector3{v[0], v[1], v[2]}; };
+            const auto turned = homeworldz::motion::from_axes(
+                axis(state.camera_at), axis(state.camera_left), axis(state.camera_up));
+            return Value::make_rotation(turned[0], turned[1], turned[2], turned[3]);
         }
         if (name == "llGetGeometricCenter" || name == "llGetCenterOfMass") {
             const auto box = box_of(*own_root);
@@ -12622,6 +13337,11 @@ int main(int argc, char* argv[]) {
                                     transit->position = {static_cast<float>(landing.x),
                                         static_cast<float>(landing.y), static_cast<float>(landing.z)};
                             }
+                            // Whatever the answer, its region waits no longer.
+                            if (transit)
+                                if (const auto rider = expected_riders.find(transit->agent_id);
+                                    rider != expected_riders.end())
+                                    rider->second.handed_over_by = {};
                             if (kept_out) {
                                 response = homeworldz::http::response_for_content(
                                     request, 403, "application/json",
@@ -13160,7 +13880,8 @@ int main(int argc, char* argv[]) {
                                         rider.prim_object_id,
                                         {{rider.position[0], rider.position[1], rider.position[2]},
                                          {rider.rotation[0], rider.rotation[1], rider.rotation[2]}},
-                                        arrival_now + std::chrono::seconds(60), std::move(playing)});
+                                        arrival_now + std::chrono::seconds(60), std::move(playing),
+                                        arrival_now + std::chrono::seconds(3)});
                                 }
                                 std::cout << "{\"level\":\"info\",\"message\":\"object crossing accepted\""
                                              ",\"transitId\":"
@@ -18727,7 +19448,7 @@ int main(int argc, char* argv[]) {
                                     if (seat_prim && seat_root && now < rider.expires &&
                                         occupant_key_of(seat_prim->id).empty())
                                         place_on_seat(endpoint, avatars.at(endpoint), *seat_prim,
-                                                      *seat_root, rider.pose, now, rider.animations);
+                                                      *seat_root, rider.pose, now, rider.animations, true);
                                     else
                                         std::cout << "{\"level\":\"warn\",\"message\":\"rider "
                                                      "arrived without its seat\",\"primObjectId\":"
@@ -19663,6 +20384,27 @@ int main(int argc, char* argv[]) {
                                             });
                             }
                         }
+                        if (const auto release =
+                                homeworldz::viewer::decode_force_script_control_release(packet->payload);
+                            release && release->agent_id == identity->agent_id &&
+                            release->session_id == identity->session_id) {
+                            const auto agent = homeworldz::viewer::format_uuid(identity->agent_id);
+                            for (auto& [key, granted] : script_permissions) {
+                                static_cast<void>(key);
+                                if (granted.agent_id != agent || !granted.grab.taken) continue;
+                                release_controls(granted);
+                                granted.mask &= ~permission_take_controls;
+                            }
+                        }
+                        if (const auto view = homeworldz::viewer::decode_agent_fov(packet->payload);
+                            view && view->agent_id == identity->agent_id)
+                            if (const auto live = avatars.find(endpoint); live != avatars.end())
+                                live->second.field_of_view = view->vertical_angle;
+                        if (const auto window = homeworldz::viewer::decode_agent_height_width(packet->payload);
+                            window && window->agent_id == identity->agent_id && window->height != 0)
+                            if (const auto live = avatars.find(endpoint); live != avatars.end())
+                                live->second.view_aspect =
+                                    static_cast<float>(window->width) / static_cast<float>(window->height);
                         if (const auto answer = homeworldz::viewer::decode_script_answer(packet->payload);
                             answer && answer->agent_id == identity->agent_id &&
                             answer->session_id == identity->session_id) {
@@ -21500,6 +22242,8 @@ int main(int argc, char* argv[]) {
                                     !homeworldz::parcel::can_fly(*parcel, avatar->second.user_id, region_owner_id))
                                     accepted.control_flags &= ~homeworldz::viewer::control_fly;
                             }
+                            accepted.control_flags =
+                                through_script_controls(avatar->second, accepted.control_flags, now);
                             avatar->second.controller.apply(accepted);
                             if ((update->control_flags & homeworldz::viewer::control_stand_up) != 0)
                                 static_cast<void>(stand_avatar(endpoint, now));
@@ -21912,6 +22656,7 @@ int main(int argc, char* argv[]) {
                     }
                     input.draw_distance = static_cast<float>(
                         session_draw_distances[inbound.session_id]);
+                    input.control_flags = through_script_controls(found->second, input.control_flags, now);
                     found->second.controller.apply(input);
                     found->second.last_agent_update = now;
                     break;
@@ -22320,27 +23065,32 @@ int main(int argc, char* argv[]) {
             pending.next_attempt = now + std::chrono::seconds(5);
             return false;
         });
-        for (auto& closure : pending_crossing_closures)
-            materialize_asset_closure(std::move(closure), "object crossing");
-        pending_crossing_closures.clear();
-        for (const auto entity_id : pending_crossing_scripts) {
-            const auto* entity = scene.find(entity_id);
-            if (!entity) continue;
-            // Each script goes on from the instruction it had reached in the
-            // region it left, and is told the region changed.
-            const bool started = start_object_scripts(entity_id, "crossing");
-            constexpr std::int32_t changed_region = 0x100;
-            if (started)
-                static_cast<void>(falcon.dispatch_event(
-                    entity->object_id, "changed",
-                    {homeworldz::script::Value::make_integer(changed_region)}));
-            // The scripted and touch flags are on the object update.
-            if (started) broadcast_object_update(*entity, now);
+        // What an object brought may have to be fetched from the region it left.
+        if (std::none_of(expected_riders.begin(), expected_riders.end(),
+                         [&](const auto& entry) { return now < entry.second.handed_over_by; })) {
+            for (auto& closure : pending_crossing_closures)
+                materialize_asset_closure(std::move(closure), "object crossing");
+            pending_crossing_closures.clear();
+            for (const auto entity_id : pending_crossing_scripts) {
+                const auto* entity = scene.find(entity_id);
+                if (!entity) continue;
+                // Each script goes on from the instruction it had reached in the
+                // region it left, and is told the region changed.
+                const bool started = start_object_scripts(entity_id, "crossing");
+                constexpr std::int32_t changed_region = 0x100;
+                if (started)
+                    static_cast<void>(falcon.dispatch_event(
+                        entity->object_id, "changed",
+                        {homeworldz::script::Value::make_integer(changed_region)}));
+                // The scripted and touch flags are on the object update.
+                if (started) broadcast_object_update(*entity, now);
+            }
+            pending_crossing_scripts.clear();
         }
-        pending_crossing_scripts.clear();
         // Session avatars that crossed a border this tick; retired after the
         // loop so the map is not mutated while iterating.
         std::vector<std::string> crossing_session_avatars;
+        drive_motions(elapsed, now, true);
         for (auto& [endpoint, avatar] : avatars) {
             if (!avatar.outbound_transit_id.empty() && now >= avatar.outbound_transit_expires) {
                 if (viewer_grid && registration)
@@ -23209,6 +23959,7 @@ int main(int argc, char* argv[]) {
                                               body) != physics_terrain_bodies.end();
             };
             for (std::size_t step = 0; step < fixed_steps; ++step) {
+                if (physics_scene) drive_motions(simulation.step_seconds(), now, false);
                 physics_world->step(simulation.step_seconds());
                 for (const auto& contact : physics_world->contacts())
                     physics_touches.push_back({land(contact.first) ? 0 : contact.first_entity,
@@ -23217,6 +23968,7 @@ int main(int argc, char* argv[]) {
             }
             if (fixed_steps != 0) raise_collisions(now);
         }
+        sweep_script_motion(now);
         if (physics_world && physics_scene && now >= next_dynamic_sync) {
             // Objects that have left the extent and have somewhere to go. The
             // crossing itself removes entities, which cannot happen while the
@@ -23227,6 +23979,8 @@ int main(int argc, char* argv[]) {
                                             homeworldz::physics::BodyState>>> departing;
             for (const auto& [entity_id, current] : scene.entities()) {
                 if (!current.physical || current.phantom || current.object_id.empty()) continue;
+                if (!current.motion.empty() && !live_motions.contains(entity_id))
+                    live_motions[entity_id].motion = homeworldz::motion::decode(current.motion);
                 const auto body_id = physics_scene->body_id(entity_id);
                 const auto current_state = physics_world->body_state(body_id);
                 if (!current_state) continue;

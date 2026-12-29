@@ -1,0 +1,11 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <!-- The LibreMetaverse clone's own build output; see ../README.md. -->
+  <ItemGroup>
+    <Reference Include="../../libremetaverse/bin/net10.0/*.dll" Exclude="../../libremetaverse/bin/net10.0/TestClient.dll" />
+  </ItemGroup>
+</Project>

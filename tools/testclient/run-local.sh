@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs a bot test, friends, messages or land, against a local grid with Welcome and
+# Runs a bot test, friends, messages, land or vehicles, against a local grid with Welcome and
 # Sandbox: run-local.sh <test>
 # Starts all three on their usual ports, on fresh region data, and stops them
 # at the end. Needs a built region, a migrated local database and the
@@ -7,7 +7,7 @@
 # botb<time>.bot, in the local database.
 set -u
 cd "$(dirname "$0")/../.."
-test=${1:?friends, messages or land}
+test=${1:?friends, messages, land or vehicles}
 dotnet=${DOTNET:-$HOME/.dotnet/dotnet}
 region=build/vcpkg/region/homeworldz-region.exe
 grid_url=http://127.0.0.1:42000

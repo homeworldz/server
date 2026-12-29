@@ -137,6 +137,8 @@ public:
     virtual std::optional<BodyState> body_state(BodyId id) const = 0;
     virtual void set_body_state(const BodyState& state) = 0;
     virtual void apply_impulse(BodyId id, scene::Vector3 impulse) = 0;
+    // Changes how fast a body moves and turns, waking it if it slept.
+    virtual void add_velocity(BodyId id, scene::Vector3 linear, scene::Vector3 angular) { static_cast<void>(id); static_cast<void>(linear); static_cast<void>(angular); }
     virtual BodyId create_heightfield(const HeightFieldDefinition&) { return 0; }
 
     virtual CharacterId create_character(const CharacterDefinition& definition) = 0;

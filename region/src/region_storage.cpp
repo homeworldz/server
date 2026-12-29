@@ -619,6 +619,11 @@ private:
         expect_string("passCollisions");
         expect(":");
         result.pass_collisions = unsigned_integer() != 0;
+        if (consume("}")) return result;
+        expect(",");
+        expect_string("motion");
+        expect(":");
+        result.motion = string();
         expect("}");
         return result;
     }
@@ -750,7 +755,8 @@ std::string snapshot_json(const scene::Scene& scene) {
         };
         // What a script has set going: written together, and the hover text
         // before it whenever it is, since only the tail may be left off.
-        const bool collisions = entity->volume_detect || entity->pass_collisions;
+        const bool moving = !entity->motion.empty();
+        const bool collisions = moving || entity->volume_detect || entity->pass_collisions;
         const bool touch = collisions || !entity->touch_text.empty() || entity->pass_touches != 0;
         const bool effects = touch || entity->omega.x != 0.0 || entity->omega.y != 0.0 ||
             entity->omega.z != 0.0 || !entity->particle_system.empty() || !entity->sound_id.empty() ||
@@ -797,6 +803,7 @@ std::string snapshot_json(const scene::Scene& scene) {
             if (collisions)
                 json += std::string(",\"volumeDetect\":") + (entity->volume_detect ? "1" : "0") +
                     ",\"passCollisions\":" + (entity->pass_collisions ? "1" : "0");
+            if (moving) json += ",\"motion\":" + api::json_string(entity->motion);
         }
         json += "}";
     }

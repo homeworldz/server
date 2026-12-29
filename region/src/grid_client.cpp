@@ -60,8 +60,9 @@ std::string path_segment(std::string_view value) {
 
 class SocketTransport final : public Transport {
 public:
-    SocketTransport(std::string grid_url, std::string service_token)
-        : service_token_(std::move(service_token)) {
+    SocketTransport(std::string grid_url, std::string service_token,
+                    int timeout_ms = grid_request_timeout_ms)
+        : service_token_(std::move(service_token)), timeout_ms_(timeout_ms) {
         constexpr std::string_view prefix = "http://";
         if (!grid_url.starts_with(prefix)) throw std::invalid_argument("grid URL must use http:// in development");
         auto authority = std::string_view(grid_url).substr(prefix.size());
@@ -112,7 +113,7 @@ public:
         // A timeout turns "the region dies" into "this one grid call fails",
         // which the callers already handle: send throws and each site treats a
         // failed grid call as a refusal rather than a crash.
-        set_grid_socket_deadline(connection, grid_request_timeout_ms);
+        set_grid_socket_deadline(connection, timeout_ms_);
 
         static std::atomic<unsigned long long> request_sequence{0};
         const auto request_id = "region-" + std::to_string(++request_sequence);
@@ -149,7 +150,7 @@ public:
         // (2026-08-08).
         if (response.empty())
             throw std::runtime_error("no response from the grid within " +
-                                     std::to_string(grid_request_timeout_ms) + "ms");
+                                     std::to_string(timeout_ms_) + "ms");
         const auto first_space = response.find(' ');
         int status = 0;
         if (first_space == std::string::npos ||
@@ -166,6 +167,7 @@ private:
     std::string port_;
     std::string base_path_;
     std::string service_token_;
+    int timeout_ms_;
 };
 
 std::string json_field(std::string_view body, std::string_view name) {
@@ -1284,7 +1286,10 @@ std::optional<FederatedAsset> Client::find_asset(std::string_view asset_id) {
 
 HttpResponse fetch_asset_from(std::string endpoint, std::string service_token,
                               std::string_view asset_id) {
-    return socket_transport(std::move(endpoint), std::move(service_token))->send(
+    // Another region has one loop too, and may be waiting for this one: it is
+    // not waited for long, since the vault can answer instead.
+    constexpr int peer_timeout_ms = 3000;
+    return SocketTransport(std::move(endpoint), std::move(service_token), peer_timeout_ms).send(
         "GET", "/api/v1/assets/" + std::string(asset_id), {});
 }
 

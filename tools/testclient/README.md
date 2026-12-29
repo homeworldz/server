@@ -130,6 +130,13 @@ there allows: scripts, objects from outside, flying, entry (from another region
 too) and auto-return, which must leave alone what a visitor wears. At the end
 the visitor is banned from the estate, and must be logged out and kept out.
 
+## Vehicle test (two bots)
+
+`run-local.sh vehicles` has the first bot build a car, sit in it and drive it by
+the controls its script takes, over the border from Welcome into Sandbox and
+around there. It then checks a move target, a force that holds something up, and
+a push that lifts the second bot.
+
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 
 `grid/internal/httpapi/viewer_login.go` vs LMV `LoginResponseData.cs`:

@@ -203,6 +203,15 @@ public:
     // after a fall. Call this when the capsule is replaced rather than when the
     // avatar moved, so the recovered contact is not animated as a landing.
     void ignore_next_landing() { ignore_next_landing_ = true; }
+    // Knocks the avatar, by this change of velocity. In the air it flies off
+    // with it; on its feet it slides and stops, and off the ground it goes if
+    // the push lifts it.
+    void push(scene::Vector3 velocity);
+    // Off its feet, so that what pushes it from here on flies it.
+    void lift_off() { lift_off_ = true; }
+    // Carried at a velocity for the next step, whatever the controls and
+    // gravity say (llMoveToTarget in something worn).
+    void carry(scene::Vector3 velocity) { carried_ = velocity; }
     void step(double seconds);
     const AvatarState& state() const { return state_; }
     std::array<float, 3> look_direction() const;
@@ -215,6 +224,10 @@ private:
     double region_width_;
     double region_height_;
     double flight_lift_velocity_{};
+    scene::Vector3 pushed_;         // since the last step
+    scene::Vector3 push_velocity_;  // of a push that is wearing off
+    bool lift_off_{};
+    std::optional<scene::Vector3> carried_;
     std::uint32_t controls_{};
     std::array<float, 3> body_rotation_{};
     double landing_animation_remaining_{};

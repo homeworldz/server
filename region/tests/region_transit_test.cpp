@@ -123,9 +123,19 @@ int main() {
           {0.0, 0.0, 0.5156}, {0.0, 0.0, 0.0}}},
         std::string("{\"format\":\"homeworldz-linkset-v1\",\"parts\":[{\"name\":\"Crate\","
                     "\"position\":[9,9,9]},{\"name\":\"Lid\"}]}")};
+    outbound.grants = {{"77777777-7777-4777-8777-777777777777", "12121212-1212-4212-8212-121212121212",
+                        "88888888-8888-4888-8888-888888888888", 0x14, 0x33, true, false, 0x1},
+                       {"66666666-6666-4666-8666-666666666666", "13131313-1313-4313-8313-131313131313",
+                        "99999999-9999-4999-8999-999999999999", 0x10, 0, false, false}};
     const auto document = homeworldz::region::encode_object_transit(outbound);
     const auto inbound = homeworldz::region::parse_object_transit(document);
     if (!inbound || inbound->sitters.size() != 2 || inbound->facet_grid != outbound.facet_grid)
+        return 1;
+    if (inbound->grants.size() != 2 || inbound->grants[0].item_id != outbound.grants[0].item_id ||
+        inbound->grants[0].agent_id != outbound.grants[0].agent_id || inbound->grants[0].mask != 0x14 ||
+        inbound->grants[0].controls != 0x33 || !inbound->grants[0].accept || inbound->grants[0].pass_on ||
+        inbound->grants[0].held != 0x1 ||
+        inbound->grants[1].mask != 0x10 || inbound->grants[1].controls != 0)
         return 1;
     // Without the corner, the destination's own: what an older source meant.
     {

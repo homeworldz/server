@@ -8,6 +8,7 @@ add_library(homeworldz-region-core
   src/http_response.cpp
   src/image.cpp
   src/inventory_asset.cpp
+  src/motion.cpp
   src/object_asset.cpp
   src/parcel.cpp
   src/physics_scene.cpp
@@ -249,6 +250,10 @@ add_test(NAME region-seating COMMAND homeworldz-seating-tests)
 add_executable(homeworldz-object-asset-tests tests/object_asset_test.cpp)
 target_link_libraries(homeworldz-object-asset-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-object-asset COMMAND homeworldz-object-asset-tests)
+
+add_executable(homeworldz-motion-tests tests/motion_test.cpp)
+target_link_libraries(homeworldz-motion-tests PRIVATE homeworldz-region-core)
+add_test(NAME region-motion COMMAND homeworldz-motion-tests)
 
 add_executable(homeworldz-parcel-tests tests/parcel_test.cpp)
 target_link_libraries(homeworldz-parcel-tests PRIVATE homeworldz-region-core)

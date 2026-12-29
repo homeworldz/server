@@ -151,6 +151,18 @@ struct ObjectTransitSitter {
     std::vector<RiderAnimation> animations;
 };
 
+// What one of its scripts may do to an avatar, and the controls it has taken.
+struct ScriptGrant {
+    std::string object_id;
+    std::string item_id;
+    std::string agent_id;
+    std::int32_t mask{};
+    std::int32_t controls{};
+    bool accept{};
+    bool pass_on{};
+    std::int32_t held{};  // of its controls, the ones it knows are down
+};
+
 // An object handed across a macro border, as it travels.
 //
 // The `linkset` field is the very asset a take writes — one format carries an
@@ -189,6 +201,9 @@ struct ObjectTransit {
     // avatar arrives by its own crossing.
     std::vector<ObjectTransitSitter> sitters;
     std::string linkset;
+    // So that a vehicle's driver goes on driving it. Absent from an older
+    // source.
+    std::vector<ScriptGrant> grants;
 };
 
 std::string encode_object_transit(const ObjectTransit& transit);

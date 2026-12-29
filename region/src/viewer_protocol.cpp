@@ -1895,6 +1895,72 @@ std::vector<std::byte> encode_script_question(const Uuid& task_id, const Uuid& i
     return output;
 }
 
+std::vector<std::byte> encode_script_control_change(bool take, std::uint32_t controls, bool pass_on) {
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{189},
+                                  std::byte{1}, std::byte{take}};
+    append_le_u32(output, controls);
+    output.push_back(std::byte{pass_on});
+    return output;
+}
+
+namespace {
+// The agent and session of a message that begins with them.
+bool read_agent_message(std::span<const std::byte> payload, std::uint8_t number, std::size_t least,
+                        AgentMessage& into) {
+    if (payload.size() < least || payload[0] != std::byte{0xff} || payload[1] != std::byte{0xff} ||
+        payload[2] != std::byte{0} || payload[3] != std::byte{number})
+        return false;
+    into.agent_id = read_uuid(payload, 4);
+    into.session_id = read_uuid(payload, 20);
+    return true;
+}
+} // namespace
+
+std::optional<AgentMessage> decode_force_script_control_release(std::span<const std::byte> payload) {
+    AgentMessage result;
+    if (!read_agent_message(payload, 192, 36, result)) return std::nullopt;
+    return result;
+}
+
+std::vector<std::byte> encode_set_follow_cam(const Uuid& object_id,
+                                             std::span<const std::pair<std::int32_t, float>> properties) {
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{159}};
+    append_uuid(output, object_id);
+    const auto count = (std::min)(properties.size(), std::size_t{255});
+    output.push_back(static_cast<std::byte>(count));
+    for (const auto& [type, value] : properties.first(count)) {
+        append_le_u32(output, static_cast<std::uint32_t>(type));
+        append_f32(output, value);
+    }
+    return output;
+}
+
+std::vector<std::byte> encode_clear_follow_cam(const Uuid& object_id) {
+    std::vector<std::byte> output{std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{160}};
+    append_uuid(output, object_id);
+    return output;
+}
+
+std::optional<AgentFieldOfView> decode_agent_fov(std::span<const std::byte> payload) {
+    AgentFieldOfView result;   // [id][agent][session][circuit][generation][angle]
+    if (!read_agent_message(payload, 82, 48, result)) return std::nullopt;
+    result.vertical_angle = read_f32(payload, 44);
+    if (!std::isfinite(result.vertical_angle)) return std::nullopt;
+    return result;
+}
+
+std::optional<AgentWindow> decode_agent_height_width(std::span<const std::byte> payload) {
+    AgentWindow result;        // [id][agent][session][circuit][generation][height][width]
+    if (!read_agent_message(payload, 83, 48, result)) return std::nullopt;
+    const auto pair_at = [&](std::size_t at) {
+        return static_cast<std::uint16_t>(std::to_integer<unsigned>(payload[at]) |
+                                          (std::to_integer<unsigned>(payload[at + 1]) << 8));
+    };
+    result.height = pair_at(44);
+    result.width = pair_at(46);
+    return result;
+}
+
 std::optional<ScriptAnswer> decode_script_answer(std::span<const std::byte> payload) {
     // ScriptAnswerYes (Low 132): AgentID, SessionID, TaskID, ItemID,
     // Questions (S32).

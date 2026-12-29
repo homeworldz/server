@@ -322,6 +322,11 @@ MovementAnimation AvatarController::movement_animation() const {
     return MovementAnimation::stand;
 }
 
+void AvatarController::push(scene::Vector3 velocity) {
+    if (!std::isfinite(velocity.x) || !std::isfinite(velocity.y) || !std::isfinite(velocity.z)) return;
+    pushed_ = {pushed_.x + velocity.x, pushed_.y + velocity.y, pushed_.z + velocity.z};
+}
+
 void AvatarController::step(double seconds) {
     seconds = std::clamp(seconds, 0.0, 0.25);
     landing_animation_remaining_ = std::max(0.0, landing_animation_remaining_ - seconds);
@@ -332,6 +337,19 @@ void AvatarController::step(double seconds) {
         else
             state_.position.z = support_height;
     }
+    // Here rather than when it came, since physics says how fast the avatar is
+    // going just before each step.
+    constexpr double lifts = 0.5;
+    if (!state_.flying && (lift_off_ || pushed_.z > lifts)) state_.grounded = false;
+    if (!state_.flying && !state_.grounded) {
+        state_.velocity = {state_.velocity.x + pushed_.x, state_.velocity.y + pushed_.y,
+                           state_.velocity.z + pushed_.z};
+    } else {
+        push_velocity_ = {push_velocity_.x + pushed_.x, push_velocity_.y + pushed_.y,
+                          state_.flying ? push_velocity_.z + pushed_.z : 0.0};
+    }
+    pushed_ = {};
+    lift_off_ = false;
     const double x = body_rotation_[0], y = body_rotation_[1], z = body_rotation_[2];
     const double w = std::sqrt(std::max(0.0, 1.0 - x * x - y * y - z * z));
     const double forward_x = 1.0 - 2.0 * (y * y + z * z);
@@ -372,6 +390,20 @@ void AvatarController::step(double seconds) {
             state_.grounded = false;
         }
         if (!state_.grounded) state_.velocity.z -= avatar_gravity * seconds;
+    }
+    if (state_.flying || state_.grounded) {
+        state_.velocity.x += push_velocity_.x;
+        state_.velocity.y += push_velocity_.y;
+        if (state_.flying) state_.velocity.z += push_velocity_.z;
+        const double left_of_it = std::exp(-2.0 * seconds);
+        push_velocity_ = {push_velocity_.x * left_of_it, push_velocity_.y * left_of_it,
+                          push_velocity_.z * left_of_it};
+        if (std::hypot(push_velocity_.x, push_velocity_.y, push_velocity_.z) < 0.05) push_velocity_ = {};
+    }
+    if (carried_) {
+        state_.velocity = *carried_;
+        if (carried_->z > 0.0) state_.grounded = false;
+        carried_.reset();
     }
     state_.position.x += state_.velocity.x * seconds;
     state_.position.y += state_.velocity.y * seconds;

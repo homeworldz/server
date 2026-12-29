@@ -1,6 +1,7 @@
 #include "homeworldz/physics_adapters.h"
 #include "homeworldz/physics_scene.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <memory>
@@ -51,6 +52,30 @@ bool smoke_test(std::unique_ptr<homeworldz::physics::World> world) {
     const auto capsule_hit = world->ray_cast({8, 0, 3.5}, {1, 0, 0}, 4);
     if (!capsule_hit || capsule_hit->body != capsule_id) return false;
     return world->ray_cast({0, 0, 10}, {0, 0, -1}, 20).has_value();
+}
+
+// What scripts push goes on moving and turning by what they gave it, and its
+// rotation is always the one of the pair whose w is not negative: a saved
+// rotation is its first three parts alone.
+bool jolt_shove_test() {
+    using namespace homeworldz;
+    auto world = physics::make_jolt_world();
+    physics::BodyDefinition box;
+    box.entity_id = 1;
+    box.motion = physics::MotionType::Dynamic;
+    box.shape.half_extents = {0.5, 0.5, 0.5};
+    box.position = {0, 0, 500};
+    const auto id = world->create_body(box);
+    world->add_velocity(id, {3, 0, 0}, {0, 0, 2});
+    double furthest = 0.0;
+    for (int step = 0; step < 180; ++step) {
+        world->step(1.0 / 60.0);
+        const auto state = world->body_state(id);
+        if (!state || state->rotation[3] < 0.0) return false;
+        furthest = (std::max)(furthest, std::abs(state->rotation[2]));
+    }
+    const auto state = world->body_state(id);
+    return furthest > 0.99 && state->position.x > 6.0 && std::abs(state->linear_velocity.x) > 2.0;
 }
 
 bool jolt_heightfield_test() {
@@ -531,6 +556,7 @@ bool jolt_character_spawn_depenetration_test() {
 
 int main() {
     if (!jolt_heightfield_test()) return 1;
+    if (!jolt_shove_test()) return 1;
     if (!jolt_walkable_slope_test()) return 1;
     if (!jolt_terrain_bounce_test()) return 1;
     if (!jolt_fast_fall_penetration_test()) return 1;

@@ -293,7 +293,7 @@
   "phlox_syscall": 72,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ApplyImpulse"
  },
  {
@@ -324,7 +324,7 @@
   "phlox_syscall": 73,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ApplyRotationalImpulse"
  },
  {
@@ -813,7 +813,7 @@
   "phlox_syscall": 311,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ClearCameraParams"
  },
  {
@@ -3003,7 +3003,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetCameraAspect"
  },
  {
@@ -3029,7 +3029,7 @@
   "halcyon": null,
   "halcyon_stub": false,
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetCameraFOV"
  },
  {
@@ -3056,7 +3056,7 @@
   "phlox_syscall": 300,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetCameraPos"
  },
  {
@@ -3083,7 +3083,7 @@
   "phlox_syscall": 301,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetCameraRot"
  },
  {
@@ -3471,7 +3471,7 @@
   "phlox_syscall": 65,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetForce"
  },
  {
@@ -6191,7 +6191,7 @@
   "phlox_syscall": 75,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GetTorque"
  },
  {
@@ -6637,7 +6637,7 @@
   "phlox_syscall": 230,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.GroundRepel"
  },
  {
@@ -8797,7 +8797,7 @@
   "phlox_syscall": 105,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.LookAt"
  },
  {
@@ -9436,7 +9436,7 @@
   "phlox_syscall": 70,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.MoveToTarget"
  },
  {
@@ -10130,7 +10130,7 @@
   "phlox_syscall": 165,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.PushObject"
  },
  {
@@ -10310,7 +10310,7 @@
   "phlox_syscall": 112,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.ReleaseControls"
  },
  {
@@ -10594,7 +10594,7 @@
   "phlox_syscall": 236,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RemoveVehicleFlags"
  },
  {
@@ -11610,7 +11610,7 @@
   "phlox_syscall": 127,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RotLookAt"
  },
  {
@@ -11641,7 +11641,7 @@
   "phlox_syscall": 68,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RotTarget"
  },
  {
@@ -11667,7 +11667,7 @@
   "phlox_syscall": 69,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.RotTargetRemove"
  },
  {
@@ -12159,7 +12159,7 @@
   "phlox_syscall": 393,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetAngularVelocity"
  },
  {
@@ -12220,7 +12220,7 @@
   "phlox_syscall": 122,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetBuoyancy"
  },
  {
@@ -12302,7 +12302,7 @@
   "phlox_syscall": 310,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetCameraParams"
  },
  {
@@ -12508,7 +12508,7 @@
   "phlox_syscall": 64,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetForce"
  },
  {
@@ -12544,7 +12544,7 @@
   "phlox_syscall": 76,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetForceAndTorque"
  },
  {
@@ -12604,7 +12604,7 @@
   "phlox_syscall": 123,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetHoverHeight"
  },
  {
@@ -13367,7 +13367,7 @@
   "phlox_syscall": 394,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetPhysicsMaterial"
  },
  {
@@ -13954,7 +13954,7 @@
   "phlox_syscall": 74,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetTorque"
  },
  {
@@ -14006,7 +14006,7 @@
   "phlox_syscall": 235,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetVehicleFlags"
  },
  {
@@ -14036,7 +14036,7 @@
   "phlox_syscall": 233,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetVehicleFloatParam"
  },
  {
@@ -14066,7 +14066,7 @@
   "phlox_syscall": 362,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetVehicleRotationParam"
  },
  {
@@ -14091,7 +14091,7 @@
   "phlox_syscall": 232,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetVehicleType"
  },
  {
@@ -14121,7 +14121,7 @@
   "phlox_syscall": 234,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetVehicleVectorParam"
  },
  {
@@ -14152,7 +14152,7 @@
   "phlox_syscall": 395,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.SetVelocity"
  },
  {
@@ -14645,7 +14645,7 @@
   "phlox_syscall": 124,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.StopHover"
  },
  {
@@ -14665,7 +14665,7 @@
   "phlox_syscall": 106,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.StopLookAt"
  },
  {
@@ -14685,7 +14685,7 @@
   "phlox_syscall": 71,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.StopMoveToTarget"
  },
  {
@@ -14948,7 +14948,7 @@
   "phlox_syscall": 111,
   "area": "avatar",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.TakeControls"
  },
  {
@@ -15008,7 +15008,7 @@
   "phlox_syscall": 66,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.Target"
  },
  {
@@ -15103,7 +15103,7 @@
   "phlox_syscall": 67,
   "area": "motion",
   "review": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "ll.TargetRemove"
  },
  {
