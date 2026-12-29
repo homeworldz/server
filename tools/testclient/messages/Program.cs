@@ -156,8 +156,9 @@ async Task<Primitive> Rez(float east, string source, GridClient by = null, float
     var before = sim.ObjectsPrimitives.Keys.ToHashSet();
     c.Objects.AddPrim(sim, ObjectManager.BuildBasicShape(PrimType.Box), UUID.Zero, at, new Vector3(0.5f, 0.5f, 0.5f), Quaternion.Identity);
     Primitive box = null;
-    await Until(() => (box = sim.ObjectsPrimitives.Values.FirstOrDefault(p => !before.Contains(p.LocalID) && Vector3.Distance(p.Position, at) < 4)) != null);
-    if (box == null) throw new Exception("the box did not appear");
+    // It is put on the ground, which may be well below a bot still falling.
+    await Until(() => (box = sim.ObjectsPrimitives.Values.FirstOrDefault(p => !before.Contains(p.LocalID) && Math.Abs(p.Position.X - at.X) < 4 && Math.Abs(p.Position.Y - at.Y) < 4)) != null);
+    if (box == null) throw new Exception($"the box did not appear at {at}");
     c.Objects.DeselectObject(sim, box.LocalID);
     var item = await c.Inventory.CreateItemAsync(c.Inventory.FindFolderForType(AssetType.LSLText), "Script", "",
         AssetType.LSLText, UUID.Zero, InventoryType.LSL, PermissionMask.All);
@@ -261,6 +262,8 @@ try {
     if (!await c.Self.TeleportAsync("Welcome", new Vector3(236, 128, 30))) throw new Exception("could not reach Welcome");
     await Task.Delay(500);
     c.Appearance.Detach(wearing);
+    // Boxes go beside the bot, once it knows where that is.
+    await Until(() => c.Self.SimPosition.X > 200);
     await Task.Delay(500);
     await Step("names let go on arrival are free", () => Rez(7, heir), "heir 0");
 
