@@ -89,6 +89,8 @@ struct PrimHost {
     // The edges of the region a root may be put within.
     double region_size_x{256.0};
     double region_size_y{256.0};
+    // Whether the land at a place lets a root come there. Unset lets it.
+    std::function<bool(const scene::Entity& root, const scene::Vector3& to)> admits;
 };
 
 // llSetPrimitiveParams and its kin. Rules are applied in order to `targets`

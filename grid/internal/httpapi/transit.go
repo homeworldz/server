@@ -49,6 +49,10 @@ func (a *API) transitsRoot(w http.ResponseWriter, r *http.Request) {
 		a.writeTransitRegionError(w, "destination", err)
 		return
 	}
+	if !a.mayEnter(r.Context(), request.AgentID, request.DestinationRegionID) {
+		writeJSON(w, http.StatusForbidden, Error{Code: "entry_denied", Message: "the destination's estate does not admit this user"})
+		return
+	}
 	lifetime := request.LifetimeSeconds
 	if lifetime == 0 {
 		lifetime = 30

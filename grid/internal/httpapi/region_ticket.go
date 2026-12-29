@@ -19,8 +19,9 @@ import (
 // is refused even though its signature is genuine, which is the region-ID
 // claim doing its job.
 //
-// Every failure is the same 401 invalid_ticket: which claim failed is
-// diagnostic detail a caller must not need and an attacker must not get.
+// Every failure of the ticket is the same 401 invalid_ticket: which claim
+// failed is diagnostic detail a caller must not need and an attacker must not
+// get. A good ticket of someone the estate keeps out is 403 entry_denied.
 func (a *API) validateRegionTicket(w http.ResponseWriter, r *http.Request, regionID string) {
 	if a.ticketVerifier == nil || a.identity == nil {
 		writeJSON(w, http.StatusServiceUnavailable, Error{
@@ -52,6 +53,11 @@ func (a *API) validateRegionTicket(w http.ResponseWriter, r *http.Request, regio
 	}
 	if session.UserID != claims.Subject {
 		refuse()
+		return
+	}
+	if !a.mayEnter(r.Context(), claims.Subject, regionID) {
+		writeJSON(w, http.StatusForbidden, Error{
+			Code: "entry_denied", Message: "the region's estate does not admit this user"})
 		return
 	}
 	writeJSON(w, http.StatusOK, ValidateRegionTicketResult{

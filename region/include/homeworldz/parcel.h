@@ -154,6 +154,14 @@ bool can_enter(const Parcel& parcel, std::string_view agent, std::string_view re
 // (ParcelFlags AllowOtherScripts / AllowGroupScripts.)
 bool can_run_scripts(const Parcel& parcel, std::string_view owner, std::string_view region_owner);
 
+// May `agent` start flying over this parcel? (ParcelFlags AllowFly.) Someone
+// who flies in from elsewhere goes on flying, as in Second Life.
+bool can_fly(const Parcel& parcel, std::string_view agent, std::string_view region_owner);
+
+// May an object owned by `owner` come in from another parcel? (ParcelFlags
+// AllowPrimitiveEntry.)
+bool can_object_enter(const Parcel& parcel, std::string_view owner, std::string_view region_owner);
+
 // A region's complete set of parcels plus the derived per-cell ownership grid.
 // Cell resolution is fixed at 4 m; cells_x/cells_y = region size in metres / 4.
 // Regions may be rectangular (ADR 0036); bitmaps are row-major, x inner,

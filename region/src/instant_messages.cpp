@@ -142,6 +142,13 @@ std::optional<std::unordered_set<std::string>> friends_hiding(grid::Transport& g
     return hiding;
 }
 
+std::optional<bool> seen_online(grid::Transport& grid, std::string_view user_id, std::string_view who) {
+    const auto response = grid.send("GET", "/api/v1/friends/" + std::string(user_id) + "/" +
+                                               std::string(who) + "/online", {});
+    if (response.status_code != 200) return std::nullopt;
+    return response.body.find("\"online\":true") != std::string::npos;
+}
+
 viewer::Uuid conversation_id(const viewer::Uuid& one, const viewer::Uuid& other) {
     if (one == other) return one;
     viewer::Uuid shared{};

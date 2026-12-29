@@ -19,6 +19,22 @@ void check(bool condition, const char* label) {
 } // namespace
 
 int main() {
+    // Who may fly and whose objects may come in.
+    {
+        Parcel land;
+        land.owner_id = "owner";
+        check(homeworldz::parcel::can_fly(land, "guest", ""), "flying is allowed by default");
+        check(homeworldz::parcel::can_object_enter(land, "guest", ""), "object entry is allowed by default");
+        land.flags &= ~(homeworldz::parcel::flag_allow_fly | homeworldz::parcel::flag_allow_primitive_entry);
+        check(!homeworldz::parcel::can_fly(land, "guest", ""), "a guest may not fly over no-fly land");
+        check(homeworldz::parcel::can_fly(land, "owner", ""), "its owner may");
+        check(homeworldz::parcel::can_fly(land, "estate", "estate"), "so may the region's owner");
+        check(!homeworldz::parcel::can_object_enter(land, "guest", ""), "a guest's object may not enter");
+        check(homeworldz::parcel::can_object_enter(land, "owner", ""), "the land owner's may");
+        land.owner_id.clear();
+        check(!homeworldz::parcel::can_fly(land, "", ""), "nobody is not the owner of unowned land");
+    }
+
     // Default region-wide parcel for a 256 m region.
     {
         ParcelSet set(256, "11111111-1111-4111-8111-111111111111",

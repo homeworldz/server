@@ -555,6 +555,17 @@ std::optional<std::vector<std::byte>> zero_decode(std::span<const std::byte> inp
 
 } // namespace
 
+bool is_baked_skin_marker(std::string_view texture_id) {
+    static constexpr std::array<std::string_view, 11> markers{
+        "5a9f4a74-30f2-821c-b88d-70499d3e7183", "ae2de45c-d252-50b8-5c6e-19f39ce79317",
+        "24daea5f-0539-cfcf-047f-fbc40b2786ba", "52cc6bb6-2ee5-e632-d3ad-50197b1dcb8a",
+        "43529ce8-7faa-ad92-165a-bc4078371687", "09aac1fb-6bce-0bee-7d44-caac6dbb6c63",
+        "ff62763f-d60a-9855-890b-0c96f8f8cd98", "8e915e25-31d1-cc95-ae08-d58a47488251",
+        "9742065b-19b5-297c-858a-29711d539043", "03642e83-2bd1-4eb9-34b4-4c47ed586d2d",
+        "edd51b77-fc10-ce7a-4b3d-011dfc349e4f"};
+    return std::find(markers.begin(), markers.end(), texture_id) != markers.end();
+}
+
 std::optional<Uuid> parse_uuid(std::string_view text) {
     if (text.size() != 36 || text[8] != '-' || text[13] != '-' || text[18] != '-' || text[23] != '-')
         return std::nullopt;
@@ -3187,6 +3198,15 @@ std::optional<ParcelRectRequest> decode_parcel_divide(std::span<const std::byte>
 
 std::optional<ParcelRectRequest> decode_parcel_join(std::span<const std::byte> payload) {
     return decode_parcel_rect(payload, parcel_join_id);
+}
+
+std::optional<ParcelCleanTime> decode_parcel_set_other_clean_time(std::span<const std::byte> payload) {
+    constexpr std::array<std::byte, 4> id{std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{200}};
+    if (payload.size() < id.size() + 40 || !std::equal(id.begin(), id.end(), payload.begin()))
+        return std::nullopt;
+    return ParcelCleanTime{read_uuid(payload, 4), read_uuid(payload, 20),
+        static_cast<std::int32_t>(read_le_u32(payload, 36)),
+        static_cast<std::int32_t>(read_le_u32(payload, 40))};
 }
 
 std::optional<ParcelAccessListRequest> decode_parcel_access_list_request(

@@ -104,8 +104,11 @@ func (s *PostgresStore) ForRegion(ctx context.Context, regionID, defaultOwner st
 		}
 		if errors.Is(err, sql.ErrNoRows) {
 			if err = tx.QueryRowContext(ctx,
+				// Names are unique, so an owner after the first gets the number too.
 				`INSERT INTO estates (id,name,owner_user_id,parent_estate_id,public_access,use_global_time)
-				 VALUES (COALESCE((SELECT max(id) FROM estates WHERE id >= $1), $1 - 1) + 1, $2, $3, $4, true, true)
+				 SELECT next.id, CASE WHEN EXISTS (SELECT 1 FROM estates WHERE lower(name)=lower($2))
+				                      THEN $2 || ' ' || next.id ELSE $2 END, $3, $4, true, true
+				 FROM (SELECT COALESCE((SELECT max(id) FROM estates WHERE id >= $1), $1 - 1) + 1 AS id) next
 				 RETURNING id`,
 				DefaultEstateID, DefaultEstateName, nullableOwner(defaultOwner),
 				MainlandEstateID).Scan(&estateID); err != nil {

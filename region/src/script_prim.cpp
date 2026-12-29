@@ -587,9 +587,11 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                     if (root) scene::update_linked_world_transform(*prim, *root);
                     changed |= prim_changed | prim_reshaped;
                 } else if (!prim->physical) {
-                    prim->position = {(std::clamp)(position[0], 0.0, host.region_size_x),
-                                      (std::clamp)(position[1], 0.0, host.region_size_y),
-                                      (std::clamp)(position[2], -64.0, 4096.0)};
+                    const scene::Vector3 to{(std::clamp)(position[0], 0.0, host.region_size_x),
+                                            (std::clamp)(position[1], 0.0, host.region_size_y),
+                                            (std::clamp)(position[2], -64.0, 4096.0)};
+                    if (host.admits && !host.admits(*prim, to)) break;
+                    prim->position = to;
                     changed |= prim_changed | prim_reshaped | prim_reframed;
                 }
                 break;

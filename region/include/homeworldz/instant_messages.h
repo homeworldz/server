@@ -96,6 +96,10 @@ std::optional<FriendPlace> locate_friend(grid::Transport& grid, std::string_view
 // when the grid did not answer as it should.
 std::optional<std::unordered_set<std::string>> friends_hiding(grid::Transport& grid, std::string_view user_id);
 
+// Whether someone is online, as far as a user may know: a friend who hides from
+// them is not. nullopt when the grid did not answer as it should.
+std::optional<bool> seen_online(grid::Transport& grid, std::string_view user_id, std::string_view who);
+
 // The conversation two people share, as a viewer names it.
 viewer::Uuid conversation_id(const viewer::Uuid& one, const viewer::Uuid& other);
 

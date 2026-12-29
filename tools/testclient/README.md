@@ -122,6 +122,14 @@ message from that account's box arrives without an owner once the box is there.
 Such an account stays usable, since the test never takes it into Sandbox. The
 boxes delete themselves, so it may be run against a live grid.
 
+## Land test (two bots)
+
+`run-local.sh land` gives the first bot both local regions until the end of the
+run. The second then goes about Sandbox while the first changes what a plot
+there allows: scripts, objects from outside, flying, entry (from another region
+too) and auto-return, which must leave alone what a visitor wears. At the end
+the visitor is banned from the estate, and must be logged out and kept out.
+
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 
 `grid/internal/httpapi/viewer_login.go` vs LMV `LoginResponseData.cs`:

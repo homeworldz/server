@@ -263,6 +263,8 @@ struct FalconRuntime::Impl {
         VM vm;
         bool enabled{};
         bool trapped{};
+        // Stopped by the land it stands on, whatever `enabled` says.
+        bool held{};
         // Whether the script is in the runtime's ready queue.
         bool queued{};
         // Asleep until wake_at, by llSleep or a function's forced delay.
@@ -319,13 +321,15 @@ struct FalconRuntime::Impl {
             return std::any_of(names.begin(), names.end(), [](const Name& n) { return n.shared(); });
         }
 
+        // Whether it may run at all.
+        bool runs() const { return enabled && !trapped && !held; }
         bool has_work() const { return !vm.finished() || !pending.empty(); }
         // Asleep, or in a host call that has not answered yet: there is work,
         // and none of it can run.
         bool blocked() const { return asleep || vm.waiting(); }
 
         bool queue_event(std::string event, std::vector<Value> args, std::vector<Value> about = {}) {
-            if (!enabled || trapped || !vm.handles(event)) return false;
+            if (!runs() || !vm.handles(event)) return false;
             if (pending.size() >= max_pending) return false;
             pending.push_back({std::move(event), std::move(args), std::move(about)});
             return true;
@@ -510,8 +514,7 @@ struct FalconRuntime::Impl {
     std::set<std::pair<double, LiveScript*>> timers;
 
     void mark_ready(LiveScript& script) {
-        if (script.queued || !script.enabled || script.trapped || script.blocked() ||
-            !script.has_work())
+        if (script.queued || !script.runs() || script.blocked() || !script.has_work())
             return;
         script.queued = true;
         ready.push_back(&script);
@@ -666,7 +669,7 @@ struct FalconRuntime::Impl {
     // Offers a message to one script. Anything but "no" is remembered in
     // `result`, and one that took it outweighs one that was too busy.
     void deliver(LiveScript& target, const FalconMessage& message, std::int32_t& result) {
-        if (!target.enabled || target.trapped || !target.vm.handles("object_message")) return;
+        if (!target.runs() || !target.vm.handles("object_message")) return;
         if (target.owner_only() && lowered(target.identity.owner_id) != message.owner) return;
         if (queue_event(target, "object_message",
                         {Value::make_key(message.region), Value::make_key(message.object),
@@ -1165,7 +1168,7 @@ bool FalconRuntime::erase(std::string_view object_id, std::string_view inventory
 bool FalconRuntime::running(std::string_view object_id,
                             std::string_view inventory_item_id) const {
     const auto found = impl_->scripts.find(instance_key(object_id, inventory_item_id));
-    return found != impl_->scripts.end() && found->second->enabled && !found->second->trapped;
+    return found != impl_->scripts.end() && found->second->runs();
 }
 
 bool FalconRuntime::reset(std::string_view object_id, std::string_view inventory_item_id) {
@@ -1199,6 +1202,19 @@ std::size_t FalconRuntime::erase_object(std::string_view object_id, bool moving)
     return keys.size();
 }
 
+bool FalconRuntime::hold_object(std::string_view object_id, bool held) {
+    const auto object = impl_->by_object.find(std::string(object_id));
+    if (object == impl_->by_object.end()) return false;
+    bool changed = false;
+    for (auto* script : object->second) {
+        if (script->held == held) continue;
+        script->held = held;
+        changed = true;
+        impl_->mark_ready(*script);
+    }
+    return changed;
+}
+
 std::vector<std::string> FalconRuntime::suspend_object(std::string_view object_id) {
     std::vector<std::string> stopped;
     const auto object = impl_->by_object.find(std::string(object_id));
@@ -1225,7 +1241,7 @@ FalconRuntime::ScriptStatus FalconRuntime::object_script_status(
     if (object == impl_->by_object.end()) return status;
     for (const auto* script : object->second) {
         status.scripted = true;
-        if (script->enabled && !script->trapped &&
+        if (script->runs() &&
             (script->vm.handles("touch_start") || script->vm.handles("touch") ||
              script->vm.handles("touch_end")))
             status.handles_touch = true;
@@ -1302,7 +1318,7 @@ std::size_t FalconRuntime::raise_now(std::string_view object_id, const std::stri
     if (object == impl_->by_object.end()) return accepted;
     const double now = impl_->clock();
     for (auto* script : object->second) {
-        if (!script->enabled || script->trapped || !script->vm.handles(event)) continue;
+        if (!script->runs() || !script->vm.handles(event)) continue;
         if (script->has_work() || script->blocked()) {
             if (impl_->queue_event(*script, event, args)) ++accepted;
             continue;
@@ -1348,7 +1364,7 @@ FalconTickResult FalconRuntime::run_tick(std::uint64_t total_instruction_budget,
         auto* script = impl_->ready.front();
         impl_->ready.pop_front();
         script->queued = false;
-        if (!script->enabled || script->trapped) continue;
+        if (!script->runs()) continue;
         if (script->vm.finished()) {
             // Idle: seed the next queued event, or skip if nothing is pending.
             if (script->pending.empty()) continue;

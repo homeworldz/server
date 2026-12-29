@@ -198,6 +198,10 @@ public:
     // many there were. `moving` is for one that goes on in another region:
     // its names go with it, so the grid is not told they are free.
     std::size_t erase_object(std::string_view object_id, bool moving = false);
+    // Holds an object's scripts still while the land does not let them run, or
+    // lets them go on from where they were. One its owner has stopped stays
+    // stopped. True when that changed anything.
+    bool hold_object(std::string_view object_id, bool held);
     // Stops an object's running scripts where they are, for a hand-off that
     // may yet be called off, and returns the inventory items of the ones it
     // stopped. set_enabled starts each again from where it was.

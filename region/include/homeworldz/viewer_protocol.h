@@ -34,6 +34,9 @@ struct Packet {
 using Uuid = std::array<std::byte, 16>;
 
 std::optional<Uuid> parse_uuid(std::string_view text);
+// Whether a face's texture id is one of the eleven (IMG_USE_BAKED_HEAD and its
+// kin) by which a viewer means "the wearer's own skin here". No asset has them.
+bool is_baked_skin_marker(std::string_view texture_id);
 std::string format_uuid(const Uuid& value);
 Uuid combine_uuids(const Uuid& first, const Uuid& second);
 
@@ -837,6 +840,15 @@ struct ParcelAccessListEntry {
     std::uint32_t flags{};
 };
 
+// ParcelSetOtherCleanTime (Low 200): how many minutes others' objects may stay
+// on a parcel, 0 for as long as they like.
+struct ParcelCleanTime {
+    Uuid agent_id{};
+    Uuid session_id{};
+    std::int32_t local_id{};
+    std::int32_t minutes{};
+};
+
 // ParcelAccessListUpdate (Low 217).
 struct ParcelAccessListUpdate {
     Uuid agent_id{};
@@ -1394,6 +1406,7 @@ std::optional<ParcelRectRequest> decode_parcel_divide(std::span<const std::byte>
 std::optional<ParcelRectRequest> decode_parcel_join(std::span<const std::byte> payload);
 std::optional<ParcelAccessListRequest> decode_parcel_access_list_request(
     std::span<const std::byte> payload);
+std::optional<ParcelCleanTime> decode_parcel_set_other_clean_time(std::span<const std::byte> payload);
 std::optional<ParcelAccessListUpdate> decode_parcel_access_list_update(
     std::span<const std::byte> payload);
 std::vector<std::byte> encode_parcel_access_list_reply(const ParcelAccessListReply& message);

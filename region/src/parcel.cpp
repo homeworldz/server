@@ -91,6 +91,16 @@ bool can_run_scripts(const Parcel& parcel, std::string_view owner, std::string_v
     return false;
 }
 
+bool can_fly(const Parcel& parcel, std::string_view agent, std::string_view region_owner) {
+    return (parcel.flags & flag_allow_fly) != 0 || is_region_owner(agent, region_owner) ||
+           (!parcel.owner_id.empty() && agent == parcel.owner_id);
+}
+
+bool can_object_enter(const Parcel& parcel, std::string_view owner, std::string_view region_owner) {
+    return (parcel.flags & flag_allow_primitive_entry) != 0 || is_region_owner(owner, region_owner) ||
+           (!parcel.owner_id.empty() && owner == parcel.owner_id);
+}
+
 bool ParcelSet::bit_get(const std::vector<std::uint8_t>& bitmap, int cells_x, int cells_y,
                         int cell_x, int cell_y) {
     if (cell_x < 0 || cell_y < 0 || cell_x >= cells_x || cell_y >= cells_y) return false;

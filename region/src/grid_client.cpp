@@ -734,6 +734,11 @@ std::optional<AvatarTransit> Client::prepare_avatar_transit(const AvatarTransitR
                       (request.kind.empty() ? std::string{} :
                            ",\"kind\":" + api::json_string(request.kind)) + '}';
     const auto response = transport_->send("POST", "/api/v1/transits", body);
+    if (response.status_code == 403) {
+        AvatarTransit denied;
+        denied.state = "denied";
+        return denied;
+    }
     return response.status_code == 200 ? avatar_transit_from_json(response.body) : std::nullopt;
 }
 
@@ -1284,9 +1289,11 @@ HttpResponse fetch_asset_from(std::string endpoint, std::string service_token,
 }
 
 bool prepare_avatar_arrival(Transport& destination, std::string_view transit_id,
-                            std::string_view scripts) {
-    return destination.send("POST", "/api/v1/transits/" + std::string(transit_id) +
-        "/prepare-arrival", std::string(scripts)).status_code == 200;
+                            std::string_view scripts, bool* denied) {
+    const auto status = destination.send("POST", "/api/v1/transits/" + std::string(transit_id) +
+        "/prepare-arrival", std::string(scripts)).status_code;
+    if (denied) *denied = status == 403;
+    return status == 200;
 }
 
 std::string establish_child_agent(Transport& destination, std::string_view document,

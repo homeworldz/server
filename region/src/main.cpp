@@ -2716,6 +2716,8 @@ int main(int argc, char* argv[]) {
         last_closure_members.clear();
         const auto push = [&](const std::string& id, int type) {
             if (id.empty() || id == "00000000-0000-0000-0000-000000000000") return;
+            // A face that shows the wearer's own skin names no texture.
+            if (homeworldz::viewer::is_baked_skin_marker(id)) return;
             if (!seen.insert(id).second) return;
             queue.emplace_back(id, type);
         };
@@ -3475,6 +3477,7 @@ int main(int argc, char* argv[]) {
         object_clean_since;
     auto next_dynamic_sync = previous_tick;
     auto next_partition_sweep = previous_tick;
+    auto next_land_script_sweep = previous_tick;
 
     const auto server = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
     if (server == invalid_socket) return 1;
@@ -4059,27 +4062,31 @@ int main(int argc, char* argv[]) {
     const auto move_grid_names = [&](const std::string& region_id, std::vector<std::string> object_ids) {
         if (grid_calls && !object_ids.empty()) grid_calls->move(region_id, std::move(object_ids));
     };
+    // Whether the land lets the scripts of the object `entity` is part of run.
+    // What is worn runs its scripts wherever the wearer goes, as in Halcyon.
+    const auto land_runs_scripts = [&](const homeworldz::scene::Entity& entity) {
+        const auto* root = entity.parent_id == 0 ? &entity : scene.find(entity.parent_id);
+        if (!parcels || !root || root->attachment_point != 0) return true;
+        const auto* parcel = parcels->parcel_at(static_cast<float>(root->position.x),
+                                                static_cast<float>(root->position.y));
+        return !parcel || homeworldz::parcel::can_run_scripts(*parcel, root->owner_id, region_owner_id);
+    };
     const auto rez_task_script = [&](const homeworldz::scene::Entity& entity,
                                      const homeworldz::scene::TaskInventoryItem& item,
                                      bool enabled, std::string_view saved_state = {},
                                      bool keep_names = false) {
-        // Parcel script policy: a script only runs when its parcel allows scripts
-        // for the object owner (AllowOtherScripts, or owner/region-owner). The item
-        // stays in contents; it just does not execute where scripts are disallowed.
-        bool effective_enabled = enabled;
-        if (enabled && parcels) {
-            if (const auto* parcel = parcels->parcel_at(
-                    static_cast<float>(entity.position.x), static_cast<float>(entity.position.y)))
-                effective_enabled =
-                    homeworldz::parcel::can_run_scripts(*parcel, entity.owner_id, region_owner_id);
-        }
         try {
             const auto asset = read_federated_asset(item.asset_id);
             const auto source = std::string(
                 reinterpret_cast<const char*>(asset.data()), asset.size());
-            return falcon.rez(
+            auto result = falcon.rez(
                 {item.asset_id, item.item_id, entity.object_id, entity.owner_id},
-                source, effective_enabled, saved_state, keep_names);
+                source, enabled, saved_state, keep_names);
+            if (result.compiled && !land_runs_scripts(entity)) {
+                static_cast<void>(falcon.hold_object(entity.object_id, true));
+                result.running = false;
+            }
+            return result;
         } catch (const std::exception& error) {
             return homeworldz::script::FalconRezResult{false, false, error.what(), error.what()};
         }
@@ -4960,6 +4967,27 @@ int main(int argc, char* argv[]) {
     // Nothing is announced until the scene is persisted. A crossing that told
     // the source "landed", showed the object to viewers, and then lost it to a
     // restart would be worse than one that refused.
+    // Estate owner/manager check: the estate owner and any listed manager (and the
+    // provisioned region owner) bypass parcel and estate restrictions.
+    const auto is_estate_manager = [&](std::string_view agent) {
+        if (agent.empty()) return false;
+        if (agent == region_owner_id) return true;
+        if (region_estate) {
+            if (agent == region_estate->owner_id) return true;
+            for (const auto& manager : region_estate->managers)
+                if (manager == agent) return true;
+        }
+        return false;
+    };
+    const auto land_admits_object = [&](const homeworldz::scene::Entity& root,
+                                        const homeworldz::scene::Vector3& to) {
+        if (!parcels) return true;
+        const auto* here = parcels->parcel_at(static_cast<float>(root.position.x),
+                                              static_cast<float>(root.position.y));
+        const auto* there = parcels->parcel_at(static_cast<float>(to.x), static_cast<float>(to.y));
+        return !there || there == here || is_estate_manager(root.owner_id) ||
+            homeworldz::parcel::can_object_enter(*there, root.owner_id, region_owner_id);
+    };
     const auto materialize_object_transit =
         [&](const homeworldz::region::ObjectTransit& transit,
             std::chrono::steady_clock::time_point when) -> bool {
@@ -6218,6 +6246,8 @@ int main(int argc, char* argv[]) {
     // and is to be taken as everyone hiding.
     using HidingFriends = std::optional<std::unordered_set<std::string>>;
     std::function<void(const std::string&, std::function<void(const HidingFriends&)>)> ask_who_hides;
+    // Whether someone not in this region is online, as a user may know it.
+    std::function<void(const std::string&, const std::string&, std::function<void(bool)>)> ask_online;
     // A script's look about itself (llSensor, llSensorRepeat): what it looks
     // for, how far and how wide, and for a repeating one how often and when
     // next. Repeating ones are kept by script; none outlives a restart.
@@ -7235,6 +7265,9 @@ int main(int argc, char* argv[]) {
         };
         prim_host.region_size_x = region_size_x;
         prim_host.region_size_y = region_size_y;
+        prim_host.admits = [&](const homeworldz::scene::Entity& root, const homeworldz::scene::Vector3& to) {
+            return land_admits_object(root, to);
+        };
         const auto prims_changed = [&](const homeworldz::region::PrimChanges& changes) {
             std::unordered_set<homeworldz::scene::EntityId> resync;
             for (const auto& [id, what] : changes) {
@@ -7948,6 +7981,17 @@ int main(int argc, char* argv[]) {
                         falcon.dispatch_to_script(object_id, item_id, "dataserver",
                             {Value::make_key(query), Value::make_string(seen ? "1" : "0")});
                     });
+                    return Value::make_key(query);
+                }
+                if (data == 1 && !body && ask_online && homeworldz::viewer::parse_uuid(args[0].str) &&
+                    homeworldz::viewer::parse_uuid(prim->owner_id)) {
+                    const auto query = homeworldz::viewer::random_uuid();
+                    ask_online(prim->owner_id, args[0].str,
+                        [&falcon, object_id = caller.object_id, item_id = caller.inventory_item_id,
+                         query](bool online) {
+                            falcon.dispatch_to_script(object_id, item_id, "dataserver",
+                                {Value::make_key(query), Value::make_string(online ? "1" : "0")});
+                        });
                     return Value::make_key(query);
                 }
                 if (data == 1) answer = body ? "1" : "0";
@@ -9768,6 +9812,30 @@ int main(int argc, char* argv[]) {
             },
             [hiding_answers, user_id] { hiding_answers->add(user_id, std::nullopt); });
     };
+    // What the grid has said of who is online, for the scripts that asked.
+    struct OnlineAnswers {
+        std::mutex mutex;
+        std::vector<std::pair<std::uint64_t, bool>> answers;
+        void add(std::uint64_t question, bool online) {
+            std::lock_guard<std::mutex> guard(mutex);
+            answers.emplace_back(question, online);
+        }
+    };
+    const auto online_answers = std::make_shared<OnlineAnswers>();
+    std::unordered_map<std::uint64_t, std::function<void(bool)>> awaiting_online;
+    std::uint64_t next_online_question = 0;
+    ask_online = [&, online_answers](const std::string& user_id, const std::string& who,
+                                     std::function<void(bool)> then) {
+        const auto question = ++next_online_question;
+        awaiting_online.emplace(question, std::move(then));
+        message_calls.send(message_grid_url, user_id, "who is online",
+            [online_answers, question, user_id, who](homeworldz::grid::Transport& transport) {
+                const auto online = homeworldz::region::seen_online(transport, user_id, who);
+                if (online) online_answers->add(question, *online);
+                return online.has_value();
+            },
+            [online_answers, question] { online_answers->add(question, false); });
+    };
     const auto packet_to_user = [&](const std::string& user_id, const std::vector<std::byte>& payload) {
         bool sent = false;
         for (const auto& [recipient_endpoint, recipient] : avatars) {
@@ -9870,6 +9938,13 @@ int main(int argc, char* argv[]) {
         for (const auto& [user_id, answer] : hiding)
             if (const auto waiting = awaiting_hiding.extract(user_id))
                 for (const auto& then : waiting.mapped()) then(answer);
+        std::vector<std::pair<std::uint64_t, bool>> online;
+        {
+            std::lock_guard<std::mutex> guard(online_answers->mutex);
+            online.swap(online_answers->answers);
+        }
+        for (const auto& [question, answer] : online)
+            if (const auto waiting = awaiting_online.extract(question)) waiting.mapped()(answer);
         std::vector<std::pair<std::string, std::vector<std::byte>>> packets;
         {
             std::lock_guard<std::mutex> guard(told_packets->mutex);
@@ -10308,18 +10383,6 @@ int main(int argc, char* argv[]) {
         }
     };
 
-    // Estate owner/manager check: the estate owner and any listed manager (and the
-    // provisioned region owner) bypass parcel and estate restrictions.
-    const auto is_estate_manager = [&](std::string_view agent) {
-        if (agent.empty()) return false;
-        if (agent == region_owner_id) return true;
-        if (region_estate) {
-            if (agent == region_estate->owner_id) return true;
-            for (const auto& manager : region_estate->managers)
-                if (manager == agent) return true;
-        }
-        return false;
-    };
     // Is `agent` banned from the estate, or barred by a private estate's access
     // lists? Estate owner/managers are always admitted.
     const auto estate_denies_entry = [&](std::string_view agent) {
@@ -12537,7 +12600,34 @@ int main(int argc, char* argv[]) {
                                 std::cout << "{\"level\":\"error\",\"message\":\"arrival preparation failed\",\"error\":"
                                           << homeworldz::api::json_string(error.what()) << "}" << std::endl;
                             }
-                            if (!transit || !inbound_transits.stage(
+                            // The estate was for the grid to ask about; the
+                            // parcel is for this region, which alone knows it.
+                            bool kept_out = false;
+                            if (transit && parcels && !is_estate_manager(transit->agent_id)) {
+                                const auto* parcel = parcels->parcel_at(
+                                    static_cast<float>(transit->position[0]),
+                                    static_cast<float>(transit->position[1]));
+                                kept_out = parcel && !homeworldz::parcel::can_enter(
+                                    *parcel, transit->agent_id, region_owner_id);
+                                const homeworldz::scene::Vector3 landing = parcel
+                                    ? homeworldz::scene::Vector3{parcel->user_location.x,
+                                          parcel->user_location.y, parcel->user_location.z}
+                                    : homeworldz::scene::Vector3{};
+                                if (!kept_out && parcel && transit->agent_id != parcel->owner_id &&
+                                    parcel->landing_type == static_cast<std::uint8_t>(
+                                        homeworldz::parcel::LandingType::landing_point) &&
+                                    (landing.x != 0.0 || landing.y != 0.0 || landing.z != 0.0) &&
+                                    homeworldz::session::json_field(
+                                        http_request_body(request), "kind") == "teleport")
+                                    transit->position = {static_cast<float>(landing.x),
+                                        static_cast<float>(landing.y), static_cast<float>(landing.z)};
+                            }
+                            if (kept_out) {
+                                response = homeworldz::http::response_for_content(
+                                    request, 403, "application/json",
+                                    homeworldz::api::to_json(homeworldz::api::Error{
+                                        "entry_denied", "the parcel there does not admit this avatar"}));
+                            } else if (!transit || !inbound_transits.stage(
                                     *transit, registration->region_id(),
                                     std::chrono::steady_clock::now())) {
                                 response = homeworldz::http::response_for_content(
@@ -12976,7 +13066,22 @@ int main(int argc, char* argv[]) {
                                         entity_id_by_object_id(child_id) != 0)
                                         already_here = child_id;
                             }
-                            if (!already_here.empty()) {
+                            bool kept_out = false;
+                            if (transit && parcels && !is_estate_manager(transit->owner_id)) {
+                                const auto corner = transit->facet_grid.value_or(
+                                    std::array<int, 2>{region_grid_x, region_grid_y});
+                                const auto* parcel = parcels->parcel_at(
+                                    static_cast<float>(transit->position[0] + (corner[0] - region_grid_x) * 256.0),
+                                    static_cast<float>(transit->position[1] + (corner[1] - region_grid_y) * 256.0));
+                                kept_out = parcel && !homeworldz::parcel::can_object_enter(
+                                    *parcel, transit->owner_id, region_owner_id);
+                            }
+                            if (kept_out) {
+                                response = homeworldz::http::response_for_content(
+                                    request, 403, "application/json",
+                                    homeworldz::api::to_json(homeworldz::api::Error{
+                                        "entry_denied", "the parcel there does not admit this object"}));
+                            } else if (!already_here.empty()) {
                                 std::cout << "{\"level\":\"error\",\"message\":\"object crossing "
                                              "refused, object already present\",\"transitId\":"
                                           << homeworldz::api::json_string(transit_id)
@@ -15259,6 +15364,17 @@ int main(int argc, char* argv[]) {
                                 persist_parcels();
                             }
                         }
+                        if (const auto wanted =
+                                homeworldz::viewer::decode_parcel_set_other_clean_time(packet->payload);
+                            wanted && wanted->agent_id == identity->agent_id &&
+                            wanted->session_id == identity->session_id) {
+                            auto* parcel = parcels->find_by_local_id(wanted->local_id);
+                            const auto agent = homeworldz::viewer::format_uuid(identity->agent_id);
+                            if (parcel && (parcel->owner_id == agent || is_estate_manager(agent))) {
+                                parcel->other_clean_time = (std::max)(wanted->minutes, 0);
+                                persist_parcels();
+                            }
+                        }
                         if (const auto request =
                                 homeworldz::viewer::decode_parcel_object_owners_request(packet->payload);
                             request && request->agent_id == identity->agent_id &&
@@ -16183,6 +16299,7 @@ int main(int argc, char* argv[]) {
                                     homeworldz::viewer::teleport_flags_via_location |
                                     (flying ? homeworldz::viewer::teleport_flags_is_flying : 0U);
                                 bool prepared = false;
+                                bool denied = false;
                                 try {
                                     if (const auto start = circuits.send(endpoint,
                                             homeworldz::viewer::encode_teleport_start({teleport_flags}),
@@ -16201,6 +16318,7 @@ int main(int argc, char* argv[]) {
                                         "teleport"};
                                     const auto transit = viewer_grid->prepare_avatar_transit(transit_request);
                                     prepared = transit && transit->state == "prepared";
+                                    denied = transit && transit->state == "denied";
                                     if (!prepared) throw std::runtime_error("grid rejected transit preparation");
                                     auto destination = homeworldz::grid::socket_transport(
                                         target->public_endpoint, service_token);
@@ -16210,7 +16328,7 @@ int main(int argc, char* argv[]) {
                                     if (!homeworldz::grid::prepare_avatar_arrival(
                                             *destination, transit_id,
                                             carry_worn_scripts(agent_id, "teleport", target->id,
-                                                               transit_id, now)))
+                                                               transit_id, now), &denied))
                                         throw std::runtime_error("destination rejected transit preparation");
                                     const auto target_handle =
                                         (static_cast<std::uint64_t>(target->grid_x * 256) << 32) |
@@ -16242,7 +16360,8 @@ int main(int argc, char* argv[]) {
                                     if (prepared) static_cast<void>(viewer_grid->rollback_avatar_transit(
                                         transit_id, registration->region_id(), error.what()));
                                     release_worn_scripts(agent_id);
-                                    fail_teleport("Destination region could not prepare the arrival");
+                                    fail_teleport(denied ? "You are not allowed to enter that place"
+                                                         : "Destination region could not prepare the arrival");
                                     std::cout << "{\"level\":\"error\",\"message\":\"avatar teleport preparation failed\",\"error\":"
                                               << homeworldz::api::json_string(error.what()) << "}" << std::endl;
                                 }
@@ -19769,6 +19888,13 @@ int main(int argc, char* argv[]) {
                                      std::all_of(update.scale->begin(), update.scale->end(),
                                          [](float component) { return component >= 0.01F && component <= 64.0F; }));
                                 if (!valid_position || !valid_rotation || !valid_scale) continue;
+                                if (update.position && entity->parent_id == 0 &&
+                                    entity->attachment_point == 0 &&
+                                    !land_admits_object(*entity, {(*update.position)[0],
+                                        (*update.position)[1], (*update.position)[2]})) {
+                                    broadcast_object_update(*entity, now);
+                                    continue;
+                                }
                                 if (!update.position && !update.rotation && !update.scale) continue;
                                 originals.try_emplace(entity->id, *entity);
                                 const bool linked_update = (update.type & 0x08) != 0;
@@ -21365,6 +21491,15 @@ int main(int argc, char* argv[]) {
                                 accepted.control_flags |= homeworldz::viewer::control_fast_forward;
                             if (grace_active && was_flying)
                                 accepted.control_flags |= homeworldz::viewer::control_fly;
+                            if (!was_flying && parcels &&
+                                (accepted.control_flags & homeworldz::viewer::control_fly) != 0) {
+                                const auto& at = avatar->second.controller.state().position;
+                                const auto* parcel = parcels->parcel_at(
+                                    static_cast<float>(at.x), static_cast<float>(at.y));
+                                if (parcel && !is_estate_manager(avatar->second.user_id) &&
+                                    !homeworldz::parcel::can_fly(*parcel, avatar->second.user_id, region_owner_id))
+                                    accepted.control_flags &= ~homeworldz::viewer::control_fly;
+                            }
                             avatar->second.controller.apply(accepted);
                             if ((update->control_flags & homeworldz::viewer::control_stand_up) != 0)
                                 static_cast<void>(stand_avatar(endpoint, now));
@@ -22611,6 +22746,7 @@ int main(int argc, char* argv[]) {
                         crossing->destination.public_endpoint,
                         crossing->destination.viewer_port);
                     bool prepared = false;
+                    bool denied = false;
                     std::string transit_id;
                     try {
                         if (!identity || !viewer_grid || !registration || !simulator)
@@ -22626,6 +22762,7 @@ int main(int argc, char* argv[]) {
                             "crossing"};
                         const auto transit = viewer_grid->prepare_avatar_transit(request);
                         prepared = transit && transit->state == "prepared";
+                        denied = transit && transit->state == "denied";
                         if (!prepared)
                             throw std::runtime_error("grid rejected border crossing preparation");
                         auto destination = homeworldz::grid::socket_transport(
@@ -22639,7 +22776,7 @@ int main(int argc, char* argv[]) {
                         if (!homeworldz::grid::prepare_avatar_arrival(
                                 *destination, transit_id,
                                 carry_worn_scripts(avatar.user_id, "crossing",
-                                                   crossing->destination.id, transit_id, now)))
+                                                   crossing->destination.id, transit_id, now), &denied))
                             throw std::runtime_error("destination rejected border crossing preparation");
                         const auto target_handle =
                             (static_cast<std::uint64_t>(crossing->destination.grid_x * 256) << 32) |
@@ -22712,7 +22849,9 @@ int main(int argc, char* argv[]) {
                         std::cout << "{\"level\":\"error\",\"message\":\"avatar border crossing preparation failed\","
                                      "\"error\":"
                                   << homeworldz::api::json_string(error.what()) << "}" << std::endl;
-                        avatar.next_crossing_attempt = now + std::chrono::seconds(1);
+                        // Land that keeps them out will not let them in a
+                        // second later.
+                        avatar.next_crossing_attempt = now + std::chrono::seconds(denied ? 5 : 1);
                     }
                     avatar.controller.contain_horizontal();
                 } else if (position.x < 0.0 || position.x > region_size_x ||
@@ -23259,6 +23398,19 @@ int main(int argc, char* argv[]) {
         // OTHER viewers; the crossing avatar's own view moves with the
         // ceremony, so its own session is skipped for its avatar and the
         // attachments it wears.
+        // Objects move, and so does what the land allows: scripts stop where
+        // they may not run, and go on from there where they may.
+        if (parcels && now >= next_land_script_sweep) {
+            next_land_script_sweep = now + std::chrono::seconds(1);
+            for (const auto& [id, entity] : scene.entities()) {
+                if (std::none_of(entity.task_inventory.begin(), entity.task_inventory.end(),
+                        [](const auto& item) { return item.asset_type == 10; }))
+                    continue;
+                // The viewer's Touch goes with whether the script runs.
+                if (falcon.hold_object(entity.object_id, !land_runs_scripts(entity)))
+                    broadcast_object_update(entity, now);
+            }
+        }
         if (facet_count > 1 && now >= next_partition_sweep) {
             std::erase_if(entity_last_facets, [&](const auto& entry) {
                 return scene.find(entry.first) == nullptr;
@@ -23542,6 +23694,13 @@ int main(int argc, char* argv[]) {
                 const auto* parcel = parcels->parcel_at(
                     static_cast<float>(entity.position.x), static_cast<float>(entity.position.y));
                 if (parcel == nullptr || parcel->other_clean_time <= 0) continue;
+                // What is worn is with its wearer, and nobody's seat is taken
+                // from under them.
+                if (entity.attachment_point != 0) continue;
+                if (std::any_of(avatars.begin(), avatars.end(), [&](const auto& entry) {
+                        return entry.second.seat && entry.second.seat->root == root_id;
+                    }))
+                    continue;
                 if (entity.owner_id == parcel->owner_id) continue;
                 if (!parcel->group_id.empty() && entity.owner_id == parcel->group_id) continue;
                 if (!region_owner_id.empty() && entity.owner_id == region_owner_id) continue;
@@ -23595,13 +23754,15 @@ int main(int argc, char* argv[]) {
                 const auto& position = avatar.controller.state().position;
                 const auto* parcel = parcels->parcel_at(
                     static_cast<float>(position.x), static_cast<float>(position.y));
-                if (parcel == nullptr || is_estate_manager(avatar.user_id) ||
-                    homeworldz::parcel::can_enter(*parcel, avatar.user_id, region_owner_id))
+                const bool estate_denies = estate_denies_entry(avatar.user_id);
+                if (!estate_denies && (parcel == nullptr || is_estate_manager(avatar.user_id) ||
+                    homeworldz::parcel::can_enter(*parcel, avatar.user_id, region_owner_id)))
                     continue;
                 std::optional<homeworldz::scene::Vector3> target;
                 double best = (std::numeric_limits<double>::max)();
                 for (const auto& candidate : parcels->parcels()) {
-                    if (!homeworldz::parcel::can_enter(candidate, avatar.user_id, region_owner_id))
+                    if (estate_denies ||
+                        !homeworldz::parcel::can_enter(candidate, avatar.user_id, region_owner_id))
                         continue;
                     homeworldz::scene::Vector3 point;
                     if (candidate.user_location.x != 0.0F || candidate.user_location.y != 0.0F ||
@@ -23624,7 +23785,21 @@ int main(int argc, char* argv[]) {
                         target = point;
                     }
                 }
-                if (!target) continue; // nowhere in-region admits this avatar
+                if (!target) {
+                    // Nowhere here admits them, so they are logged out, and
+                    // told why.
+                    if (const auto* id = circuits.identity(viewer_endpoint)) {
+                        const auto kick = homeworldz::viewer::encode_kick_user(
+                            id->agent_id, id->session_id, "You are not allowed in this region.");
+                        if (const auto framed = circuits.send(viewer_endpoint, kick, true, now, true))
+                            static_cast<void>(send_udp(viewer_server, viewer_endpoint, *framed));
+                        avatar.last_pong = {};
+                        std::cout << "{\"level\":\"info\",\"message\":\"avatar logged out of a region that "
+                                     "does not admit it\",\"agent\":"
+                                  << homeworldz::api::json_string(avatar.user_id) << "}" << std::endl;
+                    }
+                    continue;
+                }
                 static_cast<void>(stand_avatar(viewer_endpoint, now));
                 const auto flying = avatar.controller.state().flying;
                 avatar.controller.set_ground_height(collision_ground_height(*target));

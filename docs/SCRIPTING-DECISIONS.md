@@ -45,7 +45,7 @@ Choices made while building Falcon and its region functions without the operator
 41. llGetRegionFPS answers 45 and llGetRegionTimeDilation 1.0, neither measured.
 42. llGetParcelDetails answers name, description, owner, group, area, id, see-avatars (always 1), landing point, look-at, routing and flags; prim counts are left out.
 43. llGetAnimation is worked out from how the avatar is moving (Standing, Walking, Running, Flying, Hovering, Jumping, Falling Down, Sitting, Sitting on Ground); no turning, crouching or landing states.
-44. llRequestAgentData: online means in this region, and not hidden from the script's owner by a friend who does not let them see it; a name comes from the grid for anyone; born is never answered; rating is zeroes and pay info 0. llRequestUserKey knows only avatars in this region.
+44. llRequestAgentData: online means anywhere on the grid, as in Second Life, except that a friend who does not let the script's owner see it reads as offline, and so does anyone the grid cannot be asked about; a name comes from the grid for anyone; born is never answered; rating is zeroes and pay info 0. llRequestUserKey knows only avatars in this region.
 45. llGetMass is each prim's box volume times its density over 100 (a metre cube weighs 10); an avatar weighs 1.9. Bounding boxes treat every prim as its box.
 46. llSameGroup is always 0 (the region keeps no groups).
 47. llSetScriptState, llResetOtherScript and llRemoveInventory of a script take effect when the tick's scripts have run, not mid-event.

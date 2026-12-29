@@ -105,3 +105,27 @@ func TestMemoryStoreUpdateSettingsAndMembers(t *testing.T) {
 		t.Fatalf("ban not removed: %#v", removed.Bans)
 	}
 }
+
+func TestAdmits(t *testing.T) {
+	open := Estate{OwnerUserID: "owner", Managers: []string{"manager"}, Bans: []string{"banned", "manager"}, PublicAccess: true}
+	private := open
+	private.PublicAccess = false
+	private.AllowedUsers = []string{"Guest", "banned"}
+	for _, test := range []struct {
+		user          string
+		open, private bool
+	}{
+		{"owner", true, true}, {"manager", true, true}, {"banned", false, false},
+		{"guest", true, true}, {"stranger", true, false},
+	} {
+		if got := open.Admits(test.user); got != test.open {
+			t.Errorf("open estate admits %s = %v", test.user, got)
+		}
+		if got := private.Admits(test.user); got != test.private {
+			t.Errorf("private estate admits %s = %v", test.user, got)
+		}
+	}
+	if (Estate{PublicAccess: false}).Admits("stranger") {
+		t.Error("a private estate with no owner admits a stranger")
+	}
+}

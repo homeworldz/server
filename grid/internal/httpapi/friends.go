@@ -59,8 +59,9 @@ type hidingFriends struct {
 
 // friendsByUser serves POST /api/v1/friends/{userId}/{friendId}/{action},
 // where the action is accept, decline, remove or rights, and
-// GET /api/v1/friends/{userId}/hiding and
-// GET /api/v1/friends/{userId}/{friendId}/location.
+// GET /api/v1/friends/{userId}/hiding,
+// GET /api/v1/friends/{userId}/{friendId}/location and
+// GET /api/v1/friends/{userId}/{otherId}/online, which is for anyone.
 func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/v1/friends/"), "/")
 	if len(parts) == 2 && validUUID(parts[0]) && parts[1] == "hiding" {
@@ -73,6 +74,10 @@ func (a *API) friendsByUser(w http.ResponseWriter, r *http.Request) {
 	}
 	if parts[2] == "location" && r.Method == http.MethodGet {
 		a.friendLocation(w, r, parts[0], parts[1])
+		return
+	}
+	if parts[2] == "online" && r.Method == http.MethodGet {
+		a.seenOnline(w, r, parts[0], parts[1])
 		return
 	}
 	if r.Method != http.MethodPost {
@@ -184,6 +189,14 @@ func (a *API) friendsHiding(w http.ResponseWriter, r *http.Request, userID strin
 		}
 	}
 	writeJSON(w, http.StatusOK, result)
+}
+
+// seenOnline says whether someone is online as a user may see it: a friend who
+// hides from them is not.
+func (a *API) seenOnline(w http.ResponseWriter, r *http.Request, userID, otherID string) {
+	writeJSON(w, http.StatusOK, struct {
+		Online bool `json:"online"`
+	}{a.isOnline(r.Context(), otherID) && !a.hidesFrom(r.Context(), otherID, userID)})
 }
 
 // friendPlace is where a friend is, in metres across the whole grid.

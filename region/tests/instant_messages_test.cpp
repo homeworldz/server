@@ -103,6 +103,11 @@ int main() {
     Canned nobody(200, R"({"friends":[]})");
     if (const auto open = friends_hiding(nobody, to); !open || !open->empty()) return 17;
 
+    Canned present(200, R"({"online":true})"), absent(200, R"({"online":false})");
+    if (seen_online(present, to, from) != true || seen_online(absent, to, from) != false ||
+        present.asked != "GET /api/v1/friends/" + to + "/" + from + "/online" || seen_online(refused, to, from))
+        return 21;
+
     // Rights are what the grid kept, not what was asked.
     Canned kept_rights(200, R"({"rights":3})");
     if (grant_friend_rights(kept_rights, to, from, 2) != 3 || kept_rights.sent != R"({"rights":2})" ||

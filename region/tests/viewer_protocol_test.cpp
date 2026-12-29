@@ -1942,6 +1942,17 @@ bool parcel_codecs() {
         if (!request || request->sequence_id != 3 || request->flags != 2 || request->local_id != 5)
             return false;
     }
+    // ParcelSetOtherCleanTime (Low 200): [id][agent][session][local][minutes]
+    {
+        std::vector<std::byte> payload(44, std::byte{0});
+        payload[0] = std::byte{0xff}; payload[1] = std::byte{0xff}; payload[3] = std::byte{200};
+        write_u32(payload, 36, 7);
+        write_u32(payload, 40, 10);
+        const auto clean = decode_parcel_set_other_clean_time(payload);
+        if (!clean || clean->local_id != 7 || clean->minutes != 10) return false;
+        payload.pop_back();
+        if (decode_parcel_set_other_clean_time(payload)) return false;
+    }
     // ParcelAccessListUpdate (Low 217) with one entry.
     {
         std::vector<std::byte> payload(68 + 1 + 24, std::byte{0});

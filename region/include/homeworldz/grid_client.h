@@ -537,8 +537,9 @@ HttpResponse fetch_asset_from(std::string endpoint, std::string service_token,
                               std::string_view asset_id);
 // `scripts` is what the scripts in the avatar's attachments are doing
 // (region::encode_arrival_scripts), for the destination to start them from.
+// `denied`, when given, is set when the land there does not let the avatar in.
 bool prepare_avatar_arrival(Transport& destination, std::string_view transit_id,
-                            std::string_view scripts = {});
+                            std::string_view scripts = {}, bool* denied = nullptr);
 
 // The two halves of an object crossing, sent region to region rather than
 // through the grid: what the destination has to trust is the *source region*,

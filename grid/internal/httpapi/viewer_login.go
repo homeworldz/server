@@ -302,10 +302,10 @@ func (a *API) resolveViewerLogin(r *http.Request, firstRaw, lastRaw, passwd, sta
 		}
 	}
 
-	region, requestedFacet, err := resolveDestination(r.Context(), a.regions, a.provisioned, start, preferredRegionID, a.welcomePoints)
+	region, requestedFacet, err := resolveDestination(r.Context(), enterableRegions{a.regions, a, session.UserID}, a.provisioned, start, preferredRegionID, a.welcomePoints)
 	if err != nil {
 		_ = a.identity.RevokeSession(r.Context(), session.ID)
-		return nil, "destination", "No online region matches the requested destination."
+		return nil, "destination", "No online region that you may enter matches the requested destination."
 	}
 	endpoint, err := url.Parse(region.PublicEndpoint)
 	if err != nil || endpoint.Hostname() == "" {

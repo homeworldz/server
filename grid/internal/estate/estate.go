@@ -7,6 +7,7 @@ package estate
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -53,6 +54,20 @@ type Estate struct {
 	AllowedUsers   []string `json:"allowedUsers"`
 	AllowedGroups  []string `json:"allowedGroups"`
 	Bans           []string `json:"bans"`
+}
+
+// Admits says whether a user may be in the estate's regions: its owner and
+// managers always, someone it bans never, and with public access off only those
+// on its list. Groups it allows are not looked at, as the grid keeps none.
+func (e Estate) Admits(userID string) bool {
+	is := func(member string) bool { return strings.EqualFold(member, userID) }
+	if is(e.OwnerUserID) || slices.ContainsFunc(e.Managers, is) {
+		return true
+	}
+	if slices.ContainsFunc(e.Bans, is) {
+		return false
+	}
+	return e.PublicAccess || slices.ContainsFunc(e.AllowedUsers, is)
 }
 
 // SettingsUpdate carries the estate scalar/flag fields a caller may change. Nil

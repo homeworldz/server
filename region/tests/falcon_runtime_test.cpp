@@ -1352,5 +1352,32 @@ int main() {
         tell(*one, "busy", "ping", ann + "/Gate");
         assert(asked.size() == 1);
     }
+
+    // Land that lets no scripts run holds them where they are, and one its
+    // owner stopped stays stopped when the land lets them go.
+    {
+        std::vector<std::string> said;
+        homeworldz::script::FalconRuntime runtime(
+            [&](const homeworldz::script::FalconHostMessage& message) { said.push_back(message.text); });
+        const std::string source = R"(integer n; default { state_entry() { llOwnerSay("up"); }
+            touch_start(integer c) { llOwnerSay((string)++n); } })";
+        const auto settle = [&] { for (int i = 0; i < 8; ++i) runtime.run_tick(); };
+        assert(runtime.rez({"a", "one", "box", "owner"}, source, true).running);
+        assert(runtime.rez({"a", "two", "box", "owner"}, source, true).running);
+        assert(runtime.set_enabled("box", "two", false));
+        assert(runtime.hold_object("box", true) && !runtime.hold_object("box", true));
+        settle();
+        assert(said.empty() && !runtime.running("box", "one"));
+        assert(runtime.dispatch_touch_start("box") == 0 && !runtime.object_script_status("box").handles_touch);
+        assert(runtime.hold_object("box", false));
+        settle();
+        assert(said == std::vector<std::string>{"up"} && !runtime.running("box", "two"));
+        assert(runtime.dispatch_touch_start("box") == 1);
+        settle();
+        assert(said.back() == "1");
+        // Saved while held, it is not saved as stopped.
+        assert(runtime.hold_object("box", true));
+        assert(runtime.rez({"a", "one", "copy", "owner"}, source, true, runtime.capture("box", "one")).running);
+    }
     return 0;
 }
