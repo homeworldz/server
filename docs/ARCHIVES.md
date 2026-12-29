@@ -97,6 +97,41 @@ taken up while registering, since everything a finished account owns names its i
 `uuid address` to a line. They are used for that one message, are not copied to
 an account, and are not given to regions.
 
+### When one of them wants their work removed
+
+A creator has the final say over their work, whoever has it now. Be sure of who
+is asking first. Then, on the grid host:
+
+```
+find-creator -config /etc/homeworldz/grid <uuid>
+find-creator -config /etc/homeworldz/grid <uuid> --remove
+```
+
+The first lists what they made, in every running region, inside objects, and in
+every inventory. The second removes it after asking; `-y` does not ask. A region
+that is not running cannot be looked in and is listed as not checked, so run it
+again when it is back.
+
+Some things are found but left alone, and the list says why:
+
+- What they own themselves.
+- What somebody is wearing.
+- What is not known to have come from an archive. This matters once they have an
+  account here: anything made, or taken into inventory or put down again, since
+  they registered looks new. `--all` includes it.
+- What somebody else made that has something of theirs in it, such as one part
+  of a building. It would go whole. `--parts` includes it.
+
+Objects inside other objects are looked into in inventories, but not in regions.
+
+The owner of a region gets the list as a message before anything goes from it,
+and everybody else who loses something is told afterwards. Neither message says
+that they did anything wrong.
+
+What was removed is kept for 30 days. `--kept` lists it, and `--put-back <id>` or
+`--put-back all` returns it to the inventory of whoever had it: to the folder it
+was in, or to Lost and Found if it was in a region.
+
 Home grids are asked with OpenSim's `get_user_info`. Only public addresses are
 contacted, since the addresses come from the archive.
 

@@ -46,6 +46,7 @@
 #include "homeworldz/motion.h"
 #include "homeworldz/script_collisions.h"
 #include "homeworldz/script_urls.h"
+#include "homeworldz/creator_content.h"
 #include "homeworldz/instant_messages.h"
 #include "homeworldz/script_crypto.h"
 #include "homeworldz/script_http.h"
@@ -11813,6 +11814,110 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // What a creator has asked to have removed (docs/ARCHIVES.md): a copy of one
+    // thing is put in the grid's vault, and the grid records it, before the
+    // thing goes. The answer is what an inventory item made of it would say.
+    const auto copy_creator_thing = [&](const homeworldz::region::CreatorThing& thing,
+                                        homeworldz::scene::EntityId entity_id) -> std::optional<std::string> {
+        const auto* entity = scene.find(entity_id);
+        if (!viewer_grid || !storage || entity == nullptr) return std::nullopt;
+        homeworldz::scene::TaskInventoryItem copy;
+        if (!thing.item_id.empty()) {
+            copy = *std::find_if(entity->task_inventory.begin(), entity->task_inventory.end(),
+                [&](const auto& item) { return item.item_id == thing.item_id; });
+            if (copy.asset_type < 0) return std::nullopt;
+        } else {
+            std::vector<const homeworldz::scene::Entity*> children;
+            for (const auto& [child_id, child] : scene.entities()) {
+                static_cast<void>(child_id);
+                if (child.parent_id == entity_id) children.push_back(&child);
+            }
+            const auto folded = homeworldz::scene::effective_permissions(scene, *entity);
+            copy.asset_id = homeworldz::viewer::random_uuid();
+            copy.creator_id = entity->creator_id;
+            copy.name = entity->name;
+            copy.description = entity->description;
+            copy.asset_type = 6;
+            copy.inventory_type = 6;
+            copy.base_permissions = entity->base_permissions;
+            copy.current_permissions = folded.owner;
+            copy.everyone_permissions = entity->everyone_permissions & folded.owner;
+            copy.next_permissions = folded.next_owner;
+            copy.creation_date = entity->creation_date;
+            for (const auto* child : children) {
+                copy.base_permissions &= child->base_permissions;
+                copy.everyone_permissions &= child->everyone_permissions;
+            }
+            const auto text = homeworldz::asset::serialize_linkset_asset(
+                *entity, children, running_script_state);
+            const auto content = std::span(
+                reinterpret_cast<const std::byte*>(text.data()), text.size());
+            const auto metadata = storage->store_asset(copy.asset_id, copy.creator_id, content);
+            if (!viewer_grid->register_asset(metadata.viewer_id, metadata.creator_id, metadata.sha256,
+                                             metadata.size, region_public_endpoint, true) ||
+                !viewer_grid->store_vault_asset(metadata.viewer_id, content))
+                return std::nullopt;
+        }
+        static_cast<void>(vault_asset_closure({{copy.asset_id, copy.asset_type}}, "creator removal"));
+        const auto missing = viewer_grid->vault_missing_assets({copy.asset_id});
+        if (!missing || !missing->empty()) return std::nullopt;
+        const auto text = [](const std::string& value) { return homeworldz::api::json_string(value); };
+        return "{\"assetId\":" + text(copy.asset_id) + ",\"creatorId\":" + text(copy.creator_id) +
+            ",\"ownerId\":" + text(entity->owner_id) + ",\"name\":" + text(copy.name) +
+            ",\"description\":" + text(copy.description) +
+            ",\"assetType\":" + std::to_string(static_cast<int>(copy.asset_type)) +
+            ",\"inventoryType\":" + std::to_string(static_cast<int>(copy.inventory_type)) +
+            ",\"flags\":" + std::to_string(copy.flags) +
+            ",\"basePermissions\":" + std::to_string(copy.base_permissions) +
+            ",\"currentPermissions\":" + std::to_string(copy.current_permissions) +
+            ",\"everyonePermissions\":" + std::to_string(copy.everyone_permissions) +
+            ",\"nextPermissions\":" + std::to_string(copy.next_permissions) +
+            ",\"created\":" + std::to_string(copy.creation_date) + '}';
+    };
+    const auto remove_creator_thing = [&](const homeworldz::region::CreatorThing& thing,
+                                          homeworldz::scene::EntityId entity_id,
+                                          std::chrono::steady_clock::time_point when) {
+        std::vector<std::uint32_t> removed_ids;
+        if (!thing.item_id.empty()) {
+            auto* entity = scene.find(entity_id);
+            static_cast<void>(falcon.erase(entity->object_id, thing.item_id));
+            std::erase_if(entity->task_inventory,
+                          [&](const auto& item) { return item.item_id == thing.item_id; });
+            entity->task_inventory_serial = entity->task_inventory_serial == 65535
+                ? 1 : static_cast<std::uint16_t>(entity->task_inventory_serial + 1);
+        } else {
+            static_cast<void>(stand_everyone_on(entity_id, when));
+            std::vector<homeworldz::scene::EntityId> part_ids{entity_id};
+            for (const auto& [child_id, child] : scene.entities())
+                if (child.parent_id == entity_id) part_ids.push_back(child_id);
+            for (auto part = part_ids.rbegin(); part != part_ids.rend(); ++part) {
+                if (const auto* leaving = scene.find(*part))
+                    static_cast<void>(falcon.erase_object(leaving->object_id));
+                if (scene.remove(*part)) removed_ids.push_back(static_cast<std::uint32_t>(*part));
+            }
+        }
+        if (storage) storage->save_snapshot(scene);
+        if (removed_ids.empty()) {
+            if (const auto* entity = scene.find(entity_id)) broadcast_object_update(*entity, when);
+            return;
+        }
+        for (const auto removed_id : removed_ids) remove_physics_object(removed_id);
+        const auto kill = homeworldz::viewer::encode_kill_object(removed_ids);
+        deliver_to_embodied(session_kill_many(removed_ids));
+        const auto tell = [&](const std::string& route) {
+            if (const auto outgoing = circuits.send(route, kill, true, when))
+                static_cast<void>(send_udp(viewer_server, route, *outgoing));
+        };
+        for (const auto& [recipient_endpoint, recipient] : avatars) {
+            static_cast<void>(recipient);
+            for_each_viewer_circuit(recipient_endpoint, tell);
+        }
+        for_each_child_circuit(every_facet, when, [&](const std::string& route, const auto& child) {
+            static_cast<void>(child);
+            tell(route);
+        });
+    };
+
     // HTTP connections whose request has not fully arrived. They are read a
     // little at a time across loop iterations rather than waited on, because
     // this loop also renews the region lease and services viewer UDP: a read
@@ -13845,6 +13950,60 @@ int main(int argc, char* argv[]) {
                                 ",\"y\":" + std::to_string(region_grid_y * 256.0 + body->position.y) + "}");
                     }
                     // What became of someone's friend, from the grid.
+                    constexpr std::string_view creator_content_prefix = "/api/v1/creator-content/";
+                    if (response.path.starts_with(creator_content_prefix)) {
+                        const auto action = response.path.substr(creator_content_prefix.size());
+                        const bool copying = action == "copy";
+                        const bool removing = action == "remove";
+                        const auto refuse = [&](int status, std::string code, std::string why) {
+                            response = homeworldz::http::response_for_content(
+                                request, status, "application/json",
+                                homeworldz::api::to_json(homeworldz::api::Error{std::move(code), std::move(why)}));
+                        };
+                        if (service_token.empty() ||
+                            homeworldz::http::request_header_value(request, "Authorization") !=
+                                "Bearer " + service_token) {
+                            refuse(401, "unauthorized", "a valid grid service token is required");
+                        } else if (!copying && !removing) {
+                            if (response.method != "GET")
+                                refuse(405, "method_not_allowed", "what a creator made is read with GET");
+                            else if (!homeworldz::viewer::parse_uuid(action))
+                                refuse(400, "invalid_creator", "the creator must be a UUID");
+                            else
+                                response = homeworldz::http::response_for_content(
+                                    request, 200, "application/json",
+                                    homeworldz::region::creator_content_json(scene, action));
+                        } else if (response.method != "POST") {
+                            refuse(405, "method_not_allowed", "copying and removing require POST");
+                        } else if (const auto thing =
+                                       homeworldz::region::parse_creator_thing(http_request_body(request)); !thing) {
+                            refuse(400, "invalid_thing", "name the creator, the object and any item in it");
+                        } else if (const auto entity_id =
+                                       homeworldz::region::find_creator_thing(scene, *thing); entity_id == 0) {
+                            refuse(404, "not_found", "nothing of theirs by that id is here to take");
+                        } else {
+                            try {
+                                if (copying) {
+                                    if (const auto copy = copy_creator_thing(*thing, entity_id))
+                                        response = homeworldz::http::response_for_content(
+                                            request, 200, "application/json", *copy);
+                                    else
+                                        refuse(502, "not_kept", "a copy could not be put in the grid's vault");
+                                } else {
+                                    remove_creator_thing(*thing, entity_id, std::chrono::steady_clock::now());
+                                    std::cout << "{\"level\":\"info\",\"message\":\"removed for its creator\","
+                                                 "\"creatorId\":" << homeworldz::api::json_string(thing->creator_id)
+                                              << ",\"objectId\":" << homeworldz::api::json_string(thing->object_id)
+                                              << ",\"itemId\":" << homeworldz::api::json_string(thing->item_id)
+                                              << "}" << std::endl;
+                                    response = homeworldz::http::response_for_content(
+                                        request, 204, "application/json", {});
+                                }
+                            } catch (const std::exception& error) {
+                                refuse(500, "failed", error.what());
+                            }
+                        }
+                    }
                     if (response.path == "/api/v1/friend-notices") {
                         const auto refuse = [&](int status, std::string code, std::string why) {
                             response = homeworldz::http::response_for_content(

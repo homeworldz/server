@@ -22,6 +22,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/assetmeta"
 	"github.com/homeworldz/server/grid/internal/attachments"
 	"github.com/homeworldz/server/grid/internal/config"
+	"github.com/homeworldz/server/grid/internal/creatorcontent"
 	"github.com/homeworldz/server/grid/internal/estate"
 	"github.com/homeworldz/server/grid/internal/eventlog"
 	"github.com/homeworldz/server/grid/internal/friends"
@@ -242,6 +243,9 @@ func main() {
 	if statsRecorder != nil {
 		go statsRecorder.Run(recording)
 	}
+	if db != nil {
+		go forgetRemovedContent(recording, db, logger)
+	}
 	go func() {
 		logger.Info("grid service listening", "address", settings.Address,
 			"version", version, "configDirectory", settings.Directory)
@@ -451,4 +455,23 @@ func taskTransferStore(db *sql.DB) tasktransfer.Store {
 		return nil
 	}
 	return tasktransfer.NewPostgresStore(db)
+}
+
+// forgetRemovedContent drops, each hour, what was removed for its creator and
+// has been kept for as long as it could be put back.
+func forgetRemovedContent(ctx context.Context, db *sql.DB, logger *slog.Logger) {
+	ticker := time.NewTicker(time.Hour)
+	defer ticker.Stop()
+	for {
+		if count, err := creatorcontent.Forget(ctx, db); err != nil {
+			logger.Error("forget removed content", "error", err)
+		} else if count > 0 {
+			logger.Info("removed content forgotten", "count", count)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
 }
