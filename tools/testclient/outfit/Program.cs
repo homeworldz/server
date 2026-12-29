@@ -82,7 +82,9 @@ if (bake != null) {
     bool All(ConcurrentQueue<AvatarAppearanceEventArgs> seen) => Enumerable.Range(501, 4).All(version =>
         seen.Any(look => look.AvatarID == B && look.COFVersion == version && Dressed(look)));
     Check("A hears of each at the version asked for", await Until(() => All(seenByA)), string.Join(" ", seenByA.Select(look => look.COFVersion)));
-    Check("B hears of each at the version asked for", await Until(() => All(seenByB)), string.Join(" ", seenByB.Select(look => look.COFVersion)));
+    // Sent at once, they can arrive in any order, and a viewer drops a look of its
+    // own that is older than the one it has.
+    Check("B ends with the newest it asked for", await Until(() => seenByB.LastOrDefault(look => look.AvatarID == B) is { COFVersion: 504 } last && Dressed(last)), string.Join(" ", seenByB.Select(look => look.COFVersion)));
 }
 
 // One that leaves before it is dressed must cost the region nothing.
