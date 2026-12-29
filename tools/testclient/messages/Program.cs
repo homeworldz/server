@@ -21,9 +21,12 @@ c.Self.ChatFromSimulator += (_, e) => {
     if (e.Type == ChatType.OwnerSay) heard.Enqueue(e.Message);
 };
 
+// The boxes delete themselves, so a run leaves nothing standing.
 const string holder = """
     default {
+        timer() { llDie(); }
         state_entry() {
+            llSetTimerEvent(180.0);
             llOwnerSay("register " + (string)hwRegisterName("Door", HW_SCOPE_GRID));
             llOwnerSay("near " + (string)hwRegisterName("Bell", HW_SCOPE_NEARBY));
         }
@@ -37,6 +40,8 @@ const string holder = """
     """;
 const string sender = """
     default {
+        state_entry() { llSetTimerEvent(180.0); }
+        timer() { llDie(); }
         touch_start(integer n) {
             integer result = hwMessageName(llGetOwner(), "Door", HW_SCOPE_GRID, "pong");
             llOwnerSay("sent " + (string)result);
