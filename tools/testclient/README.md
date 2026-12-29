@@ -119,7 +119,8 @@ foot.
 
 With a second account that has never been in Sandbox, it also checks that a
 message from that account's box arrives without an owner once the box is there.
-Such an account stays usable, since the test never takes it into Sandbox. The
+Such an account stays usable, since the test never takes it into Sandbox; the
+friends and vehicle tests do. The
 boxes delete themselves, so it may be run against a live grid.
 
 ## Land test (two bots)
@@ -135,7 +136,8 @@ the visitor is banned from the estate, and must be logged out and kept out.
 `run-local.sh vehicles` has the first bot build a car, sit in it and drive it by
 the controls its script takes, over the border from Welcome into Sandbox and
 around there. It then checks a move target, a force that holds something up, and
-a push that lifts the second bot.
+a push that lifts the second bot. The things it builds delete themselves, so it
+may be run against a live grid as the friends test is.
 
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 

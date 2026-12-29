@@ -29,7 +29,7 @@ async Task<GridClient> Login(string account, int x) {
     made.Settings.Agent.SendAppearance = false;
     var name = account.Split('.', 2);
     if (!await made.Network.LoginAsync(new LoginParams(made, name[0], name[1], pass, "vehicle-test", "1.0", args[0]) {
-            Start = NetworkManager.StartLocation("Welcome", x, 128, 30)
+            Start = NetworkManager.StartLocation("Welcome", x, 148, 30)   // clear of the live Welcome's hill
         })) throw new Exception("login: " + made.Network.LoginMessage);
     return made;
 }
@@ -90,8 +90,10 @@ const string car = """
             llSetVehicleFloatParam(VEHICLE_HOVER_HEIGHT, 26.0);
             llSetVehicleFloatParam(VEHICLE_HOVER_EFFICIENCY, 1.0);
             llSetVehicleFloatParam(VEHICLE_HOVER_TIMESCALE, 0.3);
+            llSetTimerEvent(120.0);
             llOwnerSay("ready");
         }
+        timer() { llDie(); }
         changed(integer what) {
             if (what & CHANGED_LINK) {
                 key driver = llAvatarOnSitTarget();
@@ -186,7 +188,7 @@ await Rez(a, a.Self.SimPosition + new Vector3(0, 4, 1), new Vector3(1, 1, 1), mo
 Check("a thing goes to its target and says so", await Until(() => Said("arrived 1"), 15), string.Join("|", said));
 Check("and a force as great as its weight holds it up", await Until(() => Said("fell 0"), 8), string.Join("|", said));
 
-const string pusher = "default { state_entry() { llOwnerSay(\"pushing\"); llPushObject(\"@\", <0.0, 0.0, 20.0>, ZERO_VECTOR, FALSE); } }";
+const string pusher = "default { state_entry() { llOwnerSay(\"pushing\"); llPushObject(\"@\", <0.0, 0.0, 20.0>, ZERO_VECTOR, FALSE); llSetTimerEvent(5.0); } timer() { llDie(); } }";
 b.Self.Fly(false);
 await Task.Delay(1000);
 float stood = b.Self.SimPosition.Z, rose = 0;
