@@ -90,7 +90,8 @@ to completion.
 
 `friends/` is a scripted test on the LibreMetaverse library rather than on
 TestClient: two bots go through friendship offers, the online and map rights, a
-friend who hides, and messages between them, and each reply is checked. It
+friend who hides, and messages between them, and each reply is checked. It also
+checks what the land's owner list and a script say about a friend who hides. It
 prints `PASS` or `FAIL` for each and exits 0 when all pass.
 
 It takes LibreMetaverse from the clone's `bin/net10.0`, so build TestClient
