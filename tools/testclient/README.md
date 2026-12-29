@@ -108,12 +108,18 @@ HOMEWORLDZ_BOT_PASSWORD=... dotnet tools/testclient/friends/bin/Release/net10.0/
   https://<grid>/login first.last first.last
 ```
 
-## Object messages test (one bot)
+## Object messages test (one or two bots)
 
 `messages/` is built and run the same way, with `run-local.sh messages`. A bot
 rezzes scripted boxes in Welcome and Sandbox that send to each other by
 registered name (ADR 0041), then drags one over the border and checks that its
-name went with it.
+name went with it. It then wears one, and checks the same by teleport and on
+foot.
+
+With a second account that has never been in Sandbox, it also checks that a
+message from that account's box arrives without an owner once the box is there.
+Such an account stays usable, since the test never takes it into Sandbox. The
+boxes delete themselves, so it may be run against a live grid.
 
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 

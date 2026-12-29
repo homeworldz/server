@@ -1,7 +1,9 @@
 // Scripts in two regions message each other by name (ADR 0041): one bot rezzes
 // them, and hears what they say to their owner.
 //
-// messages <login uri> <first.last> [ignored]
+// messages <login uri> <first.last> [first.last]
+// The second account, which must never have been in Sandbox, is for the check
+// that the grid does not vouch for an owner it has not seen in a region.
 // HOMEWORLDZ_BOT_PASSWORD holds the password. The grid needs regions named
 // Welcome and Sandbox, with Sandbox to the east of Welcome.
 using System.Collections.Concurrent;
@@ -10,12 +12,14 @@ using LibreMetaverse;
 
 string pass = Environment.GetEnvironmentVariable("HOMEWORLDZ_BOT_PASSWORD");
 if (args.Length < 2 || string.IsNullOrEmpty(pass)) {
-    Console.WriteLine("usage: messages <login uri> <first.last>, with HOMEWORLDZ_BOT_PASSWORD set");
+    Console.WriteLine("usage: messages <login uri> <first.last> [first.last], with HOMEWORLDZ_BOT_PASSWORD set");
     return 2;
 }
 int bad = 0;
+InventoryItem wearing = null;
 var heard = new ConcurrentQueue<string>();
-var c = new GridClient();
+var bot = new GridClient();
+var c = bot;
 c.Settings.Agent.MultipleSims = false;
 c.Self.ChatFromSimulator += (_, e) => {
     if (e.Type == ChatType.OwnerSay) heard.Enqueue(e.Message);
@@ -55,11 +59,63 @@ const string sender = """
     }
     """;
 
-var name = args[1].Split('.', 2);
-var login = new LoginParams(c, name[0], name[1], pass, "messages-test", "1.0", args[0]) {
-    Start = NetworkManager.StartLocation("Welcome", 236, 128, 30)
-};
-if (!await c.Network.LoginAsync(login)) { Console.WriteLine("FAIL login: " + c.Network.LoginMessage); return 2; }
+// Worn, and says who called it and where that found it.
+const string worn = """
+    register() {
+        llOwnerSay("bag " + (string)hwRegisterName("Bag", HW_SCOPE_GRID) + " " + (string)hwRegisterName("Bag", HW_SCOPE_NEARBY));
+    }
+    default {
+        state_entry() { register(); }
+        on_rez(integer n) { register(); }
+        object_message(key region, key object, key script, key owner, string message) {
+            llOwnerSay(message + " in " + llGetRegionName());
+        }
+    }
+    """;
+const string caller = """
+    integer count;
+    default {
+        state_entry() { llSetTimerEvent(3.0); }
+        timer() {
+            if (++count > 60) llDie();
+            hwMessageName(llGetOwner(), "Bag", HW_SCOPE_GRID, "grid call from " + llGetRegionName());
+            hwMessageName(llGetOwner(), "Bag", HW_SCOPE_NEARBY, "near call from " + llGetRegionName());
+        }
+    }
+    """;
+const string ear = """
+    default {
+        state_entry() {
+            llSetTimerEvent(180.0);
+            llOwnerSay("ear " + (string)hwRegisterName("Ear", HW_SCOPE_GRID));
+        }
+        timer() { llDie(); }
+        object_message(key region, key object, key script, key owner, string message) {
+            llOwnerSay(message + " by " + (string)owner);
+        }
+    }
+    """;
+const string knocker = """
+    integer count;
+    default {
+        state_entry() { llSetTimerEvent(2.0); }
+        timer() {
+            if (++count > 60) llDie();
+            hwMessageName("OWNER", "Ear", HW_SCOPE_GRID, "knock from " + llGetRegionName());
+        }
+    }
+    """;
+
+async Task<bool> Login(GridClient who, string account, int y) {
+    var name = account.Split('.', 2);
+    var login = new LoginParams(who, name[0], name[1], pass, "messages-test", "1.0", args[0]) {
+        Start = NetworkManager.StartLocation("Welcome", 236, y, 30)
+    };
+    if (await who.Network.LoginAsync(login)) return true;
+    Console.WriteLine("FAIL login: " + who.Network.LoginMessage);
+    return false;
+}
+if (!await Login(c, args[1], 128)) return 2;
 string me = c.Self.AgentID.ToString();
 await Task.Delay(4000);
 
@@ -79,9 +135,10 @@ async Task Step(string what, Func<Task> act, params string[] want) {
 }
 
 // Rezzes a box with a script in it, a little way from the bot.
-async Task<Primitive> Rez(float east, string source) {
+async Task<Primitive> Rez(float east, string source, GridClient by = null, float north = 3) {
+    var c = by ?? bot;
     var sim = c.Network.CurrentSim;
-    var at = c.Self.SimPosition + new Vector3(east, 3, 1);
+    var at = c.Self.SimPosition + new Vector3(east, north, 1);
     var before = sim.ObjectsPrimitives.Keys.ToHashSet();
     c.Objects.AddPrim(sim, ObjectManager.BuildBasicShape(PrimType.Box), UUID.Zero, at, new Vector3(0.5f, 0.5f, 0.5f), Quaternion.Identity);
     Primitive box = null;
@@ -100,6 +157,47 @@ async Task<Primitive> Rez(float east, string source) {
 async Task Touch(Primitive box) {
     c.Self.Touch(box.LocalID);
     await Task.CompletedTask;
+}
+
+// Drags one of a bot's boxes over the border into Sandbox while the bot stays.
+async Task Drag(GridClient by, Primitive box) {
+    var sim = by.Network.CurrentSim;
+    box = sim.ObjectsPrimitives.Values.First(p => p.ID == box.ID);
+    by.Objects.SelectObject(sim, box.LocalID);
+    for (float x = 250; x < 262; x += 2) {
+        by.Objects.SetPosition(sim, box.LocalID, new Vector3(x, box.Position.Y, box.Position.Z));
+        await Task.Delay(300);
+    }
+}
+
+// Takes a box into inventory and wears it from there.
+async Task Wear(Primitive box) {
+    string label = "Bag " + box.ID;
+    c.Objects.SetName(c.Network.CurrentSim, box.LocalID, label);
+    await Task.Delay(1000);
+    var folder = c.Inventory.FindFolderForType(AssetType.Object);
+    c.Inventory.RequestDeRezToInventory(box.LocalID, DeRezDestination.AgentInventoryTake, folder, UUID.Random());
+    for (int i = 0; i < 10; i++) {
+        await Task.Delay(1000);
+        var item = (await c.Inventory.FolderContentsAsync(folder, c.Self.AgentID, false, true, InventorySortOrder.ByName))
+            ?.OfType<InventoryItem>().FirstOrDefault(entry => entry.Name == label);
+        if (item == null) continue;
+        wearing = item;
+        c.Appearance.Attach(item, AttachmentPoint.Spine, false);
+        return;
+    }
+    throw new Exception("the box did not reach inventory");
+}
+
+// Walks east until the bot is in another region.
+async Task Walk(string region) {
+    var move = c.Self.Movement;
+    move.TurnToward(new Vector3(300, c.Self.SimPosition.Y, c.Self.SimPosition.Z));
+    move.AtPos = true;
+    bool there = await Until(() => { move.SendUpdate(); return c.Network.CurrentSim.Name == region; }, 25);
+    move.AtPos = false;
+    move.SendUpdate(true);
+    if (!there) throw new Exception($"did not walk to {region}, stopped at {c.Self.SimPosition} in {c.Network.CurrentSim.Name}");
 }
 
 async Task Go(string region) {
@@ -121,21 +219,51 @@ try {
     await Task.Delay(1500);
     await Step("sent and answered across regions, with the owner", () => Touch(far), "sent 0", key, $"pong from Welcome {me}", "rang 0", $"ring from Welcome {me}");
     await Step("a name in use elsewhere is refused, but not a nearby one", async () => await Rez(6, holder), "register -5", "near 0");
+    await Rez(9, caller);
     await Go("Welcome");
     var sim = c.Network.CurrentSim;
-    // The bot stays, and drags the object over the border.
-    door = sim.ObjectsPrimitives.Values.First(p => p.ID == door.ID);
-    c.Objects.SelectObject(sim, door.LocalID);
-    for (float x = 250; x < 262; x += 2) {
-        c.Objects.SetPosition(sim, door.LocalID, new Vector3(x, 131, door.Position.Z));
-        await Task.Delay(300);
-    }
+    await Drag(c, door);
     await Task.Delay(3000);
     near = sim.ObjectsPrimitives.Values.First(p => p.ID == near.ID);
     await Step("its name goes with it", () => Touch(near), "sent 0", key, $"pong from Sandbox {me}", "rang 0", $"ring from Sandbox {me}");
+
+    await Rez(5, caller);
+    string[] calls = ["grid call from Welcome in ", "near call from Welcome in ", "grid call from Sandbox in ", "near call from Sandbox in "];
+    string[] In(string region) => calls.Select(call => call + region).ToArray();
+    var bag = await Rez(1, worn);
+    await Task.Delay(1500);
+    await Step("a worn object registers", () => Wear(bag), ["bag 0 0", .. In("Welcome")]);
+    // It is not told to register again after this.
+    await Step("its names go with its wearer by teleport", () => Go("Sandbox"), In("Sandbox"));
+    await Step("and back", () => Go("Welcome"), In("Welcome"));
+    await Step("its names go with its wearer on foot", () => Walk("Sandbox"), In("Sandbox"));
+    if (heard.Any(line => line.StartsWith("bag"))) { Console.WriteLine("FAIL it registered again"); bad++; }
+
+    if (args.Length > 2) {
+        await Go("Welcome");
+        var other = new GridClient();
+        other.Settings.Agent.MultipleSims = false;
+        if (!await Login(other, args[2], 118)) return 2;
+        await Task.Delay(4000);
+        string them = other.Self.AgentID.ToString();
+        await Step("the listener registers", () => Rez(5, ear, null, -3), "ear 0");
+        Primitive visitor = null;
+        await Step("an owner who came here is named", async () => visitor = await Rez(8, knocker.Replace("OWNER", me), other),
+            $"knock from Welcome by {them}");
+        await Step("an owner never seen there is not", () => Drag(other, visitor), $"knock from Sandbox by {UUID.Zero}");
+        if (heard.Contains($"knock from Sandbox by {them}")) { Console.WriteLine("FAIL the grid vouched for them"); bad++; }
+        other.Network.Logout();
+    } else {
+        Console.WriteLine("SKIP an owner never seen there: no second account given");
+    }
 } catch (Exception e) {
     Console.WriteLine("FAIL " + e.Message + "  heard: " + string.Join(" | ", heard));
     bad++;
+}
+if (wearing != null) {
+    c.Appearance.Detach(wearing);
+    await Task.Delay(2000);
+    await c.Inventory.RemoveItemAsync(wearing.UUID);
 }
 c.Network.Logout();
 Console.WriteLine(bad == 0 ? "ALL PASS" : $"{bad} FAILED");

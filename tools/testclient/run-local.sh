@@ -57,5 +57,6 @@ done
 "$dotnet" "tools/testclient/$test/bin/Release/net10.0/$test.dll" \
     $grid_url/login "bota$stamp.bot" "botb$stamp.bot" > "$work/bots.log" 2>&1
 result=$?
-grep -E "^(PASS|FAIL|ALL|A in|login|[0-9]+ FAILED)|Unhandled|^   at " "$work/bots.log"
+grep -E "^(PASS|FAIL|ALL|A in|login|[0-9]+ FAILED)" "$work/bots.log"
+sed -n '/Unhandled/,$p' "$work/bots.log"
 exit $result
