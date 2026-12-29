@@ -6,6 +6,8 @@
 #include "homeworldz/wearable.h"
 
 #include <cstring>
+#include <functional>
+#include <future>
 #include <string>
 
 namespace homeworldz::viewer {
@@ -61,7 +63,10 @@ std::optional<OutfitBake> bake_worn_outfit(const std::vector<Uuid>& wearable_ass
     OutfitBake result;
     result.unfetchable_masks = std::move(unfetchable_masks);
     result.faces.fill(default_id);
-    for (auto& [slot, slot_image] : baked) {
+    // Each slot is independent of the others and encoding is most of the time,
+    // all of it on the region's one loop, so the slots are encoded side by side.
+    const auto encode_slot = [&](BakeSlot slot,
+                                 image::Image& slot_image) -> std::optional<OutfitBake::BakedAsset> {
         double hidden = 0.0;
         if (slot_image.channels == 4 && slot_image.pixel_count() != 0) {
             std::size_t transparent = 0;
@@ -87,12 +92,20 @@ std::optional<OutfitBake> bake_worn_outfit(const std::vector<Uuid>& wearable_ass
             slot_image = std::move(with_mask);
         }
         auto encoded = image::encode_j2c(slot_image);
-        if (!encoded) continue;
+        if (!encoded) return std::nullopt;
         std::vector<std::byte> j2c = to_bytes_std(*encoded);
         const Uuid id = content_uuid(j2c);
         const auto index = static_cast<std::uint8_t>(baked_texture_index(slot));
-        result.faces[index] = id;
-        result.assets.push_back(OutfitBake::BakedAsset{id, index, std::move(j2c), hidden});
+        return OutfitBake::BakedAsset{id, index, std::move(j2c), hidden};
+    };
+    std::vector<std::future<std::optional<OutfitBake::BakedAsset>>> encoding;
+    for (auto& [slot, slot_image] : baked)
+        encoding.push_back(std::async(std::launch::async, encode_slot, slot, std::ref(slot_image)));
+    for (auto& slot : encoding) {
+        auto asset = slot.get();
+        if (!asset) continue;
+        result.faces[asset->texture_index] = asset->id;
+        result.assets.push_back(std::move(*asset));
     }
     if (result.assets.empty()) return std::nullopt;
 
