@@ -635,13 +635,13 @@ int main() {
         runtime.set_clock([&now] { return now; });
         const std::string source =
             "integer base = 40;\ninteger answer = base + 2;\n"
-            "default { state_entry() { llSetVehicleType(0); llSetVehicleType(0);\n"
+            "default { state_entry() { llSetKeyframedMotion([], []); llSetKeyframedMotion([], []);\n"
             "  llOwnerSay((string)answer + (string)llWorldPosToHUD(ZERO_VECTOR)); llSetTimerEvent(1.0); }\n"
             " timer() { llOwnerSay(\"tick\"); }\n"
             " touch_start(integer n) { answer = 0; llResetScript(); } }\n";
         assert(runtime.rez({"asset", "item", "object", "owner"}, source, true, {}).compiled);
         for (int tick = 0; tick < 3; ++tick) runtime.run_tick();
-        assert((said == Texts{"llSetVehicleType is not available on this grid yet; the script goes on without it.",
+        assert((said == Texts{"llSetKeyframedMotion is not available on this grid yet; the script goes on without it.",
                               "llWorldPosToHUD is not available on this grid yet; the script goes on without it.",
                               "42<0.00000, 0.00000, 0.00000>"}));
         said.clear();

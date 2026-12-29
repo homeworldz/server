@@ -408,7 +408,7 @@ func (s *PostgresStore) FinalizeExtraction(ctx context.Context, id, regionID str
 		(id,owner_user_id,creator_user_id,folder_id,asset_id,asset_type,inventory_type,name,
 		description,flags,base_permissions,current_permissions,everyone_permissions,next_permissions,
 		sale_type,sale_price,created_at,updated_at)
-		VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now(),now())`,
+		VALUES($1,$2,NULLIF(NULLIF($3,''),'00000000-0000-0000-0000-000000000000')::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,now(),now())`,
 		value.PersonalItemID, value.UserID, item.CreatorUserID, value.DestinationFolderID,
 		item.AssetID, item.AssetType, item.InventoryType, item.Name, item.Description, item.Flags,
 		item.BasePermissions, item.CurrentPermissions, item.EveryonePermissions,
@@ -577,7 +577,7 @@ func (s *PostgresStore) RollbackObjectRez(ctx context.Context, id, regionID stri
 		(id,owner_user_id,creator_user_id,folder_id,asset_id,asset_type,inventory_type,name,
 		description,flags,base_permissions,current_permissions,everyone_permissions,next_permissions,
 		sale_type,sale_price,created_at,updated_at)
-		VALUES($1,$2,NULLIF($3,'')::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())`,
+		VALUES($1,$2,NULLIF(NULLIF($3,''),'00000000-0000-0000-0000-000000000000')::uuid,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,now())`,
 		item.ID, value.UserID, item.CreatorUserID, item.FolderID, item.AssetID,
 		item.AssetType, item.InventoryType, item.Name, item.Description, item.Flags,
 		item.BasePermissions, item.CurrentPermissions, item.EveryonePermissions,
