@@ -4430,6 +4430,9 @@ int main(int argc, char* argv[]) {
     // the wearer does; a hand-off that never completes starts them again.
     struct HeldWornScripts {
         std::string destination_region_id;
+        std::string transit_id;
+        // The grid has been told that the names in them moved.
+        bool names_moved{};
         std::vector<std::pair<std::string, std::string>> scripts;
         std::chrono::steady_clock::time_point release_at;
     };
@@ -4445,6 +4448,7 @@ int main(int argc, char* argv[]) {
     // them there, and gives the document that takes it to the destination.
     const auto carry_worn_scripts = [&](const std::string& user_id, std::string_view kind,
                                         const std::string& destination_region_id,
+                                        const std::string& transit_id,
                                         std::chrono::steady_clock::time_point when) {
         // The preparation is one request under the general body limit, and a
         // state travels as hex. A script past the limit is not carried, and
@@ -4474,9 +4478,27 @@ int main(int argc, char* argv[]) {
         if (!held.scripts.empty()) {
             held.release_at = when + std::chrono::seconds(30);
             held.destination_region_id = destination_region_id;
+            held.transit_id = transit_id;
             held_worn_scripts.insert_or_assign(user_id, std::move(held));
         }
         return homeworldz::region::encode_arrival_scripts(arrival);
+    };
+    // The wearer is there, so the names in what it wears are too. Told now and
+    // not when its avatar leaves here, which can be five seconds later: until
+    // then the grid would send their messages here, and what the scripts there
+    // let go of would come back when it was told.
+    const auto move_worn_names = [&](std::string_view transit_id) {
+        for (auto& [user_id, held] : held_worn_scripts) {
+            static_cast<void>(user_id);
+            if (held.transit_id != transit_id || held.names_moved) continue;
+            std::vector<std::string> named;
+            for (const auto& [object_id, item_id] : held.scripts) {
+                static_cast<void>(item_id);
+                if (falcon.has_grid_names(object_id)) named.push_back(object_id);
+            }
+            move_grid_names(held.destination_region_id, std::move(named));
+            held.names_moved = true;
+        }
     };
     // A worn object as it was when it went on, by root entity: what tells a
     // detach whether anything changed while it was worn.
@@ -4581,10 +4603,13 @@ int main(int argc, char* argv[]) {
         // A wearer handed to another region has its scripts there now, and
         // the names they registered with them.
         std::string destination_region_id;
+        bool names_moved = false;
         std::vector<std::string> named;
         if (const auto* worn = scene.find(root_id))
-            if (const auto held = held_worn_scripts.find(worn->owner_id); held != held_worn_scripts.end())
+            if (const auto held = held_worn_scripts.find(worn->owner_id); held != held_worn_scripts.end()) {
                 destination_region_id = held->second.destination_region_id;
+                names_moved = held->second.names_moved;
+            }
         const bool moving = !destination_region_id.empty();
         // Deferred is a wearer gone to another region.
         save_worn_object(root_id, defer_into == nullptr);
@@ -4592,7 +4617,8 @@ int main(int argc, char* argv[]) {
         for (const auto part : part_ids) {
             // Its scripts stop with it.
             if (const auto* leaving = scene.find(part)) {
-                if (moving && falcon.has_grid_names(leaving->object_id)) named.push_back(leaving->object_id);
+                if (moving && !names_moved && falcon.has_grid_names(leaving->object_id))
+                    named.push_back(leaving->object_id);
                 static_cast<void>(falcon.erase_object(leaving->object_id, moving));
             }
             if (scene.remove(part)) killed.push_back(static_cast<std::uint32_t>(part));
@@ -12725,6 +12751,7 @@ int main(int argc, char* argv[]) {
                                 static_cast<void>(endpoint);
                                 ++confirmed_count;
                             }
+                            move_worn_names(confirmed);
                             if (confirmed_count > 0)
                                 std::cout << "{\"level\":\"info\",\"message\":\"arrival confirmed by destination\""
                                              ",\"transitId\":"
@@ -16170,7 +16197,8 @@ int main(int argc, char* argv[]) {
                                     // until it is known whether it went.
                                     if (!homeworldz::grid::prepare_avatar_arrival(
                                             *destination, transit_id,
-                                            carry_worn_scripts(agent_id, "teleport", target->id, now)))
+                                            carry_worn_scripts(agent_id, "teleport", target->id,
+                                                               transit_id, now)))
                                         throw std::runtime_error("destination rejected transit preparation");
                                     const auto target_handle =
                                         (static_cast<std::uint64_t>(target->grid_x * 256) << 32) |
@@ -18455,7 +18483,28 @@ int main(int argc, char* argv[]) {
                                 // completing movement onto a new facet after an
                                 // internal crossing (ADR 0036), or retrying:
                                 // answer with its real position in the arriving
-                                // facet's coordinates. Nothing is re-created.
+                                // facet's coordinates. Nothing is re-created,
+                                // but for what it wears when it has been to
+                                // another region and come back before it was
+                                // noticed gone: the scripts in it stopped here
+                                // when it left, and went on there.
+                                if (arrival) {
+                                    auto& returned = avatars.at(endpoint);
+                                    returned.handing_off = false;
+                                    if (const auto held = held_worn_scripts.find(returned.user_id);
+                                        held != held_worn_scripts.end()) {
+                                        // Their names are the other region's to
+                                        // send back, not this one's to move.
+                                        held->second.names_moved = true;
+                                        std::vector<std::uint32_t> killed;
+                                        static_cast<void>(remove_avatar_attachments(
+                                            returned.entity_id, now, {}, &killed));
+                                        if (!killed.empty())
+                                            pending_departure_kills.push_back(
+                                                {std::move(killed), {}, now + departure_kill_delay});
+                                        restore_attachments(returned.user_id, returned.entity_id, now);
+                                    }
+                                }
                                 const auto current = avatars.at(endpoint).controller.state().position;
                                 response.position = {
                                     static_cast<float>(current.x - facet_origin_x(arrival_facet)),
@@ -22541,7 +22590,7 @@ int main(int argc, char* argv[]) {
                         if (!homeworldz::grid::prepare_avatar_arrival(
                                 *destination, transit_id,
                                 carry_worn_scripts(avatar.user_id, "crossing",
-                                                   crossing->destination.id, now)))
+                                                   crossing->destination.id, transit_id, now)))
                             throw std::runtime_error("destination rejected border crossing preparation");
                         const auto target_handle =
                             (static_cast<std::uint64_t>(crossing->destination.grid_x * 256) << 32) |
