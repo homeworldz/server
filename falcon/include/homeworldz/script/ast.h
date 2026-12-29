@@ -44,8 +44,7 @@ struct FloatLiteral : Expr {
 
 // A vector or rotation written out: <0, 0, 0.5> or <x, y * 2, 0, 1>. Three
 // components make a vector, four a rotation. Each is an expression that gives
-// a number, read above the comparisons so that the closing '>' is not taken
-// for one: `<a, b, c > d>` needs brackets around `c > d`.
+// a number.
 struct VectorLiteral : Expr {
     std::vector<std::unique_ptr<Expr>> components;
 };

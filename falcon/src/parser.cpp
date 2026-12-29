@@ -5,12 +5,14 @@
 namespace homeworldz::script {
 namespace {
 
-// Binding powers for the Pratt expression parser. Higher binds tighter, in C's
-// order, which is the order LSL documents.
-constexpr int kAdditive = 9;
+// Binding powers for the Pratt expression parser. Higher binds tighter, in the
+// order of Second Life's own compiler (indra.y). It is C's order but for two
+// things: && and || are one level, read left to right, so 1 || 0 && 0 is 0;
+// and a minus sign binds looser than *, / and % (see parse_unary).
+constexpr int kMultiplicative = 10;
 int binary_precedence(TokenKind kind) {
     switch (kind) {
-    case TokenKind::PipePipe: return 1;
+    case TokenKind::PipePipe:
     case TokenKind::AmpAmp: return 2;
     case TokenKind::Pipe: return 3;
     case TokenKind::Caret: return 4;
@@ -24,10 +26,10 @@ int binary_precedence(TokenKind kind) {
     case TokenKind::ShiftLeft:
     case TokenKind::ShiftRight: return 8;
     case TokenKind::Plus:
-    case TokenKind::Minus: return kAdditive;
+    case TokenKind::Minus: return 9;
     case TokenKind::Star:
     case TokenKind::Slash:
-    case TokenKind::Percent: return 10;
+    case TokenKind::Percent: return kMultiplicative;
     default: return -1;
     }
 }
@@ -414,14 +416,39 @@ private:
         return node;
     }
 
-    ast::ExprPtr parse_expression(int min_precedence) {
+    // Whether the '>' ahead closes a vector or rotation literal rather than
+    // compares. Second Life's compiler decides by the token after it: a value
+    // makes it a comparison, but '-' and '<', which could follow the literal
+    // as operators too, leave it closed. So <1, 2, a > b> compares and
+    // <1, 2, 3> - v does not.
+    bool closes_vector() const {
+        if (!check(TokenKind::Greater)) return false;
+        switch (peek(1).kind) {
+        case TokenKind::Identifier:
+        case TokenKind::KwPrint:
+        case TokenKind::IntLiteral:
+        case TokenKind::FloatLiteral:
+        case TokenKind::StringLiteral:
+        case TokenKind::LParen:
+        case TokenKind::LBracket:
+        case TokenKind::Bang:
+        case TokenKind::Tilde:
+        case TokenKind::PlusPlus:
+        case TokenKind::MinusMinus: return false;
+        default: return true;
+        }
+    }
+
+    // `may_close` is for a vector literal's component, which a '>' can end. An
+    // operator looser than '>' takes one for itself, so it is not passed on.
+    ast::ExprPtr parse_expression(int min_precedence, bool may_close = false) {
         ast::ExprPtr left = parse_unary();
         // An assignment is read where its variable is (parse_primary), so
         // one found here follows something that is not a variable.
         if (is_assignment(peek().kind)) fail("only a variable can be assigned to");
         for (;;) {
             const int prec = binary_precedence(peek().kind);
-            if (prec < 0 || prec < min_precedence) {
+            if (prec < 0 || prec < min_precedence || (may_close && closes_vector())) {
                 break;
             }
             const Token& op = advance();
@@ -436,7 +463,8 @@ private:
         return left;
     }
 
-    ast::ExprPtr parse_unary() {
+    // `cast_operand` is for a cast's operand, which is one unary expression.
+    ast::ExprPtr parse_unary(bool cast_operand = false) {
         const Nest nest(*this);
         // A cast: '(' type ')' operand, distinguished from a parenthesized group.
         if (check(TokenKind::LParen) &&
@@ -450,7 +478,7 @@ private:
             advance(); // )
             auto cast = make<ast::Cast>(open);
             cast->target = target;
-            cast->operand = parse_unary();
+            cast->operand = parse_unary(true);
             holds(*cast, *cast->operand);
             return cast;
         }
@@ -467,7 +495,10 @@ private:
             unary->op = op == TokenKind::Minus ? ast::UnaryOp::Negate
                         : op == TokenKind::Bang ? ast::UnaryOp::Not
                                                 : ast::UnaryOp::BitNot;
-            unary->operand = parse_unary();
+            // A minus sign takes the whole product after it, so a / -b * c is
+            // a / -(b * c).
+            unary->operand = op == TokenKind::Minus && !cast_operand ? parse_expression(kMultiplicative)
+                                                                     : parse_unary(cast_operand);
             holds(*unary, *unary->operand);
             return unary;
         }
@@ -475,12 +506,10 @@ private:
     }
 
     // One component of a vector or rotation literal, with a leading '+'
-    // allowed. The first two are whole expressions. From the third on, the
-    // next '>' may be the one that closes the literal, so a component is read
-    // above the comparisons and the shifts (see ast::VectorLiteral).
+    // allowed. From the third on, the next '>' may be the one that closes it.
     ast::ExprPtr parse_vector_component(bool may_close) {
         static_cast<void>(match(TokenKind::Plus));
-        return parse_expression(may_close ? kAdditive : 0);
+        return parse_expression(0, may_close);
     }
 
     // The x, y, z or s after a '.', as VarRef::member numbers them.

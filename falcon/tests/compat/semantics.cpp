@@ -497,6 +497,29 @@ void evaluation_order() {
            {"21 -1", "12 12", "123", "70", "10 3"});
 }
 
+// How operators group, by Linden Lab's own compiler grammar (indra.y).
+void operator_grouping() {
+    expect("&& and || are one level, read left to right",
+           says("", {"integer t = 1; integer f = 0;",
+                     "llOwnerSay((string)(t || f && f) + (string)(t || t && f) + (string)(f && f || t) + "
+                     "(string)(t || (f && f)));",
+                     "if (t || f && f) llOwnerSay(\"no\"); else llOwnerSay(\"else\");",
+                     // looser than | ^ and &, which keep their order
+                     "llOwnerSay((string)(f && f | t) + (string)(1 | 2 ^ 3 & 6));"}),
+           {"0011", "else", "01"});
+    expect("a minus sign takes the whole product after it",
+           says("", {"integer a = 12; integer b = 2; integer c = 3;",
+                     "llOwnerSay((string)(a / -b * c) + \" \" + (string)(a / -2 * 3) + \" \" + "
+                     "(string)(a / (-b) * c) + \" \" + (string)(-b + c) + \" \" + (string)(-a / b - c));"}),
+           {"-2 -2 -18 1 -9"});
+    expect("a vector's last component may compare or shift",
+           says("", {"integer a = 2; integer b = 1; vector v = <1, 1, 1>;",
+                     "llOwnerSay((string)<1, 2, a > b> + (string)<1, 2, a << b>);",
+                     "llOwnerSay((string)(<1, 2, 3> - v) + (string)<1, 2, a == b, a>);"}),
+           {"<1.00000, 2.00000, 1.00000><1.00000, 2.00000, 4.00000>",
+            "<0.00000, 1.00000, 2.00000><1.00000, 2.00000, 0.00000, 2.00000>"});
+}
+
 void functions_globals() {
     expect("recursion, globals with initializers",
            "integer g = 5; float gf = 2; list gl = [g, \"x\"]; vector gv = <1,2,3>; string gs = \"hi\";\n"
@@ -859,6 +882,7 @@ void run_semantics() {
     jumps();
     big_functions();
     evaluation_order();
+    operator_grouping();
     functions_globals();
     host_and_clocks();
     limits();

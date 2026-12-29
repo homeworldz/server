@@ -1,3 +1,4 @@
+&& and || are one level, read left to right
 Base64 (Python base64)
 Halcyon: `state x;` in a function ends the event, then exit and entry
 Halcyon: a cast takes a prefix operator or another cast
@@ -22,10 +23,12 @@ JSON functions
 a backward jump over a declaration runs the declaration again
 a function with 160 locals (spilled to a table) still runs
 a host function returns a key; a forced delay puts the script to sleep
+a minus sign takes the whole product after it
 a runaway loop is time-sliced: run() returns Busy every slice and keeps control
 a script past its memory limit stops with Stack-Heap Collision
 a state change inside a user function ends the event
 a type error is reported with its LSL line
+a vector's last component may compare or shift
 after the delay the call returns its value; llSleep sleeps again
 binary operands right to left, arguments and list elements left to right (Mono)
 break-like and continue-like jumps
