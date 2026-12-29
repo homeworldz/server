@@ -300,5 +300,8 @@ To restore, stop the process, move the damaged data directory aside, restore
 the complete stopped-state backup, and restart. Coordinate any rollback that
 changes identity or grid coordinates with the grid operator.
 
+To bring in a region from OpenSim or Halcyon, see
+[Restoring a Region Archive](ARCHIVES.md).
+
 Building development snapshots from source is documented in the repository
 README and is intentionally outside this region-owner installation guide.
