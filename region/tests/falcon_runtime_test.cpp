@@ -923,7 +923,7 @@ int main() {
         assert(heard("door: register -6"));
         registers("door", "Door", 2);
         sends("button", "ann/Door", "x", 1);
-        assert(heard("button: sent -6") && heard("button: key " + nobody));
+        assert(heard("button: sent -1") && heard("button: key " + nobody));
         sends("button", "ann/Door", std::string(1024, 'm'));
         assert(heard("button: sent 0"));
         sends("button", "ann/Door", std::string(1025, 'm'));
@@ -1268,11 +1268,48 @@ int main() {
         assert(two->has_grid_names("bell") && two->take_names_changed());
         settle(*two);
         // The grid may not know yet; a minute on, its word is final.
-        two->drop_grid_name(ann, "Door", 60.0);
+        two->drop_grid_name(ann, "Door", 0, 60.0);
         assert(two->has_grid_names("bell"));
         time += 61;
-        two->drop_grid_name(ann, "Door", 60.0);
+        two->drop_grid_name(ann, "Door", 0, 60.0);
         assert(!two->has_grid_names("bell"));
+
+        // Nearby is a scope of its own: a holder here answers for it, and
+        // without one the grid is asked about the regions around.
+        time += 30;
+        tell(*one, "door", "register", "Mile", 1);
+        assert(asked.size() == 1 && asked[0].kind == Kind::Register && asked[0].scope == 1);
+        answers(*one, 0);
+        assert(heard("door: register 0") && one->grid_names().size() == 1 && one->grid_names()[0].scope == 1);
+        tell(*one, "theirs", "ping", ann + "/Mile", 1);
+        assert(asked.empty() && heard("theirs: send 0"));
+        tell(*one, "theirs", "ping", ann + "/Mile", 0);
+        assert(asked.size() == 1 && asked[0].scope == 0);
+        answers(*one, -1);
+        tell(*one, "theirs", "find", ann + "/Post", 1);
+        assert(asked.size() == 1 && asked[0].kind == Kind::Find && asked[0].scope == 1);
+        answers(*one, 0, far_object);
+        assert(heard("theirs: find " + far_object));
+        homeworldz::script::FalconMessage near_message{there, far_object, nobody, ann, ann, "Mile", "", "", "hello"};
+        assert(!one->deliver_message(near_message).held);
+        near_message.to_scope = 1;
+        assert(one->deliver_message(near_message).result == 0);
+        settle(*one);
+        // It goes with its object, unless its owner has one where that goes.
+        const auto traveling = one->capture("door", "s1");
+        assert(two->rez({"a", "s1", "door", ann}, source, true, traveling, true).restored);
+        assert(two->grid_names().size() == 1 && two->grid_names()[0].scope == 1);
+        assert(two->rez({"a", "s7", "later", ann}, source, true, traveling, true).restored);
+        assert(two->has_grid_names("door") && !two->has_grid_names("later"));
+        two->drop_grid_name(ann, "Mile", 0);
+        assert(two->has_grid_names("door"));
+        two->drop_grid_name(ann, "Mile", 1);
+        assert(!two->has_grid_names("door") && two->erase_object("later") == 1);
+        tell(*one, "door", "drop", "Mile", 1);
+        assert(asked.size() == 1 && asked[0].kind == Kind::Release && asked[0].scope == 1);
+        answers(*one, 0);
+        assert(heard("door: drop 0") && one->grid_names().empty());
+        time += 30;
 
         // Caught waiting, a script goes on without knowing what was done.
         for (const auto& [act, line] : {std::pair<std::string, std::string>{"ping", "send -7"},

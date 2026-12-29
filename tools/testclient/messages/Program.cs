@@ -23,7 +23,10 @@ c.Self.ChatFromSimulator += (_, e) => {
 
 const string holder = """
     default {
-        state_entry() { llOwnerSay("register " + (string)hwRegisterName("Door", HW_SCOPE_GRID)); }
+        state_entry() {
+            llOwnerSay("register " + (string)hwRegisterName("Door", HW_SCOPE_GRID));
+            llOwnerSay("near " + (string)hwRegisterName("Bell", HW_SCOPE_NEARBY));
+        }
         changed(integer what) {
             if (what & CHANGED_REGION) llOwnerSay("again " + (string)hwRegisterName("Door", HW_SCOPE_GRID));
         }
@@ -38,6 +41,8 @@ const string sender = """
             integer result = hwMessageName(llGetOwner(), "Door", HW_SCOPE_GRID, "pong");
             llOwnerSay("sent " + (string)result);
             llOwnerSay("key " + (string)hwGetRegistrationKey(llGetOwner(), "Door", HW_SCOPE_GRID));
+            result = hwMessageName(llGetOwner(), "Bell", HW_SCOPE_NEARBY, "ring");
+            llOwnerSay("rang " + (string)result);
         }
         object_message(key region, key object, key script, key owner, string message) {
             llOwnerSay(message);
@@ -101,16 +106,16 @@ async Task Go(string region) {
 
 try {
     Primitive door = null, near = null, far = null;
-    await Step("a name is registered with the grid", async () => door = await Rez(8, holder), "register 0");
+    await Step("a name is registered with the grid", async () => door = await Rez(8, holder), "register 0", "near 0");
     near = await Rez(3, sender);
     await Task.Delay(1500);
     string key = "key " + door.ID;
-    await Step("sent within the region", () => Touch(near), "sent 0", key, $"pong from Welcome {me}");
+    await Step("sent within the region", () => Touch(near), "sent 0", key, $"pong from Welcome {me}", "rang 0", $"ring from Welcome {me}");
     await Go("Sandbox");
     far = await Rez(3, sender);
     await Task.Delay(1500);
-    await Step("sent and answered across regions, with the owner", () => Touch(far), "sent 0", key, $"pong from Welcome {me}");
-    await Step("a name in use elsewhere is refused", async () => await Rez(6, holder), "register -5");
+    await Step("sent and answered across regions, with the owner", () => Touch(far), "sent 0", key, $"pong from Welcome {me}", "rang 0", $"ring from Welcome {me}");
+    await Step("a name in use elsewhere is refused, but not a nearby one", async () => await Rez(6, holder), "register -5", "near 0");
     await Go("Welcome");
     var sim = c.Network.CurrentSim;
     // The bot stays, and drags the object over the border.
@@ -122,7 +127,7 @@ try {
     }
     await Task.Delay(3000);
     near = sim.ObjectsPrimitives.Values.First(p => p.ID == near.ID);
-    await Step("its name goes with it", () => Touch(near), "sent 0", key, $"pong from Sandbox {me}");
+    await Step("its name goes with it", () => Touch(near), "sent 0", key, $"pong from Sandbox {me}", "rang 0", $"ring from Sandbox {me}");
 } catch (Exception e) {
     Console.WriteLine("FAIL " + e.Message + "  heard: " + string.Join(" | ", heard));
     bad++;

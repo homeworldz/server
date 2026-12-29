@@ -5,11 +5,9 @@ Status: Accepted
 This ADR records **current expectation and intent**, not a commitment, and is
 expected to be revised as evidence arrives.
 
-**Implementation state (2026-12-28).** Steps 1 to 3 are built: region and grid
-scope, owner-only names, and scripts restored in the middle of a call. Besides
-the unit tests, `tools/testclient/run-local.sh messages` sends between two
-running regions and follows a name across their border. Nearby scope answers
-`HW_ERR_UNREACHABLE`.
+**Implementation state (2026-12-28).** All four steps are built. Besides the
+unit tests, `tools/testclient/run-local.sh messages` sends between two running
+regions in grid and nearby scope, and follows names across their border.
 
 It adapts a 2013 InWorldz proposal, restated in
 [SCRIPTER-HEAVEN.md](../SCRIPTER-HEAVEN.md). Halcyon never implemented that
@@ -127,8 +125,9 @@ is out of reach.
 `HW_SCOPE_NEARBY` is for things that span a few regions. A send goes to the
 holder in the sender's own region if there is one. If not, it goes to the holder
 in each bordering region, all of them, since choosing one would be arbitrary.
-It answers `HW_OK` if any took it. Bordering regions are the ones the grid
-already lists as neighbors: those sharing an edge, and not a corner alone.
+It answers `HW_OK` if any took it. Bordering regions are those sharing an edge,
+and not a corner alone. No script is sent one message twice, even if it crosses
+between two of the regions while the message is being delivered.
 
 ### Owner-only names
 
@@ -327,8 +326,6 @@ scheduler's budget and the receiver's queue, as with `llMessageLinked`.
    a region cannot take a name in use elsewhere, move a name it does not hold,
    or forge or replay a delivery; then by a message between two live regions.
 4. **Nearby scope.** The same routes, resolved over the neighbors.
-
-Until then, nearby scope answers `HW_ERR_UNREACHABLE`.
 
 ## Not included
 

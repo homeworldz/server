@@ -46,8 +46,8 @@ double seconds_of(const Value& value) {
 // keeps around the VM. Times are written as what is left of them, because
 // the clock they were counted on stays behind.
 constexpr char state_magic[4] = {'H', 'W', 'Z', 'R'};
-// Version 3 added the script's registered names, and version 4 which of them
-// are grid-wide and what a script waiting for the grid goes on with. Versions
+// Version 3 added the script's registered names, and version 4 the scope of
+// each and what a script waiting for the grid goes on with. Versions
 // 2 and 3 are still read.
 constexpr std::uint8_t state_version = 4;
 constexpr std::uint8_t state_version_region_names = 3;
@@ -165,6 +165,7 @@ std::string lowered(std::string text) {
 // Messages between objects (ADR 0041). The values are the HW_* constants of
 // falcon/tools/homeworldz.json.
 constexpr std::int32_t scope_grid = 0;
+constexpr std::int32_t scope_nearby = 1;
 constexpr std::int32_t scope_region = 2;
 constexpr std::int32_t owner_only_flag = 0x100;
 constexpr std::int32_t message_ok = 0;
@@ -182,8 +183,8 @@ constexpr double grid_wait_seconds = 5.0;
 constexpr double grid_call_window_seconds = 20.0;
 constexpr int max_grid_calls = 25;
 
-std::string name_key(const std::string& owner, const std::string& name, bool grid = false) {
-    return (grid ? "grid|" : "region|") + lowered(owner) + '|' + name;
+std::string name_key(const std::string& owner, const std::string& name, std::int32_t scope) {
+    return std::to_string(scope) + '|' + lowered(owner) + '|' + name;
 }
 
 // A key the grid could know something under.
@@ -229,18 +230,21 @@ struct FalconRuntime::Impl {
         struct Name {
             std::string name;
             bool owner_only{};
-            // Known to the whole grid, not this region alone.
-            bool grid{};
+            std::int32_t scope{};
             // When it came to be held here.
             double since{};
             // The grid was asked to release it and has not yet said it did.
             bool releasing{};
+
+            // Known past this region, so the grid keeps it too.
+            bool shared() const { return scope != scope_region; }
         };
         // A call on the grid the script is waiting for.
         struct Waiting {
             std::uint64_t token{};
             FalconGridCall::Kind kind{};
             std::string name;
+            std::int32_t scope{};
             double until{};
         };
         // Second Life's limit on one script's listens.
@@ -312,7 +316,7 @@ struct FalconRuntime::Impl {
         }
 
         bool has_grid_names() const {
-            return std::any_of(names.begin(), names.end(), [](const Name& n) { return n.grid; });
+            return std::any_of(names.begin(), names.end(), [](const Name& n) { return n.shared(); });
         }
 
         bool has_work() const { return !vm.finished() || !pending.empty(); }
@@ -473,7 +477,7 @@ struct FalconRuntime::Impl {
     };
     std::unordered_map<std::string, std::unique_ptr<LiveScript>> scripts;
     // Who holds each registered name, by owner and name.
-    // Region-wide and grid-wide names are apart.
+    // The scopes are apart.
     std::unordered_map<std::string, LiveScript*> names;
     GridSink grid;
     std::uint64_t next_grid_token = 1;
@@ -562,7 +566,7 @@ struct FalconRuntime::Impl {
             // A release the grid has yet to answer may still be made, so the
             // name is asked for again rather than taken as held.
             if (kind == FalconGridCall::Kind::Release)
-                if (auto* held = held_name(script, script.waiting->name, true)) held->releasing = true;
+                if (auto* held = held_name(script, script.waiting->name, script.waiting->scope)) held->releasing = true;
             finish_waiting(script, unanswered(kind, false));
         }
         std::erase_if(grid_calls, [&](const auto& entry) {
@@ -606,48 +610,49 @@ struct FalconRuntime::Impl {
     // names with it.
     void release_names(LiveScript& script, bool tell_grid = true) {
         for (const auto& held : script.names) {
-            names.erase(name_key(script.identity.owner_id, held.name, held.grid));
-            if (held.grid && tell_grid) release_on_grid(script.identity, held.name);
+            names.erase(name_key(script.identity.owner_id, held.name, held.scope));
+            if (held.shared() && tell_grid) release_on_grid(script.identity, held.name, held.scope);
         }
         script.names.clear();
     }
 
-    void release_on_grid(const Identity& holder, const std::string& name) {
+    void release_on_grid(const Identity& holder, const std::string& name, std::int32_t scope) {
         if (!grid) return;
         FalconGridCall call;
         call.kind = FalconGridCall::Kind::Release;
         call.sender = holder;
         call.owner = holder.owner_id;
         call.name = name;
+        call.scope = scope;
         grid(std::move(call));
     }
 
-    LiveScript::Name* held_name(LiveScript& script, const std::string& name, bool grid_wide) {
+    LiveScript::Name* held_name(LiveScript& script, const std::string& name, std::int32_t scope) {
         const auto found = std::find_if(script.names.begin(), script.names.end(), [&](const auto& held) {
-            return held.name == name && held.grid == grid_wide;
+            return held.name == name && held.scope == scope;
         });
         return found == script.names.end() ? nullptr : &*found;
     }
 
     // Takes a name from whichever script here holds it.
-    void drop_name(const std::string& owner, const std::string& name, bool grid_wide) {
-        const auto holder = names.find(name_key(owner, name, grid_wide));
+    void drop_name(const std::string& owner, const std::string& name, std::int32_t scope) {
+        const auto holder = names.find(name_key(owner, name, scope));
         if (holder == names.end()) return;
         std::erase_if(holder->second->names, [&](const auto& held) {
-            return held.name == name && held.grid == grid_wide;
+            return held.name == name && held.scope == scope;
         });
         names.erase(holder);
     }
 
-    void hold_name(LiveScript& script, const std::string& name, bool grid_wide, bool owner_only) {
+    void hold_name(LiveScript& script, const std::string& name, std::int32_t scope, bool owner_only) {
         const bool was_owner_only = script.owner_only();
         const auto& owner = script.identity.owner_id;
-        if (auto* held = held_name(script, name, grid_wide)) {
+        if (auto* held = held_name(script, name, scope)) {
             held->owner_only = owner_only;
         } else {
-            drop_name(owner, name, grid_wide);
-            names.insert_or_assign(name_key(owner, name, grid_wide), &script);
-            script.names.push_back({name, owner_only, grid_wide, clock()});
+            drop_name(owner, name, scope);
+            names.insert_or_assign(name_key(owner, name, scope), &script);
+            script.names.push_back({name, owner_only, scope, clock()});
         }
         note_owner_only(script, was_owner_only);
     }
@@ -672,8 +677,8 @@ struct FalconRuntime::Impl {
             result = message_busy;
     }
 
-    FalconDelivery deliver_to_name(const FalconMessage& message, bool grid_wide) {
-        const auto holder = names.find(name_key(message.to_owner, message.to_name, grid_wide));
+    FalconDelivery deliver_to_name(const FalconMessage& message) {
+        const auto holder = names.find(name_key(message.to_owner, message.to_name, message.to_scope));
         if (holder == names.end() || holder->second->handing_off) return {message_not_found, false};
         FalconDelivery delivery{message_not_found, true};
         deliver(*holder->second, message, delivery.result);
@@ -707,7 +712,7 @@ struct FalconRuntime::Impl {
         ++calls.count;
         call.token = next_grid_token++;
         call.sender = caller.identity;
-        caller.waiting = LiveScript::Waiting{call.token, call.kind, call.name, now + grid_wait_seconds};
+        caller.waiting = LiveScript::Waiting{call.token, call.kind, call.name, call.scope, now + grid_wait_seconds};
         waiters.emplace(caller.waiting->until, &caller);
         const auto token = call.token;
         grid(std::move(call));
@@ -715,8 +720,7 @@ struct FalconRuntime::Impl {
     }
 
     // The hw functions. What this region can answer it does; a name or an
-    // object it does not have is the grid's to find. Nearby scope is not here
-    // yet, and says it cannot be reached.
+    // object it does not have is the grid's to find.
     std::optional<HostResult> message_call(LiveScript& caller, const std::string& name,
                                            const std::vector<Value>& args) {
         using Kind = FalconGridCall::Kind;
@@ -734,56 +738,56 @@ struct FalconRuntime::Impl {
             const auto& wanted = args[0].str;
             const auto scope = args[1].integer;
             if (!good_name(wanted) || !known_scope(scope)) return answer(message_invalid);
-            const bool grid_wide = reach_of(scope) == scope_grid;
-            if (!grid_wide && reach_of(scope) != scope_region) return answer(message_unreachable);
+            const auto reach = reach_of(scope);
             const bool owner_only = (scope & owner_only_flag) != 0;
-            const auto* held = held_name(caller, wanted, grid_wide);
+            const auto* held = held_name(caller, wanted, reach);
             if (!held && caller.names.size() >= max_names) return answer(message_limit);
             // One it holds already needs nothing of the grid, which matters
             // to a script registering again as it arrives: the grid may not
             // know yet that it has.
-            if (!grid_wide || (held && !held->releasing)) {
-                hold_name(caller, wanted, grid_wide, owner_only);
+            if (reach == scope_region || (held && !held->releasing)) {
+                hold_name(caller, wanted, reach, owner_only);
                 return answer(message_ok);
             }
             call.kind = Kind::Register;
             call.owner = owner;
             call.name = wanted;
+            call.scope = reach;
             call.owner_only = owner_only;
             return ask_grid(caller, std::move(call));
         }
         if (name == "hwDeregisterName" && args.size() == 2) {
             const auto scope = args[1].integer;
             if (!good_name(args[0].str) || !known_scope(scope)) return answer(message_invalid);
-            const bool grid_wide = reach_of(scope) == scope_grid;
-            if (!grid_wide && reach_of(scope) != scope_region) return answer(message_unreachable);
-            if (!held_name(caller, args[0].str, grid_wide)) return answer(message_not_found);
-            if (!grid_wide) {
+            const auto reach = reach_of(scope);
+            if (!held_name(caller, args[0].str, reach)) return answer(message_not_found);
+            if (reach == scope_region) {
                 const bool was_owner_only = caller.owner_only();
-                drop_name(owner, args[0].str, false);
+                drop_name(owner, args[0].str, reach);
                 note_owner_only(caller, was_owner_only);
                 return answer(message_ok);
             }
             call.kind = Kind::Release;
             call.owner = owner;
             call.name = args[0].str;
+            call.scope = reach;
             return ask_grid(caller, std::move(call));
         }
         if (name == "hwGetRegistrationKey" && args.size() == 3) {
             const auto nobody = [] { return HostResult(Value::make_key(null_key_text)); };
             if (!good_name(args[1].str) || !known_scope(args[2].integer)) return nobody();
-            const bool grid_wide = reach_of(args[2].integer) == scope_grid;
-            if (!grid_wide && reach_of(args[2].integer) != scope_region) return nobody();
-            const auto holder = names.find(name_key(args[0].str, args[1].str, grid_wide));
+            const auto reach = reach_of(args[2].integer);
+            const auto holder = names.find(name_key(args[0].str, args[1].str, reach));
             if (holder != names.end()) {
                 const auto& script = *holder->second;
                 if (script.owner_only() && lowered(script.identity.owner_id) != lowered(owner)) return nobody();
                 return HostResult(Value::make_key(lowered(script.identity.object_id)));
             }
-            if (!grid_wide || !is_key(args[0].str)) return nobody();
+            if (reach == scope_region || !is_key(args[0].str)) return nobody();
             call.kind = Kind::Find;
             call.owner = args[0].str;
             call.name = args[1].str;
+            call.scope = reach;
             return ask_grid(caller, std::move(call));
         }
         const bool named = name == "hwMessageName" && args.size() == 4;
@@ -799,15 +803,15 @@ struct FalconRuntime::Impl {
         if (named) {
             const auto scope = args[2].integer;
             if (!good_name(args[1].str) || !known_scope(scope)) return answer(message_invalid);
-            const bool grid_wide = reach_of(scope) == scope_grid;
-            if (!grid_wide && reach_of(scope) != scope_region) return answer(message_unreachable);
+            message.to_scope = reach_of(scope);
             message.to_owner = lowered(args[0].str);
             message.to_name = args[1].str;
-            const auto delivery = deliver_to_name(message, grid_wide);
-            if (delivery.held || !grid_wide || !is_key(message.to_owner)) return answer(delivery.result);
+            const auto delivery = deliver_to_name(message);
+            if (delivery.held || message.to_scope == scope_region || !is_key(message.to_owner)) return answer(delivery.result);
             call.kind = Kind::SendName;
             call.owner = message.to_owner;
             call.name = message.to_name;
+            call.scope = message.to_scope;
         } else {
             message.to_object = lowered(args[remote ? 1 : 0].str);
             message.to_script = remote ? lowered(args[2].str) : null_key_text;
@@ -833,17 +837,17 @@ struct FalconRuntime::Impl {
         if (call.kind == FalconGridCall::Kind::Register && result == message_ok) {
             if (waits)
                 hold_registered(*script, call);
-            else if (names.contains(name_key(call.owner, call.name, true)))
+            else if (names.contains(name_key(call.owner, call.name, call.scope)))
                 names_changed = true; // it is another script's here
             else
-                release_on_grid(call.sender, call.name);
+                release_on_grid(call.sender, call.name, call.scope);
         }
         if (call.kind == FalconGridCall::Kind::Release && call.token != 0 &&
             (result == message_ok || result == message_not_found)) {
             // Nobody has it on the grid now, whether or not the script heard.
-            if (script && held_name(*script, call.name, true)) {
+            if (script && held_name(*script, call.name, call.scope)) {
                 const bool was_owner_only = script->owner_only();
-                drop_name(call.owner, call.name, true);
+                drop_name(call.owner, call.name, call.scope);
                 note_owner_only(*script, was_owner_only);
             }
             result = message_ok;
@@ -856,8 +860,8 @@ struct FalconRuntime::Impl {
     }
 
     void hold_registered(LiveScript& script, const FalconGridCall& call) {
-        hold_name(script, call.name, true, call.owner_only);
-        held_name(script, call.name, true)->releasing = false;
+        hold_name(script, call.name, call.scope, call.owner_only);
+        held_name(script, call.name, call.scope)->releasing = false;
         // The grid was told what this name says, and the script's others may
         // say more.
         if (script.owner_only() != call.owner_only) names_changed = true;
@@ -896,7 +900,7 @@ struct FalconRuntime::Impl {
         for (const auto& held : script.names) {
             out.text(held.name);
             out.u8(held.owner_only ? 1 : 0);
-            out.u8(held.grid ? 1 : 0);
+            out.u8(held.scope == scope_grid ? 1 : held.scope == scope_nearby ? 2 : 0);
         }
         out.u8(script.waiting ? 1 : 0);
         if (script.waiting) out.value(unanswered(script.waiting->kind, true));
@@ -968,7 +972,8 @@ struct FalconRuntime::Impl {
                 LiveScript::Name held;
                 held.name = in.text();
                 held.owner_only = in.u8() != 0;
-                held.grid = version == state_version && in.u8() != 0;
+                const auto scope = version == state_version ? in.u8() : std::uint8_t{0};
+                held.scope = scope == 1 ? scope_grid : scope == 2 ? scope_nearby : scope_region;
                 held.since = clock();
                 held_names.push_back(std::move(held));
             }
@@ -1050,16 +1055,16 @@ FalconDelivery FalconRuntime::deliver_message(const FalconMessage& message) {
     for (auto* key : {&lower.region, &lower.object, &lower.script, &lower.owner, &lower.to_owner,
                       &lower.to_object, &lower.to_script})
         *key = lowered(std::move(*key));
-    return lower.to_name.empty() ? impl_->deliver_to_object(lower) : impl_->deliver_to_name(lower, true);
+    return lower.to_name.empty() ? impl_->deliver_to_object(lower) : impl_->deliver_to_name(lower);
 }
 
 std::vector<FalconGridName> FalconRuntime::grid_names() const {
     std::vector<FalconGridName> held;
     for (const auto& [key, script] : impl_->scripts)
         for (const auto& name : script->names)
-            if (name.grid)
+            if (name.shared())
                 held.push_back({script->identity.owner_id, name.name, script->identity.object_id,
-                                script->identity.inventory_item_id, script->owner_only()});
+                                script->identity.inventory_item_id, script->owner_only(), name.scope});
     return held;
 }
 
@@ -1072,13 +1077,14 @@ bool FalconRuntime::has_grid_names(std::string_view object_id) const {
                        [](const auto* script) { return script->has_grid_names(); });
 }
 
-void FalconRuntime::drop_grid_name(std::string_view owner, std::string_view name, double held_for) {
-    const auto holder = impl_->names.find(name_key(std::string(owner), std::string(name), true));
+void FalconRuntime::drop_grid_name(std::string_view owner, std::string_view name, std::int32_t scope,
+                                   double held_for) {
+    const auto holder = impl_->names.find(name_key(std::string(owner), std::string(name), scope));
     if (holder == impl_->names.end()) return;
     auto& script = *holder->second;
-    if (impl_->clock() - impl_->held_name(script, std::string(name), true)->since < held_for) return;
+    if (impl_->clock() - impl_->held_name(script, std::string(name), scope)->since < held_for) return;
     const bool was_owner_only = script.owner_only();
-    impl_->drop_name(std::string(owner), std::string(name), true);
+    impl_->drop_name(std::string(owner), std::string(name), scope);
     impl_->note_owner_only(script, was_owner_only);
 }
 
@@ -1122,7 +1128,7 @@ FalconRezResult FalconRuntime::rez(Identity identity, std::string_view source,
         // replaced has let go of its own.
         std::erase_if(stored.names, [&](const auto& held) {
             return !keep_names ||
-                   !impl_->names.emplace(name_key(identity.owner_id, held.name, held.grid), &stored).second;
+                   !impl_->names.emplace(name_key(identity.owner_id, held.name, held.scope), &stored).second;
         });
         if (stored.has_grid_names()) impl_->names_changed = true;
         // A restored script may be part-way through a sleep or a timer.

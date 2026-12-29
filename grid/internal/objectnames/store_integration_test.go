@@ -136,13 +136,13 @@ func TestPostgresOwnerIsConfirmedOnlyWhereKnown(t *testing.T) {
 
 	// It carries that to where its owner has never been, and no other object
 	// there gains by it.
-	f.register(home, Name{owner, "Train", train, f.id(), false}, Registered, "")
+	f.register(home, Name{owner, "Train", train, f.id(), false, ScopeGrid}, Registered, "")
 	f.must(f.store.Move(f.ctx, home, away, []string{train}))
 	f.holder(owner, "Train", away)
 	f.confirmed(away, owner, train, true)
 	f.confirmed(away, owner, other, false)
 	// Nor does a name it registers there vouch for anything.
-	f.register(away, Name{owner, "Second", train, f.id(), false}, Registered, "")
+	f.register(away, Name{owner, "Second", train, f.id(), false, ScopeGrid}, Registered, "")
 	_, err := f.store.Release(f.ctx, away, Name{OwnerID: owner, Name: "Train", ObjectID: train, ScriptID: f.id()})
 	f.must(err)
 	f.holder(owner, "Train", away) // another script's to release
@@ -151,7 +151,7 @@ func TestPostgresOwnerIsConfirmedOnlyWhereKnown(t *testing.T) {
 	f.confirmed(away, owner, train, false)
 
 	// Under a new owner the region must be visited again.
-	f.register(home, Name{owner, "Shop", other, f.id(), false}, Registered, "")
+	f.register(home, Name{owner, "Shop", other, f.id(), false, ScopeGrid}, Registered, "")
 	regions := provisioning.NewPostgresStore(f.db)
 	_, err = regions.Update(f.ctx, home, provisioning.Update{OwnerUserID: &owner})
 	f.must(err)
@@ -168,8 +168,8 @@ func TestPostgresNameInUseElsewhereStays(t *testing.T) {
 	f := newFixture(t)
 	owner, landlord := f.user(), f.user()
 	first, second, own := f.region(landlord), f.region(landlord), f.region(owner)
-	name := func(object string) Name { return Name{owner, "Door", object, f.id(), false} }
-	f.register(first, Name{f.id(), "Door", f.id(), f.id(), false}, UnknownOwner, "")
+	name := func(object string) Name { return Name{owner, "Door", object, f.id(), false, ScopeGrid} }
+	f.register(first, Name{f.id(), "Door", f.id(), f.id(), false, ScopeGrid}, UnknownOwner, "")
 
 	// Neither confirmed: whoever has it keeps it.
 	f.register(first, name(f.id()), Registered, "")
@@ -224,18 +224,18 @@ func TestPostgresNameLimitAndSync(t *testing.T) {
 	object, script := f.id(), f.id()
 	// A region the owner has never seen uses up only its own allowance.
 	_, err := f.db.ExecContext(f.ctx, `INSERT INTO object_names
-		(owner_id, name, region_id, object_id, script_id, owner_only, confirmed)
-		SELECT $1, 'n' || n, $2, $3, $4, false, false FROM generate_series(1, $5) n`,
+		(owner_id, name, scope, region_id, object_id, script_id, owner_only, confirmed)
+		SELECT $1, 'n' || n, 0, $2, $3, $4, false, false FROM generate_series(1, $5) n`,
 		owner, stranger, object, script, NameLimit)
 	f.must(err)
-	f.register(stranger, Name{owner, "more", object, script, false}, LimitReached, "")
-	f.register(stranger, Name{owner, "n1", object, script, true}, Registered, "")
-	f.register(own, Name{owner, "more", object, script, false}, Registered, "")
+	f.register(stranger, Name{owner, "more", object, script, false, ScopeGrid}, LimitReached, "")
+	f.register(stranger, Name{owner, "n1", object, script, true, ScopeGrid}, Registered, "")
+	f.register(own, Name{owner, "more", object, script, false, ScopeGrid}, Registered, "")
 
 	// What a region lists is brought up to date; what it does not is gone,
 	// unless it has only just come.
 	moved := f.id()
-	lost, err := f.store.Sync(f.ctx, own, []Name{{owner, "more", moved, script, true}})
+	lost, err := f.store.Sync(f.ctx, own, []Name{{owner, "more", moved, script, true, ScopeGrid}})
 	f.must(err)
 	holder, err := f.store.Find(f.ctx, owner, "more")
 	f.must(err)
@@ -251,4 +251,64 @@ func TestPostgresNameLimitAndSync(t *testing.T) {
 	f.must(err)
 	f.holder(owner, "more", "")
 	f.holder(owner, "n1", stranger)
+}
+
+// A nearby name is held once in each region, and is found only in the regions
+// asked about.
+func TestPostgresNearbyNames(t *testing.T) {
+	f := newFixture(t)
+	owner, landlord := f.user(), f.user()
+	first, second, third := f.region(landlord), f.region(landlord), f.region(landlord)
+	nearby := func(want ...string) {
+		t.Helper()
+		holders, err := f.store.FindNearby(f.ctx, owner, "Mile", []string{first, second})
+		f.must(err)
+		got := map[string]bool{}
+		for _, holder := range holders {
+			got[holder.ObjectID] = true
+		}
+		if len(holders) != len(want) {
+			t.Fatalf("holders = %+v, want %v", holders, want)
+		}
+		for _, object := range want {
+			if !got[object] {
+				t.Fatalf("holders = %+v, want %v", holders, want)
+			}
+		}
+	}
+	name := func(object string, scope int) Name { return Name{owner, "Mile", object, f.id(), false, scope} }
+	a, b, c, everywhere := f.id(), f.id(), f.id(), f.id()
+	f.register(first, name(a, ScopeNearby), Registered, "")
+	f.register(second, name(b, ScopeNearby), Registered, "")
+	f.register(third, name(c, ScopeNearby), Registered, "")
+	f.register(third, name(everywhere, ScopeGrid), Registered, "")
+	nearby(a, b)
+	f.holder(owner, "Mile", third)
+	// The latest in a region has it there, and nowhere else.
+	a = f.id()
+	f.register(first, name(a, ScopeNearby), Registered, "")
+	nearby(a, b)
+
+	// Moving to where there is one, it is left with the one there; the grid
+	// name beside it goes along.
+	f.must(f.store.Move(f.ctx, third, second, []string{c, everywhere}))
+	nearby(a, b)
+	f.holder(owner, "Mile", second)
+	f.must(f.store.Move(f.ctx, first, third, []string{a}))
+	nearby(b)
+	f.must(f.store.Move(f.ctx, third, first, []string{a}))
+	nearby(a, b)
+
+	// A region's list and its releases tell the scopes apart.
+	lost, err := f.store.Sync(f.ctx, first, []Name{name(a, ScopeGrid)})
+	f.must(err)
+	if len(lost) != 1 {
+		t.Fatalf("lost = %v", lost)
+	}
+	_, err = f.db.ExecContext(f.ctx, "UPDATE object_names SET placed_at = now() - interval '61 seconds' WHERE owner_id = $1", owner)
+	f.must(err)
+	_, err = f.store.Sync(f.ctx, second, []Name{name(b, ScopeNearby)})
+	f.must(err)
+	nearby(a, b)
+	f.holder(owner, "Mile", "")
 }

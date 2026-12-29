@@ -41,6 +41,8 @@ type fakeNames struct {
 	lost      string
 	regionID  string
 	moved     []string
+	near      map[string]objectnames.Holder // by region
+	looked    []string
 }
 
 func (f *fakeNames) Confirmed(context.Context, string, string, string) (bool, error) {
@@ -64,6 +66,20 @@ func (f *fakeNames) Find(context.Context, string, string) (objectnames.Holder, e
 		return objectnames.Holder{}, objectnames.ErrNotFound
 	}
 	return f.holder, nil
+}
+
+func (f *fakeNames) FindNearby(_ context.Context, _, _ string, regionIDs []string) ([]objectnames.Holder, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.looked = regionIDs
+	var holders []objectnames.Holder
+	for _, id := range regionIDs {
+		if holder, ok := f.near[id]; ok {
+			holder.RegionID = id
+			holders = append(holders, holder)
+		}
+	}
+	return holders, nil
 }
 
 func (f *fakeNames) place(regionID string) {
@@ -109,6 +125,8 @@ func (f *fakeRegions) RoundTrip(request *http.Request) (*http.Response, error) {
 const (
 	hereID   = "30000000-0000-4000-8000-000000000001"
 	thereID  = "30000000-0000-4000-8000-000000000002"
+	northID  = "30000000-0000-4000-8000-000000000004"
+	cornerID = "30000000-0000-4000-8000-000000000005"
 	ownerID  = "40000000-0000-4000-8000-000000000001"
 	objectID = "50000000-0000-4000-8000-000000000001"
 	scriptID = "60000000-0000-4000-8000-000000000001"
@@ -126,7 +144,9 @@ func newMessageRig(t *testing.T) *messageRig {
 	path := filepath.Join(t.TempDir(), "regions.json")
 	if err := os.WriteFile(path, []byte(`[
   {"id":"`+hereID+`","name":"Here","mapX":1000,"mapY":1000,"publicEndpoint":"http://here.invalid","viewerPort":42012,"accessKey":"here-key"},
-  {"id":"`+thereID+`","name":"There","mapX":1001,"mapY":1000,"publicEndpoint":"http://there.invalid","viewerPort":42012,"accessKey":"there-key"}
+  {"id":"`+thereID+`","name":"There","mapX":1001,"mapY":1000,"publicEndpoint":"http://there.invalid","viewerPort":42012,"accessKey":"there-key"},
+  {"id":"`+northID+`","name":"North","mapX":1000,"mapY":1001,"publicEndpoint":"http://north.invalid","viewerPort":42012,"accessKey":"north-key"},
+  {"id":"`+cornerID+`","name":"Corner","mapX":1001,"mapY":1001,"publicEndpoint":"http://corner.invalid","viewerPort":42012,"accessKey":"corner-key"}
 ]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -134,18 +154,18 @@ func newMessageRig(t *testing.T) *messageRig {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for index, id := range []string{hereID, thereID} {
-		host := []string{"here", "there"}[index]
+	for index, id := range []string{hereID, thereID, northID, cornerID} {
+		host := []string{"here", "there", "north", "corner"}[index]
 		if _, err := leases.RegisterProvisioned(context.Background(), id, regions.Registration{
-			Name: host, GridX: 1000 + index, GridY: 1000, LeaseDuration: time.Hour,
+			Name: host, GridX: 1000 + index%2, GridY: 1000 + index/2, LeaseDuration: time.Hour,
 			PublicEndpoint: "http://" + host + ".invalid:42011/base", ViewerPort: 42012}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	took := func(objectDelivery) (string, error) { return `{"result":0,"held":true}`, nil }
 	fake := &fakeRegions{t: t, got: make(chan objectDelivery, 16),
-		keys:    map[string]string{"here.invalid": "here-key", "there.invalid": "there-key"},
-		answers: map[string]func(objectDelivery) (string, error){"here.invalid": took, "there.invalid": took}}
+		keys:    map[string]string{"here.invalid": "here-key", "there.invalid": "there-key", "north.invalid": "north-key"},
+		answers: map[string]func(objectDelivery) (string, error){"here.invalid": took, "there.invalid": took, "north.invalid": took}}
 	names := &fakeNames{holder: objectnames.Holder{RegionID: thereID, ObjectID: objectID}}
 	return &messageRig{t, names, fake, New(checker{}, "test", Options{Regions: leases,
 		Provisioned: registry, ServiceToken: "secret", ObjectNames: names,
@@ -233,6 +253,78 @@ func TestObjectMessageFollowsACrossing(t *testing.T) {
 	if len(m.regions.got) != 2 {
 		t.Fatalf("%d deliveries, want 2", len(m.regions.got))
 	}
+}
+
+// A nearby name reaches its holder in every region sharing an edge.
+func TestObjectMessageReachesEveryNearbyHolder(t *testing.T) {
+	m := newMessageRig(t)
+	near := strings.Replace(byName, `"toName":"Door"`, `"toName":"Door","scope":1`, 1)
+	reply := func(host string, answers ...string) {
+		m.regions.answers[host+".invalid"] = func(objectDelivery) (string, error) {
+			answer := answers[0]
+			if len(answers) > 1 {
+				answers = answers[1:]
+			}
+			return answer, nil
+		}
+	}
+	delivered := func(want int) {
+		t.Helper()
+		if len(m.regions.got) != want {
+			t.Fatalf("%d deliveries, want %d", len(m.regions.got), want)
+		}
+		for ; want > 0; want-- {
+			if got := <-m.regions.got; got.ToScope != objectnames.ScopeNearby {
+				t.Fatalf("delivered %+v", got)
+			}
+		}
+	}
+	m.want("object-messages", near, `{"result":-1}`)
+	if fmt.Sprint(m.names.looked) != fmt.Sprint([]string{hereID, thereID, northID}) {
+		t.Fatalf("looked in %v", m.names.looked)
+	}
+	one := objectnames.Holder{ObjectID: "one"}
+	two := objectnames.Holder{ObjectID: "two"}
+	m.names.near = map[string]objectnames.Holder{thereID: one, northID: two}
+	m.want("object-messages", near, `{"result":0}`)
+	delivered(2)
+	// One that took it is success; short of that, a full queue says more
+	// than there being nobody.
+	reply("there", `{"result":-1,"held":true}`)
+	m.want("object-messages", near, `{"result":0}`)
+	delivered(2)
+	reply("north", `{"result":-2,"held":true}`)
+	m.want("object-messages", near, `{"result":-2}`)
+	delivered(2)
+
+	// One on its way is followed, and the other is not sent it again.
+	reply("north", `{"result":0,"held":true}`)
+	m.regions.answers["there.invalid"] = func(objectDelivery) (string, error) {
+		time.AfterFunc(300*time.Millisecond, func() {
+			m.names.mu.Lock()
+			defer m.names.mu.Unlock()
+			m.names.near = map[string]objectnames.Holder{hereID: one, northID: two}
+		})
+		return `{"result":-1,"held":false}`, nil
+	}
+	m.want("object-messages", near, `{"result":0}`)
+	delivered(3)
+	// Nor is one that crossed after it took it.
+	reply("there", `{"result":0,"held":true}`)
+	m.names.near = map[string]objectnames.Holder{thereID: one, northID: two}
+	m.regions.answers["north.invalid"] = func(objectDelivery) (string, error) {
+		m.names.mu.Lock()
+		defer m.names.mu.Unlock()
+		m.names.near = map[string]objectnames.Holder{thereID: one, hereID: two}
+		return `{"result":0,"held":true}`, nil
+	}
+	m.want("object-messages", near, `{"result":0}`)
+	delivered(2)
+
+	m.names.near = map[string]objectnames.Holder{thereID: {ObjectID: objectID, OwnerOnly: true}, northID: two}
+	m.want("object-names/find", fmt.Sprintf(`{"ownerId":"%s","name":"Door","objectId":"%s","objectOwnerId":"%s","scope":1}`,
+		ownerID, scriptID, hereID), `{"objectId":"two"}`)
+	m.want("object-messages", strings.Replace(near, `"scope":1`, `"scope":2`, 1), `{"result":-3}`)
 }
 
 func TestObjectNameRoutes(t *testing.T) {

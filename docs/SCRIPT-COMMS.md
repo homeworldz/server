@@ -3,8 +3,7 @@
 How LSL scripts in different objects send each other messages in Homeworldz, and
 how they find each other by name.
 
-**`HW_SCOPE_NEARBY` is not built yet**, and answers `HW_ERR_UNREACHABLE`.
-Everything else here works. The design is
+Everything here works. The design is
 [ADR 0041](adr/0041-object-messaging-and-names.md).
 
 It grew out of a [2013 InWorldz proposal](SCRIPTER-HEAVEN.md) that was never

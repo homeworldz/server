@@ -51,6 +51,13 @@ std::optional<std::int64_t> number_at(std::string_view text) {
     return value;
 }
 
+std::optional<std::int64_t> number_field(std::string_view body, std::string_view name) {
+    const auto marker = "\"" + std::string(name) + "\":";
+    const auto at = body.find(marker);
+    if (at == std::string_view::npos) return std::nullopt;
+    return number_at(body.substr(at + marker.size()));
+}
+
 std::string pair(std::string_view name, std::string_view value) {
     return "\"" + std::string(name) + "\":" + api::json_string(value);
 }
@@ -59,10 +66,15 @@ std::string route(std::string_view region_id, std::string_view what) {
     return "/api/v1/region-runtime/" + std::string(region_id) + '/' + std::string(what);
 }
 
+// Grid scope is 0, which is what leaving it out says.
+std::string scope_field(std::int32_t scope) {
+    return scope == 0 ? std::string{} : ",\"scope\":" + std::to_string(scope);
+}
+
 std::string name_body(const script::FalconGridName& name) {
     return '{' + pair("ownerId", name.owner) + ',' + pair("name", name.name) + ',' +
            pair("objectId", name.object) + ',' + pair("scriptId", name.script) +
-           (name.owner_only ? ",\"ownerOnly\":true}" : "}");
+           (name.owner_only ? ",\"ownerOnly\":true" : "") + scope_field(name.scope) + '}';
 }
 
 } // namespace
@@ -82,18 +94,18 @@ std::optional<GridAnswer> call_grid(grid::Transport& transport, std::string_view
         path = route(region_id, call.kind == FalconGridCall::Kind::Register ? "object-names/register"
                                                                             : "object-names/release");
         body = name_body({call.owner, call.name, call.sender.object_id,
-                          call.sender.inventory_item_id, call.owner_only});
+                          call.sender.inventory_item_id, call.owner_only, call.scope});
         break;
     case FalconGridCall::Kind::Find:
         path = route(region_id, "object-names/find");
         body = '{' + pair("ownerId", call.owner) + ',' + pair("name", call.name) + ',' +
                pair("objectId", call.sender.object_id) + ',' +
-               pair("objectOwnerId", call.sender.owner_id) + '}';
+               pair("objectOwnerId", call.sender.owner_id) + scope_field(call.scope) + '}';
         break;
     case FalconGridCall::Kind::SendName:
         path = route(region_id, "object-messages");
         body = '{' + sender() + ',' + pair("toOwnerId", call.owner) + ',' +
-               pair("toName", call.name) + ',' + pair("message", call.message) + '}';
+               pair("toName", call.name) + scope_field(call.scope) + ',' + pair("message", call.message) + '}';
         break;
     case FalconGridCall::Kind::SendObject:
         path = route(region_id, "object-messages");
@@ -105,10 +117,7 @@ std::optional<GridAnswer> call_grid(grid::Transport& transport, std::string_view
     const auto response = transport.send("POST", path, body);
     if (response.status_code != 200) return std::nullopt;
     if (call.kind == FalconGridCall::Kind::Find) return GridAnswer{0, text_field(response.body, "objectId")};
-    constexpr std::string_view marker = "\"result\":";
-    const auto at = response.body.find(marker);
-    if (at == std::string::npos) return std::nullopt;
-    const auto result = number_at(std::string_view(response.body).substr(at + marker.size()));
+    const auto result = number_field(response.body, "result");
     if (!result) return std::nullopt;
     return GridAnswer{static_cast<std::int32_t>(*result), {}};
 }
@@ -269,7 +278,8 @@ std::optional<ObjectDelivery> parse_object_delivery(std::string_view body) {
                         key_field(body, "scriptId"), key_field(body, "ownerId"),
                         key_field(body, "toOwnerId"), std::move(*name),
                         key_field(body, "toObjectId"), key_field(body, "toScriptId"),
-                        std::move(*text)};
+                        std::move(*text),
+                        static_cast<std::int32_t>(number_field(body, "toScope").value_or(0))};
     if (delivery.lost_name && delivery.message.to_name.empty()) return std::nullopt;
     return delivery;
 }

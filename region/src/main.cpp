@@ -11867,7 +11867,8 @@ int main(int argc, char* argv[]) {
                             homeworldz::script::FalconDelivery taken;
                             if (delivery->lost_name)
                                 falcon.drop_grid_name(delivery->message.to_owner,
-                                                      delivery->message.to_name);
+                                                      delivery->message.to_name,
+                                                      delivery->message.to_scope);
                             else
                                 taken = falcon.deliver_message(delivery->message);
                             response = homeworldz::http::response_for_content(
@@ -21766,7 +21767,7 @@ int main(int argc, char* argv[]) {
                     // One that came here in the last minute may be here
                     // before the grid has been told.
                     for (const auto& name : *outcome.lost)
-                        falcon.drop_grid_name(name.owner, name.name, 60.0);
+                        falcon.drop_grid_name(name.owner, name.name, name.scope, 60.0);
                 } else {
                     next_name_sync = (std::min)(next_name_sync, now + std::chrono::seconds(30));
                 }

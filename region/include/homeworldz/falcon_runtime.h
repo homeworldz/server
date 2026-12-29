@@ -48,9 +48,10 @@ struct FalconGridCall {
     Identity sender;
     // Register: the name answers only to its owner's objects.
     bool owner_only{};
-    // The name, and whose it is.
+    // The name, whose it is, and its scope: HW_SCOPE_GRID or HW_SCOPE_NEARBY.
     std::string owner;
     std::string name;
+    std::int32_t scope{};
     // SendObject: the script, or every script when it is NULL_KEY.
     std::string region;
     std::string object;
@@ -58,13 +59,14 @@ struct FalconGridCall {
     std::string message;
 };
 
-// A name held here that the whole grid can send to.
+// A name held here that other regions can send to.
 struct FalconGridName {
     std::string owner;
     std::string name;
     std::string object;
     std::string script;
     bool owner_only{};
+    std::int32_t scope{};
 };
 
 // A message the grid brought from another region.
@@ -80,6 +82,7 @@ struct FalconMessage {
     std::string to_object;
     std::string to_script;
     std::string text;
+    std::int32_t to_scope{};
 };
 
 struct FalconDelivery {
@@ -149,15 +152,16 @@ public:
     // still follow what the grid did.
     void grid_answer(const FalconGridCall& call, std::int32_t result, const std::string& key = {});
     FalconDelivery deliver_message(const FalconMessage& message);
-    // The grid-wide names held here, for the grid to check its own against.
+    // The names held here that other regions can send to, for the grid to check its own against.
     std::vector<FalconGridName> grid_names() const;
     // Whether they have changed in a way the grid has not been told of,
     // since this was last asked.
     bool take_names_changed();
     bool has_grid_names(std::string_view object_id) const;
-    // Lets go of a grid-wide name another object has now, unless it came to be
-    // held here less than `held_for` seconds ago.
-    void drop_grid_name(std::string_view owner, std::string_view name, double held_for = 0.0);
+    // Lets go of such a name when the grid says it is not here, unless it came
+    // to be held here less than `held_for` seconds ago.
+    void drop_grid_name(std::string_view owner, std::string_view name, std::int32_t scope,
+                        double held_for = 0.0);
     // Completes a host call a script is suspended in, with the value the
     // function returns or nothing for one that returns none. False when that
     // script is not waiting on that token.

@@ -302,6 +302,7 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Receive web requests in scripts with `llRequestURL` and answer them with `llHTTPResponse`.
 - [x] Send messages between objects by registered name within a region.
 - [x] Send messages between objects by registered name across the grid.
+- [x] Send messages between objects by registered name in a region and those bordering it.
 - [ ] Implement the remaining LSL events.
 - [ ] Implement the LSL host functions.
 - [ ] Preserve Second Life event ordering and delays where they are observable.

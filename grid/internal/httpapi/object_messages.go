@@ -55,15 +55,21 @@ type objectName struct {
 	ObjectID  string `json:"objectId"`
 	ScriptID  string `json:"scriptId"`
 	OwnerOnly bool   `json:"ownerOnly,omitempty"`
+	Scope     int    `json:"scope,omitempty"`
 }
 
 func (n objectName) stored() objectnames.Name {
 	return objectnames.Name{OwnerID: n.OwnerID, Name: n.Name, ObjectID: n.ObjectID,
-		ScriptID: n.ScriptID, OwnerOnly: n.OwnerOnly}
+		ScriptID: n.ScriptID, OwnerOnly: n.OwnerOnly, Scope: n.Scope}
 }
 
 func (n objectName) valid() bool {
-	return validUUID(n.OwnerID) && validUUID(n.ObjectID) && validUUID(n.ScriptID) && validObjectName(n.Name)
+	return validUUID(n.OwnerID) && validUUID(n.ObjectID) && validUUID(n.ScriptID) &&
+		validObjectName(n.Name) && validNameScope(n.Scope)
+}
+
+func validNameScope(scope int) bool {
+	return scope == objectnames.ScopeGrid || scope == objectnames.ScopeNearby
 }
 
 func validObjectName(name string) bool {
@@ -84,6 +90,7 @@ type objectDelivery struct {
 	OwnerID      string `json:"ownerId,omitempty"`
 	ToOwnerID    string `json:"toOwnerId,omitempty"`
 	ToName       []byte `json:"toName,omitempty"`
+	ToScope      int    `json:"toScope,omitempty"`
 	ToObjectID   string `json:"toObjectId,omitempty"`
 	ToScriptID   string `json:"toScriptId,omitempty"`
 	MessageBytes []byte `json:"message,omitempty"`
@@ -180,6 +187,7 @@ func (a *API) findObjectName(w http.ResponseWriter, r *http.Request, regionID st
 		Name          string `json:"name"`
 		ObjectID      string `json:"objectId"`
 		ObjectOwnerID string `json:"objectOwnerId"`
+		Scope         int    `json:"scope"`
 	}
 	if !decodeJSON(w, r, &request) {
 		return
@@ -188,30 +196,65 @@ func (a *API) findObjectName(w http.ResponseWriter, r *http.Request, regionID st
 		ObjectID string `json:"objectId"`
 	}
 	if !validUUID(request.OwnerID) || !validObjectName(request.Name) ||
-		!validUUID(request.ObjectID) || !validUUID(request.ObjectOwnerID) {
+		!validUUID(request.ObjectID) || !validUUID(request.ObjectOwnerID) || !validNameScope(request.Scope) {
 		writeJSON(w, http.StatusOK, found{})
 		return
 	}
-	holder, err := a.objectNames.Find(r.Context(), request.OwnerID, request.Name)
-	if errors.Is(err, objectnames.ErrNotFound) {
-		writeJSON(w, http.StatusOK, found{})
-		return
-	}
-	if err == nil && holder.OwnerOnly {
-		confirmed := strings.EqualFold(request.ObjectOwnerID, request.OwnerID)
-		if confirmed {
-			confirmed, err = a.objectNames.Confirmed(r.Context(), regionID, request.ObjectOwnerID, request.ObjectID)
+	holders, err := a.nameHolders(r.Context(), regionID, request.OwnerID, request.Name, request.Scope)
+	var answer found
+	for _, holder := range holders {
+		visible := !holder.OwnerOnly
+		if !visible && strings.EqualFold(request.ObjectOwnerID, request.OwnerID) {
+			visible, err = a.objectNames.Confirmed(r.Context(), regionID, request.ObjectOwnerID, request.ObjectID)
+			if err != nil {
+				break
+			}
 		}
-		if err == nil && !confirmed {
-			writeJSON(w, http.StatusOK, found{})
-			return
+		if visible {
+			answer.ObjectID = holder.ObjectID
+			break
 		}
 	}
 	if err != nil {
 		a.objectStoreFailed(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, found{holder.ObjectID})
+	writeJSON(w, http.StatusOK, answer)
+}
+
+// nameHolders is who has a name as seen from a region: for grid scope the one
+// holder there is, and for nearby scope any there and in the regions sharing
+// an edge with it.
+func (a *API) nameHolders(ctx context.Context, regionID, ownerID, name string, scope int) ([]objectnames.Holder, error) {
+	if scope == objectnames.ScopeGrid {
+		holder, err := a.objectNames.Find(ctx, ownerID, name)
+		if errors.Is(err, objectnames.ErrNotFound) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		return []objectnames.Holder{holder}, nil
+	}
+	source, err := a.regions.Get(ctx, regionID)
+	if err != nil {
+		return nil, err
+	}
+	placed, err := a.provisioned.Get(ctx, regionID)
+	if err != nil {
+		return nil, err
+	}
+	topology, err := a.gridTopology(ctx)
+	if err != nil {
+		return nil, err
+	}
+	near := []string{regionID}
+	for _, candidate := range topology {
+		if edgeBetween(source, placed.SizeX, placed.SizeY, candidate) != "" {
+			near = append(near, candidate.ID)
+		}
+	}
+	return a.objectNames.FindNearby(ctx, ownerID, name, near)
 }
 
 func (a *API) syncObjectNames(w http.ResponseWriter, r *http.Request, regionID string) {
@@ -242,7 +285,7 @@ func (a *API) syncObjectNames(w http.ResponseWriter, r *http.Request, regionID s
 }
 
 // regionObjectMessages serves POST /api/v1/region-runtime/{id}/object-messages:
-// one message, to the holder of a name or to a prim in a named region.
+// one message, to the holders of a name or to a prim in a named region.
 func (a *API) regionObjectMessages(w http.ResponseWriter, r *http.Request, regionID string) {
 	var request struct {
 		ObjectID   string `json:"objectId"`
@@ -250,6 +293,7 @@ func (a *API) regionObjectMessages(w http.ResponseWriter, r *http.Request, regio
 		OwnerID    string `json:"ownerId"`
 		ToOwnerID  string `json:"toOwnerId"`
 		ToName     string `json:"toName"`
+		Scope      int    `json:"scope"`
 		ToRegionID string `json:"toRegionId"`
 		ToObjectID string `json:"toObjectId"`
 		ToScriptID string `json:"toScriptId"`
@@ -261,7 +305,7 @@ func (a *API) regionObjectMessages(w http.ResponseWriter, r *http.Request, regio
 	named := request.ToName != ""
 	if !validUUID(request.ObjectID) || !validUUID(request.ScriptID) || !validUUID(request.OwnerID) ||
 		len(request.Message) > maxObjectMessageBytes ||
-		(named && (!validUUID(request.ToOwnerID) || !validObjectName(request.ToName))) ||
+		(named && (!validUUID(request.ToOwnerID) || !validObjectName(request.ToName) || !validNameScope(request.Scope))) ||
 		(!named && (!validUUID(request.ToRegionID) || !validUUID(request.ToObjectID) || !validUUID(request.ToScriptID))) {
 		writeJSON(w, http.StatusOK, objectResult{messageInvalid})
 		return
@@ -284,8 +328,8 @@ func (a *API) regionObjectMessages(w http.ResponseWriter, r *http.Request, regio
 		writeJSON(w, http.StatusOK, objectResult{result})
 		return
 	}
-	delivery.ToOwnerID, delivery.ToName = request.ToOwnerID, []byte(request.ToName)
-	result, err := a.deliverToName(ctx, request.ToOwnerID, request.ToName, delivery)
+	delivery.ToOwnerID, delivery.ToName, delivery.ToScope = request.ToOwnerID, []byte(request.ToName), request.Scope
+	result, err := a.deliverToName(ctx, regionID, delivery)
 	if err != nil {
 		a.objectStoreFailed(w, err)
 		return
@@ -293,36 +337,74 @@ func (a *API) regionObjectMessages(w http.ResponseWriter, r *http.Request, regio
 	writeJSON(w, http.StatusOK, objectResult{result})
 }
 
-// deliverToName sends to whichever region holds a name. A region that answers
-// that the holder is not there took nothing, so it is safe to try again
-// where the name goes next.
-func (a *API) deliverToName(ctx context.Context, ownerID, name string, delivery objectDelivery) (int, error) {
+// deliverToName sends to every holder of a name as seen from a region. One
+// whose region answers that it is not there took nothing, and is likely on its
+// way to another, so for a while the name is looked up again and followed. No
+// script is sent the message twice, however it moves meanwhile.
+func (a *API) deliverToName(ctx context.Context, regionID string, delivery objectDelivery) (int, error) {
+	type outcome struct {
+		holder objectnames.Holder
+		result int
+		held   bool
+	}
 	waitUntil := time.Now().Add(objectMoveWait)
-	tried := ""
+	best := messageNotFound
+	reached := map[string]bool{} // scripts whose region had them
+	missing := map[string]bool{} // regions that did not have a holder they were said to
 	for {
-		holder, err := a.objectNames.Find(ctx, ownerID, name)
-		if errors.Is(err, objectnames.ErrNotFound) {
-			return messageNotFound, nil
-		}
+		holders, err := a.nameHolders(ctx, regionID, delivery.ToOwnerID, string(delivery.ToName), delivery.ToScope)
 		if err != nil {
+			if ctx.Err() != nil {
+				return best, nil
+			}
 			return 0, err
 		}
-		if holder.RegionID != tried {
-			result, held := a.deliverToRegion(ctx, holder.RegionID, delivery)
-			if result != messageNotFound || held {
-				return result, nil
+		outcomes := make(chan outcome, len(holders))
+		sent, waiting := 0, false
+		for _, holder := range holders {
+			if reached[holder.ObjectID+holder.ScriptID] {
+				continue
 			}
-			tried = holder.RegionID
+			if missing[holder.RegionID] {
+				waiting = true
+				continue
+			}
+			sent++
+			go func() {
+				result, held := a.deliverToRegion(ctx, holder.RegionID, delivery)
+				outcomes <- outcome{holder, result, held}
+			}()
 		}
-		if time.Now().After(waitUntil) {
-			return messageNotFound, nil
+		for ; sent > 0; sent-- {
+			got := <-outcomes
+			if got.result == messageNotFound && !got.held {
+				missing[got.holder.RegionID] = true
+				waiting = true
+				continue
+			}
+			reached[got.holder.ObjectID+got.holder.ScriptID] = true
+			best = betterResult(best, got.result)
+		}
+		if !waiting || time.Now().After(waitUntil) {
+			return best, nil
 		}
 		select {
 		case <-ctx.Done():
-			return messageNotFound, nil
+			return best, nil
 		case <-time.After(objectMovePoll):
 		}
 	}
+}
+
+// betterResult is what a sender is told of two holders: that one took the
+// message, or else that one may have, or else what is most worth acting on.
+func betterResult(first, second int) int {
+	for _, result := range []int{messageOK, messageUnknown, messageBusy, messageUnreachable} {
+		if first == result || second == result {
+			return result
+		}
+	}
+	return messageNotFound
 }
 
 // deliverToRegion posts a delivery to a region, signed so that the region can

@@ -809,6 +809,34 @@ func (a *API) regionLookup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusNotFound, Error{Code: "region_not_found", Message: "no region occupies that location"})
 }
 
+// edgeBetween names the side of a region that a candidate shares an edge with,
+// or is empty when they do not border each other. Sizes are in 256 m squares.
+// Topology entries are facets, which are square; still, each axis is read on
+// its own so nothing here assumes that.
+func edgeBetween(source regions.Region, sizeX, sizeY int, candidate RegionTopology) string {
+	candidateSizeX, candidateSizeY := candidate.SizeX/256, candidate.SizeY/256
+	overlaps := func(firstStart, firstSize, secondStart, secondSize int) bool {
+		return firstStart < secondStart+secondSize && secondStart < firstStart+firstSize
+	}
+	if overlaps(source.GridX, sizeX, candidate.GridX, candidateSizeX) {
+		if candidate.GridY == source.GridY+sizeY {
+			return "north"
+		}
+		if candidate.GridY+candidateSizeY == source.GridY {
+			return "south"
+		}
+	}
+	if overlaps(source.GridY, sizeY, candidate.GridY, candidateSizeY) {
+		if candidate.GridX == source.GridX+sizeX {
+			return "east"
+		}
+		if candidate.GridX+candidateSizeX == source.GridX {
+			return "west"
+		}
+	}
+	return ""
+}
+
 func (a *API) regionNeighbors(w http.ResponseWriter, r *http.Request, id string) {
 	source, err := a.regions.Get(r.Context(), id)
 	if err != nil {
@@ -830,45 +858,14 @@ func (a *API) regionNeighbors(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 
-	directions := []struct {
-		name string
-		dx   int
-		dy   int
-	}{
-		{name: "north", dy: 1},
-		{name: "east", dx: 1},
-		{name: "south", dy: -1},
-		{name: "west", dx: -1},
-	}
+	directions := []string{"north", "east", "south", "west"}
 	neighbors := make([]RegionNeighbor, 0, len(directions))
-	overlaps := func(firstStart, firstSize, secondStart, secondSize int) bool {
-		return firstStart < secondStart+secondSize && secondStart < firstStart+firstSize
-	}
 	edges := map[string]bool{}
 	for _, direction := range directions {
 		for _, candidate := range topology {
-			// Topology entries are facets, which are square; still, read each
-			// axis on its own so nothing here assumes that.
-			candidateSizeX := candidate.SizeX / 256
-			candidateSizeY := candidate.SizeY / 256
-			adjacent := false
-			switch direction.name {
-			case "north":
-				adjacent = candidate.GridY == source.GridY+sourceSizeY &&
-					overlaps(source.GridX, sourceSizeX, candidate.GridX, candidateSizeX)
-			case "east":
-				adjacent = candidate.GridX == source.GridX+sourceSizeX &&
-					overlaps(source.GridY, sourceSizeY, candidate.GridY, candidateSizeY)
-			case "south":
-				adjacent = candidate.GridY+candidateSizeY == source.GridY &&
-					overlaps(source.GridX, sourceSizeX, candidate.GridX, candidateSizeX)
-			case "west":
-				adjacent = candidate.GridX+candidateSizeX == source.GridX &&
-					overlaps(source.GridY, sourceSizeY, candidate.GridY, candidateSizeY)
-			}
-			if adjacent {
-				neighbors = append(neighbors, RegionNeighbor{Direction: direction.name, Region: candidate})
-				edges[direction.name] = true
+			if edgeBetween(source, sourceSizeX, sourceSizeY, candidate) == direction {
+				neighbors = append(neighbors, RegionNeighbor{Direction: direction, Region: candidate})
+				edges[direction] = true
 			}
 		}
 	}

@@ -79,6 +79,8 @@ int main() {
         assert(lost && lost->lost_name && lost->message.to_name == "Door");
         assert(!region::parse_object_delivery(R"({"kind":"lost","toOwnerId":"w"})"));
         assert(!region::parse_object_delivery(R"({"kind":"other"})"));
+        assert(message->message.to_scope == 0 &&
+               region::parse_object_delivery(R"({"kind":"message","toName":"RG9vcg==","toScope":1})")->message.to_scope == 1);
         assert(region::encode_object_delivery_answer({-2, true}) == R"({"result":-2,"held":true})");
     }
     // What is asked of the grid.
@@ -102,13 +104,16 @@ int main() {
         grid.body = R"({"result":0})";
         assert(region::call_grid(transport, "here", call)->result == 0);
         assert(grid.asked.back() == R"(POST /api/v1/region-runtime/here/object-messages {"objectId":"object","scriptId":"script","ownerId":"owner","toOwnerId":"owner","toName":"a\"b","message":"hi"})");
+        call.scope = 1;
+        assert(region::call_grid(transport, "here", call));
+        assert(grid.asked.back().find(R"("toName":"a\"b","scope":1,)") != std::string::npos);
         grid.status = 503;
         assert(!region::call_grid(transport, "here", call));
         grid.status = 200;
-        const std::vector<script::FalconGridName> names{{"o", "a", "x", "y", false}, {"o", "b", "x", "y", true}};
+        const std::vector<script::FalconGridName> names{{"o", "a", "x", "y", false, 1}, {"o", "b", "x", "y", true}};
         grid.body = R"({"lost":[]})";
         assert(region::sync_object_names(transport, "here", names)->empty());
-        assert(grid.asked.back() == R"(POST /api/v1/region-runtime/here/object-names/sync {"names":[{"ownerId":"o","name":"a","objectId":"x","scriptId":"y"},{"ownerId":"o","name":"b","objectId":"x","scriptId":"y","ownerOnly":true}]})");
+        assert(grid.asked.back() == R"(POST /api/v1/region-runtime/here/object-names/sync {"names":[{"ownerId":"o","name":"a","objectId":"x","scriptId":"y","scope":1},{"ownerId":"o","name":"b","objectId":"x","scriptId":"y","ownerOnly":true}]})");
         grid.body = R"({"lost":[0,1]})";
         const auto lost = region::sync_object_names(transport, "here", names);
         assert(lost && lost->size() == 2 && (*lost)[1].name == "b");
