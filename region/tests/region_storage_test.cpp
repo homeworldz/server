@@ -11,11 +11,34 @@
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <thread>
 
 int main() {
     const auto suffix = std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
     const auto path = std::filesystem::temp_directory_path() / ("homeworldz-storage-test-" + suffix);
     try {
+        // The mesh publisher opens its own connection while the region opens
+        // its first, on data that may be new.
+        for (int round = 0; round < 40; ++round) {
+            const auto shared = path / ("shared-" + std::to_string(round));
+            std::string refused;
+            std::thread other([&] {
+                try {
+                    homeworldz::storage::RegionStorage second(shared);
+                } catch (const std::exception& error) {
+                    refused = error.what();
+                }
+            });
+            try {
+                homeworldz::storage::RegionStorage first(shared);
+            } catch (const std::exception& error) {
+                other.join();
+                throw std::runtime_error(std::string("opening beside another: ") + error.what());
+            }
+            other.join();
+            if (!refused.empty())
+                throw std::runtime_error("opening beside another: " + refused);
+        }
         const std::array abc{std::byte{'a'}, std::byte{'b'}, std::byte{'c'}};
         if (homeworldz::crypto::sha256_hex(abc) !=
             "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad") return 1;

@@ -10,12 +10,14 @@
 #include <algorithm>
 #include <charconv>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <stdexcept>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -820,8 +822,15 @@ RegionStorage::RegionStorage(std::filesystem::path data_path) : data_path_(std::
     // but two writers still collide, and the default behaviour is to return
     // SQLITE_BUSY immediately rather than wait. Five seconds is far longer than
     // any write here takes and far shorter than the grid deadlines around it.
-    execute(database_, "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;"
-                       "PRAGMA foreign_keys=ON;"
+    sqlite3_busy_timeout(database_, 5000);
+    // The switch to WAL does not wait even so, and on new data that worker
+    // may be making it at the same moment.
+    const auto give_up = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+    while (sqlite3_exec(database_, "PRAGMA journal_mode=WAL", nullptr, nullptr, nullptr) ==
+               SQLITE_BUSY &&
+           std::chrono::steady_clock::now() < give_up)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    execute(database_, "PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;"
                        "CREATE TABLE IF NOT EXISTS scene_metadata ("
                        "id INTEGER PRIMARY KEY CHECK (id = 1), revision INTEGER NOT NULL,"
                        "snapshot_path TEXT NOT NULL, saved_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);"
