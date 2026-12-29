@@ -232,6 +232,14 @@ target_link_libraries(homeworldz-capability-paths-tests PRIVATE homeworldz-regio
 add_test(NAME region-capability-paths COMMAND homeworldz-capability-paths-tests)
 add_executable(homeworldz-meshsmith src/meshsmith_main.cpp)
 target_link_libraries(homeworldz-meshsmith PRIVATE homeworldz-region-core)
+# Restores OpenSim and Halcyon region archives (docs/ARCHIVES.md).
+target_sources(homeworldz-region-core PRIVATE src/oar_archive.cpp src/oar_convert.cpp
+    src/oar_restore.cpp)
+add_executable(homeworldz-oar src/oar_main.cpp)
+target_link_libraries(homeworldz-oar PRIVATE homeworldz-region-core)
+add_executable(homeworldz-oar-tests tests/oar_test.cpp)
+target_link_libraries(homeworldz-oar-tests PRIVATE homeworldz-region-core ZLIB::ZLIB)
+add_test(NAME region-oar COMMAND homeworldz-oar-tests)
 add_test(NAME region-session-protocol COMMAND homeworldz-session-protocol-tests)
 
 add_executable(homeworldz-grid-client-tests tests/grid_client_test.cpp)
