@@ -185,7 +185,17 @@ void list_typing() {
                  "llOwnerSay((string)llList2Vector(l, 5) + \" \" + (string)llList2Vector(l, 0));",
                  "llOwnerSay((string)llList2Key(l, 4) + \"|\" + (string)llList2Key(l, 0) + \"|\");"}),
            {"7 2 12 0 0", "7.000000 2.750000 <1.00000, 2.00000, 3.00000>",
-            "<4.00000, 5.00000, 6.00000> <0.00000, 0.00000, 0.00000>", "k||"});
+            "<0.00000, 0.00000, 0.00000> <0.00000, 0.00000, 0.00000>", "k||"});
+    expect("llList2Vector and llList2Rot read no string; a cast of llList2String does",
+           says("",
+                {"list l = [<1,2,3>, \"<4,5,6>\", <0,0,1,0>, \"<0,1,0,0>\"];",
+                 "llOwnerSay((string)llList2Vector(l, 0) + \" \" + (string)llList2Vector(l, 1) + \" \" + "
+                 "(string)((vector)llList2String(l, 1)));",
+                 "llOwnerSay((string)llList2Rot(l, 2) + \" \" + (string)llList2Rot(l, 3) + \" \" + "
+                 "(string)((rotation)llList2String(l, 3)));"}),
+           {"<1.00000, 2.00000, 3.00000> <0.00000, 0.00000, 0.00000> <4.00000, 5.00000, 6.00000>",
+            "<0.00000, 0.00000, 1.00000, 0.00000> <0.00000, 0.00000, 0.00000, 1.00000> "
+            "<0.00000, 1.00000, 0.00000, 0.00000>"});
 }
 
 void list_ops() {

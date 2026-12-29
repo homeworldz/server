@@ -390,18 +390,17 @@ const Value* element_at(Args args) {
     return &items[static_cast<std::size_t>(index)];
 }
 
-// A string element is read as a vector or rotation, as InWorldz reads it.
+// Only an element that already is a vector or rotation is read, as in Second
+// Life: a script converts a string one with (vector)llList2String(list, n).
 Value llList2Vector(Args args) {
     const Value* item = element_at(args);
     if (item != nullptr && item->type == Type::Vector) return *item;
-    if (item != nullptr && item->type == Type::String) return string_to_vector(item->str);
     return Value::make_vector(0.0, 0.0, 0.0);
 }
 
 Value llList2Rot(Args args) {
     const Value* item = element_at(args);
     if (item != nullptr && item->type == Type::Rotation) return *item;
-    if (item != nullptr && item->type == Type::String) return string_to_rotation(item->str);
     return Value::make_rotation(0.0, 0.0, 0.0, 1.0);
 }
 

@@ -15,7 +15,7 @@ Choices made while building Falcon and its region functions without the operator
 11. A label name may be reused in different blocks; a jump goes to the innermost enclosing one.
 12. Assignment inside a larger expression: `a + b = c` is `a + (b = c)` (LSL's own grammar).
 13. Vector literal: first two components are full expressions; from the third on, comparisons/shifts need brackets.
-14. llList2Vector/llList2Rot convert a string element (InWorldz); SL returns zero.
+14. (User's decision, 2026-12-29; it was InWorldz's rule before.) llList2Vector and llList2Rot answer ZERO_VECTOR and ZERO_ROTATION for a string element, as SL does. A script converts one with `(vector)llList2String(list, n)`.
 15. llComputeHash/llHMAC with an unknown algorithm return "" rather than a script error.
 16. llEscapeURL escapes everything but letters and digits (SL rule).
 17. A handler may declare `string` where the event passes a key (InWorldz).

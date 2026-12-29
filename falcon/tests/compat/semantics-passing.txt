@@ -67,6 +67,7 @@ llHMAC (Python hmac), including a key longer than the block
 llHash, llList2ListSlice, llGenerateKey and the memory functions
 llList2* conversions
 llList2List and llDeleteSubList, with negative and inverted ranges
+llList2Vector and llList2Rot read no string; a cast of llList2String does
 llListFindList: types must match, an empty test is found at 0
 llListInsertList, llListReplaceList, llList2ListStrided
 llListSort ascending, descending and strided
