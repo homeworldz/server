@@ -15,6 +15,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <string_view>
 #include <thread>
@@ -1014,16 +1015,22 @@ AssetMetadata RegionStorage::store_asset(std::string viewer_id, std::string crea
     }
     const auto relative = std::filesystem::path("assets") / metadata.sha256.substr(0, 2) / metadata.sha256.substr(2);
     const auto target = data_path_ / relative;
-    if (!std::filesystem::exists(target)) {
-        std::filesystem::create_directories(target.parent_path());
-        const auto temporary = target.string() + ".tmp";
-        {
-            std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-            output.exceptions(std::ios::failbit | std::ios::badbit);
-            output.write(reinterpret_cast<const char*>(content.data()), static_cast<std::streamsize>(content.size()));
-            output.flush();
+    {
+        // Other threads of this process store assets through connections of
+        // their own, and two may have the same content at once.
+        static std::mutex writing;
+        const std::lock_guard lock(writing);
+        if (!std::filesystem::exists(target)) {
+            std::filesystem::create_directories(target.parent_path());
+            const auto temporary = target.string() + ".tmp";
+            {
+                std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
+                output.exceptions(std::ios::failbit | std::ios::badbit);
+                output.write(reinterpret_cast<const char*>(content.data()), static_cast<std::streamsize>(content.size()));
+                output.flush();
+            }
+            replace_file(temporary, target);
         }
-        replace_file(temporary, target);
     }
     sqlite3_stmt* statement = nullptr;
     const char* sql = "INSERT INTO asset_mappings (viewer_id, creator_id, sha256, size) VALUES (?, ?, ?, ?) "

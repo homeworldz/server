@@ -35,7 +35,6 @@
 #include <vector>
 
 #include "homeworldz/api_models.h"
-#include "homeworldz/appearance_bake.h"
 #include "homeworldz/avatar_controller.h"
 #include "homeworldz/capability_paths.h"
 #include "homeworldz/llsd_binary.h"
@@ -56,9 +55,11 @@
 #include "homeworldz/session_server.h"
 #include "homeworldz/terrain_layers.h"
 #include "homeworldz/http_response.h"
+#include "homeworldz/image.h"
 #include "homeworldz/inventory_asset.h"
 #include "homeworldz/object_asset.h"
 #include "homeworldz/object_messages.h"
+#include "homeworldz/outfit_baker.h"
 #include "homeworldz/parcel.h"
 #include "homeworldz/physics_adapters.h"
 #include "homeworldz/physics_scene.h"
@@ -463,6 +464,25 @@ struct PendingUploadResponse {
     std::uint32_t materials{};
     std::string creator;
     std::chrono::steady_clock::time_point deadline{};
+};
+
+// An outfit being baked off the loop (outfit_baker.h), and what for.
+struct PendingOutfitBake {
+    enum class Purpose {
+        arrival,  // someone arrived with no appearance of their own
+        refresh,  // the grid says a wearer changed clothes
+        request,  // a viewer asked for its own (UpdateAvatarAppearance)
+    };
+    std::uint64_t job{};
+    Purpose purpose{};
+    std::string user_id;
+    // The arrival's or the asking viewer's session.
+    std::string session_id;
+    // The COF version the viewer asked for.
+    std::uint32_t requested_version{};
+    // The caller waiting for the answer, with its request. An arrival has none.
+    socket_handle client{invalid_socket};
+    std::string request;
 };
 
 struct PendingAgentMovementComplete {
@@ -2542,32 +2562,6 @@ int main(int argc, char* argv[]) {
                       << homeworldz::api::json_string(error.what()) << "}" << std::endl;
         }
     }
-    // Assets this region has looked for and the grid does not have.
-    //
-    // Two things went wrong without this, and only one of them was expensive.
-    //
-    // The cheap one first: nothing said which asset was missing. Every caller
-    // reaches this through a catch that swallows the exception, so a texture a
-    // viewer could not be served produced silence here and a grey or black
-    // object there — the only evidence was in the viewer's own log, on someone
-    // else's machine. An object whose creator has the texture cached renders
-    // perfectly for the one person able to report it, so silence on this side
-    // meant nobody could see the fault at all (found 2026-08-26: a worn mesh
-    // named four textures that exist nowhere on the deployment).
-    //
-    // The expensive one: a miss re-asked the grid every time. find_asset is a
-    // synchronous HTTP call on this loop, and a viewer re-requests an image it
-    // has not received, so an unresolvable texture bought a grid round-trip per
-    // request forever. On this deployment the grid is the same machine and
-    // answers in under a millisecond, which is exactly why it was invisible
-    // rather than why it was harmless: the same code with the grid a network
-    // hop away spends the region's main loop waiting.
-    //
-    // Short-lived on purpose. An asset can arrive after it was asked for — an
-    // upload completing, a peer coming back, a vault restore — so this must
-    // expire rather than decide once and for all.
-    constexpr auto missing_asset_ttl = std::chrono::seconds(60);
-    std::unordered_map<std::string, std::chrono::steady_clock::time_point> missing_assets;
     // Inventory items looked up before they are needed, keyed "user|item".
     //
     // Rezzing a wardrobe costs one synchronous grid call per attachment and
@@ -2601,120 +2595,15 @@ int main(int argc, char* argv[]) {
     // stale, and a texture shared by ten worn parts is confirmed once instead
     // of ten times.
     std::unordered_set<std::string> materialized_assets;
-    const auto note_asset_missing = [&](const std::string& asset_id, std::string_view why) {
-        const auto now = std::chrono::steady_clock::now();
-        const auto [entry, fresh] = missing_assets.insert_or_assign(
-            asset_id, now + missing_asset_ttl);
-        static_cast<void>(entry);
-        // Once per asset per window: the point is to name it, not to reproduce
-        // the request storm in the log.
-        if (fresh)
-            std::cerr << "{\"level\":\"warning\",\"message\":\"asset could not be served\",\"assetId\":"
-                      << homeworldz::api::json_string(asset_id) << ",\"reason\":"
-                      << homeworldz::api::json_string(why) << "}" << std::endl;
-    };
-    const auto read_federated_asset = [&](std::string_view asset_id) -> std::vector<std::byte> {
-        try {
-            return storage->read_asset(asset_id);
-        } catch (const std::exception&) {
-            if (!viewer_grid) throw;
-        }
-        const auto key = std::string(asset_id);
-        if (const auto known = missing_assets.find(key); known != missing_assets.end()) {
-            if (std::chrono::steady_clock::now() < known->second)
-                throw std::runtime_error("asset is known to be absent");
-            missing_assets.erase(known);
-        }
-        const auto metadata = viewer_grid->find_asset(asset_id);
-        if (!metadata) {
-            note_asset_missing(key, "the grid holds no such asset");
-            throw std::runtime_error("asset federation metadata was not found");
-        }
-        const auto normalized_region_endpoint = [&] {
-            auto endpoint = region_public_endpoint;
-            while (!endpoint.empty() && endpoint.back() == '/') endpoint.pop_back();
-            return endpoint;
-        }();
-        for (const auto& location : metadata->locations) {
-            auto endpoint = location.endpoint;
-            while (!endpoint.empty() && endpoint.back() == '/') endpoint.pop_back();
-            if (endpoint == normalized_region_endpoint) continue;
-            homeworldz::grid::HttpResponse response;
-            try {
-                response = homeworldz::grid::fetch_asset_from(
-                    endpoint, service_token, metadata->asset_id);
-            } catch (const std::exception&) {
-                continue;
-            }
-            if (response.status_code != 200 || response.body.size() != metadata->size) continue;
-            const auto content = std::span(
-                reinterpret_cast<const std::byte*>(response.body.data()), response.body.size());
-            if (homeworldz::crypto::sha256_hex(content) != metadata->sha256) continue;
-            const auto stored = storage->store_asset(
-                metadata->asset_id, metadata->creator_id, content);
-            if (!viewer_grid->register_asset(
-                    stored.viewer_id, stored.creator_id, stored.sha256, stored.size,
-                    region_public_endpoint, false))
-                throw std::runtime_error("register replicated asset failed");
-            std::cout << "{\"level\":\"info\",\"message\":\"region asset replicated\",\"assetId\":"
-                      << homeworldz::api::json_string(stored.viewer_id) << ",\"source\":"
-                      << homeworldz::api::json_string(endpoint) << "}" << std::endl;
-            return {content.begin(), content.end()};
-        }
-        // The vault is the location of last resort and, for anything inventory
-        // references, the one that is always there (ADR 0026): peer regions are
-        // an optimization, and a region being unreachable — or gone for good —
-        // must not be the reason a user's own content cannot be read. The bytes
-        // are verified exactly as a peer's are; the vault is trusted storage,
-        // not a trusted source.
-        if (const auto vaulted = viewer_grid->fetch_vault_asset(metadata->asset_id)) {
-            const auto content = std::span(
-                reinterpret_cast<const std::byte*>(vaulted->data()), vaulted->size());
-            if (vaulted->size() == metadata->size &&
-                homeworldz::crypto::sha256_hex(content) == metadata->sha256) {
-                const auto stored = storage->store_asset(
-                    metadata->asset_id, metadata->creator_id, content);
-                if (!viewer_grid->register_asset(
-                        stored.viewer_id, stored.creator_id, stored.sha256, stored.size,
-                        region_public_endpoint, false))
-                    throw std::runtime_error("register vault-restored asset failed");
-                std::cout << "{\"level\":\"info\",\"message\":\"region asset restored from vault\",\"assetId\":"
-                          << homeworldz::api::json_string(stored.viewer_id) << "}" << std::endl;
-                return {content.begin(), content.end()};
-            }
-            std::cerr << "{\"level\":\"error\",\"message\":\"vault asset failed verification\",\"assetId\":"
-                      << homeworldz::api::json_string(metadata->asset_id) << "}" << std::endl;
-        }
-        // The grid knows the asset but no source produced verified bytes. Worth
-        // saying differently from "no such asset": this one names a real
-        // record, so it is a replication or vault fault rather than content
-        // that was never stored, and it is the case that can heal on its own.
-        note_asset_missing(key, "no verified replica was available");
-        throw std::runtime_error("no verified asset replica was available");
+    homeworldz::region::FederatedAssets federated_assets(
+        *storage, viewer_grid.get(), region_public_endpoint, service_token,
+        [](bool problem, const std::string& line) {
+            (problem ? std::cerr : std::cout) << line << std::endl;
+        });
+    const auto read_federated_asset = [&](std::string_view asset_id) {
+        return federated_assets.read(asset_id);
     };
 
-    // --- Server-side appearance baking (ADR 0029) --------------------------
-    // The default outfit is identical for every default avatar, so its bake is
-    // computed once (lazily) and reused. Baking is inline; the one-time first
-    // call fetches the bundled default wearables/textures, composites the bake
-    // slots, and stores the results as content-addressed assets.
-    // Unbaked bake slots fall back to this face. It must be IMG_DEFAULT_AVATAR
-    // — the viewer's "no bake here, never rendered" sentinel — so slots we do
-    // not produce (e.g. the skirt when no skirt is worn) render nothing and do
-    // not block the avatar from being treated as fully baked. (IMG_WHITE draws
-    // a solid mesh; IMG_INVISIBLE is treated as an unfinished bake -> cloud.)
-    const auto server_bake_default_face =
-        homeworldz::viewer::parse_uuid("c228d1cf-4b5d-4ba8-84f4-899a0796aa97").value();
-    const auto fetch_asset_bytes =
-        [&](const homeworldz::viewer::Uuid& id) -> std::optional<std::vector<std::byte>> {
-        try {
-            auto bytes = read_federated_asset(homeworldz::viewer::format_uuid(id));
-            if (bytes.empty()) return std::nullopt;
-            return bytes;
-        } catch (const std::exception&) {
-            return std::nullopt;
-        }
-    };
     // Region completeness (ADR 0026, "Completeness is transitive"): content
     // standing in the scene is only region-durable when its whole reference
     // closure is in the local blob store — face textures, task inventory
@@ -2904,25 +2793,15 @@ int main(int argc, char* argv[]) {
                          "\"seeds\":" << seed_count << "}" << std::endl;
         }
     }
-    // Clothing alpha masks (TGA) are bundled region files, read straight from
-    // the default-avatar asset directory by name (they are not UUID-named
-    // assets, so they are not imported into the content-addressed store).
+    // Outfits are baked by a thread of their own (outfit_baker.h), and what
+    // was asked for is finished when the bake comes back.
+    //
+    // Clothing alpha masks (TGA) are bundled region files, read by name from
+    // the default-avatar directory: they are not UUID-named assets, so they
+    // are not in the content-addressed store.
     const std::filesystem::path mask_directory =
         std::filesystem::path(configured_value("region.asset_path", "assets/region")) /
         "default-avatar";
-    const auto fetch_mask_bytes =
-        [mask_directory](std::string_view name) -> std::optional<std::vector<std::uint8_t>> {
-        std::ifstream input(mask_directory / (std::string(name) + ".tga"),
-                            std::ios::binary | std::ios::ate);
-        if (!input) return std::nullopt;
-        const auto length = static_cast<std::streamsize>(input.tellg());
-        if (length <= 0) return std::nullopt;
-        input.seekg(0);
-        std::vector<std::uint8_t> out(static_cast<std::size_t>(length));
-        input.read(reinterpret_cast<char*>(out.data()), length);
-        if (!input) return std::nullopt;
-        return out;
-    };
     // Whether this region claims server-side baking (ADR 0029, step 4), and the
     // appearance version that follows from it — one value so the claim and the
     // byte cannot disagree. On: the handshake sets RegionProtocols bit 0 and
@@ -2933,192 +2812,34 @@ int main(int argc, char* argv[]) {
         configured_value("region.server_side_baking", "off") == "on" ? 1 : 0;
     std::cout << "{\"level\":\"info\",\"message\":\"server-side baking\",\"claimed\":"
               << (server_bake_version ? "true" : "false") << "}" << std::endl;
-    // A bake belongs to an outfit, not to a wearer: two avatars in the same
-    // clothes composite to identical images, and the default outfit is just the
-    // outfit most of them are in. Keyed by the worn asset ids, sorted so the
-    // same outfit read in a different order is still the same outfit.
-    //
-    // A bake that failed is remembered as failed. It is the price of not
-    // re-fetching every wearable and texture of a broken outfit on each
-    // arrival; the cost is that a bake lost to an unreachable grid stays lost
-    // until this region restarts. Both halves of that are deliberate.
-    struct CachedOutfitBake {
-        homeworldz::viewer::OutfitBake bake;
-        std::vector<std::uint8_t> visual_params;
-    };
-    std::map<std::string, std::optional<CachedOutfitBake>> outfit_bakes;
-    const auto bake_outfit_of = [&](const std::vector<std::string>& wearable_asset_ids,
-                                    std::string_view what) -> const CachedOutfitBake* {
-        auto sorted = wearable_asset_ids;
-        std::sort(sorted.begin(), sorted.end());
-        sorted.erase(std::unique(sorted.begin(), sorted.end()), sorted.end());
-        std::string key;
-        for (const auto& id : sorted) key += id + ',';
-        if (const auto found = outfit_bakes.find(key); found != outfit_bakes.end())
-            return found->second ? &*found->second : nullptr;
-        std::vector<homeworldz::viewer::Uuid> wearable_ids;
-        // The order given is kept: it is the order the wearer's outfit lists,
-        // and compositing reads it.
-        for (const auto& id : wearable_asset_ids)
-            if (const auto parsed = homeworldz::viewer::parse_uuid(id))
-                wearable_ids.push_back(*parsed);
-        auto baked = homeworldz::viewer::bake_worn_outfit(
-            wearable_ids, server_bake_default_face, fetch_asset_bytes, fetch_mask_bytes);
-        if (!baked) {
-            outfit_bakes.emplace(key, std::nullopt);
-            std::cerr << "{\"level\":\"warning\",\"message\":\"server outfit bake failed\",\"outfit\":"
-                      << homeworldz::api::json_string(what) << ",\"wearables\":"
-                      << wearable_ids.size() << "}" << std::endl;
-            return nullptr;
-        }
-        const std::string system_creator = "00000000-0000-0000-0000-000000000000";
-        for (const auto& asset : baked->assets) {
-            try {
-                const auto content =
-                    std::span<const std::byte>(asset.j2c.data(), asset.j2c.size());
-                const auto record = storage->store_asset(
-                    homeworldz::viewer::format_uuid(asset.id), system_creator, content);
-                // Registered as a bake and written through to the vault: a
-                // bake belongs to the avatar, not to the region that happened
-                // to make it, and the grid's appearance service (ADR 0029)
-                // serves bakes from the vault alone. A write-through that
-                // fails is logged here because to a viewer it is one grey slot
-                // and nothing else.
-                if (viewer_grid &&
-                    (!viewer_grid->register_asset(record.viewer_id, record.creator_id,
-                                                  record.sha256, record.size,
-                                                  region_public_endpoint, true, true) ||
-                     !viewer_grid->store_vault_asset(record.viewer_id, content)))
-                    std::cerr << "{\"level\":\"warning\",\"message\":\"baked texture not vaulted\","
-                                 "\"assetId\":" << homeworldz::api::json_string(record.viewer_id)
-                              << "}" << std::endl;
-            } catch (const std::exception& error) {
-                std::cerr << "{\"level\":\"warning\",\"message\":\"store baked texture failed\",\"error\":"
-                          << homeworldz::api::json_string(error.what()) << "}" << std::endl;
-            }
-        }
-        CachedOutfitBake cached;
-        // The version follows the region's claim. Version 1 without the claim
-        // was a grey statue (Spicy watching Jim, 2026-08-22): a viewer told v1
-        // fetched from an appearance service it was never given, failed all
-        // five slots, latched the avatar as server-baked and discarded every
-        // later legacy message as stale. Unclaimed, a watcher fetches the
-        // baked ids as ordinary textures. The byte and visual param 11000 must
-        // move together; the encoder writes both from appearance_version.
-        cached.visual_params =
-            homeworldz::viewer::build_visual_params(baked->worn, server_bake_version);
-        cached.bake = std::move(*baked);
-        // A mask the bake could not fetch means a body region the wearer asked
-        // to hide is still showing. The bake otherwise succeeds, so without
-        // this the only evidence is the avatar looking wrong to everyone but
-        // its owner.
-        for (const auto& mask : cached.bake.unfetchable_masks)
-            std::cout << "{\"level\":\"warning\",\"message\":\"alpha mask could not be fetched, "
-                         "body region left showing\",\"textureId\":"
-                      << homeworldz::api::json_string(homeworldz::viewer::format_uuid(mask))
-                      << "}" << std::endl;
-        // How much of each slot the bake left transparent, so an alpha layer
-        // that masked nothing is visible here rather than only on the avatar.
-        std::string hidden;
-        for (const auto& asset : cached.bake.assets) {
-            if (!hidden.empty()) hidden += ',';
-            hidden += '"' + std::to_string(asset.texture_index) + "\":" +
-                      std::to_string(asset.hidden_fraction);
-        }
-        std::cout << "{\"level\":\"info\",\"message\":\"server outfit bake ready\",\"outfit\":"
-                  << homeworldz::api::json_string(what) << ",\"slots\":"
-                  << cached.bake.assets.size() << ",\"visualParams\":"
-                  << cached.visual_params.size() << ",\"unfetchableMasks\":"
-                  << cached.bake.unfetchable_masks.size() << ",\"hiddenBySlot\":{"
-                  << hidden << "}}" << std::endl;
-        return &*outfit_bakes.insert_or_assign(key, std::move(cached)).first->second;
-    };
-    const auto ensure_default_outfit_bake = [&]() -> const CachedOutfitBake* {
-        static const char* const default_wearable_asset_ids[] = {
-            "66c41e39-38f9-f75a-024e-585989bfab73",  // Default Shape
-            "00000000-0000-1111-9999-000000000202",  // Default Skin
-            "d342e6c0-b9d2-11dc-95ff-0800200c9a66",  // Default Hair
-            "4bb6fa4d-1cd2-498a-a84c-95c1a0e745a7",  // Default Eyes
-            "00000000-38f9-1111-024e-222222111110",  // Default Shirt
-            "00000000-38f9-1111-024e-222222111120",  // Default Pants
-        };
-        return bake_outfit_of({std::begin(default_wearable_asset_ids),
-                               std::end(default_wearable_asset_ids)}, "default");
-    };
-    // What the wearer actually has on, from the Current Outfit folder. This is
-    // the only path by which anything a wearer chose — an Alpha wearable over a
-    // mesh body, most of all — reaches a server-side bake: the default outfit
-    // is fixed and contains none of it.
-    //
-    // Clothing (asset type 5) and body parts (13) only. The COF also holds
-    // links to worn objects, and a bake has nothing to do with an attachment.
-    //
-    // Falls back to the default outfit, and says which of the two reasons it
-    // is: a grid that would not answer is not a wearer who owns nothing, and
-    // reading the first as the second is how an outfit silently disappears.
+    auto outfit_bakes = std::make_unique<homeworldz::region::OutfitBakeQueue>(
+        [region_data_path, grid_url = configured_value("grid.url", "http://localhost:42000"),
+         service_token, region_public_endpoint, mask_directory, server_bake_version,
+         has_grid = viewer_grid != nullptr](homeworldz::region::LogLine log) {
+            // Its own connections, never the loop's, for the reason the publish
+            // queue has its own.
+            struct Baking {
+                homeworldz::storage::RegionStorage storage;
+                std::unique_ptr<homeworldz::grid::Client> grid;
+                std::optional<homeworldz::region::OutfitBaker> baker;
+                explicit Baking(const std::filesystem::path& path) : storage(path) {}
+            };
+            const auto baking = std::make_shared<Baking>(region_data_path);
+            if (has_grid)
+                baking->grid = std::make_unique<homeworldz::grid::Client>(
+                    homeworldz::grid::socket_transport(grid_url, service_token));
+            baking->baker.emplace(baking->storage, baking->grid.get(), region_public_endpoint,
+                                  service_token, mask_directory, server_bake_version,
+                                  std::move(log));
+            return [baking](const std::string& user_id) { return baking->baker->bake(user_id); };
+        });
     // The COF version read with each worn-outfit bake, keyed by user. Under
     // server-side baking an avatar's appearance serial IS its COF version
     // (ADR 0029): Firestorm drops its own appearance at or below the last one
     // it received and will not ask for a bake at or below it, so a serial the
     // region invented could only run ahead of the COF and swallow the next
-    // outfit change. Read here because the bake already reads this folder.
+    // outfit change. The bake reads that folder already.
     std::unordered_map<std::string, std::uint32_t> outfit_versions;
-    const auto ensure_worn_outfit_bake =
-        [&](std::string_view user_id) -> const CachedOutfitBake* {
-        if (!viewer_grid) return ensure_default_outfit_bake();
-        const auto current_outfit = viewer_grid->system_inventory_folder(user_id, 46);
-        if (!current_outfit) {
-            std::cerr << "{\"level\":\"warning\",\"message\":\"current outfit folder could not be "
-                         "read, wearing the default outfit\",\"userId\":"
-                      << homeworldz::api::json_string(user_id) << "}" << std::endl;
-            return ensure_default_outfit_bake();
-        }
-        {
-            std::string key{user_id};
-            std::transform(key.begin(), key.end(), key.begin(),
-                           [](unsigned char letter) { return static_cast<char>(std::tolower(letter)); });
-            outfit_versions[key] = current_outfit->version;
-        }
-        const auto contents =
-            viewer_grid->list_inventory_folder_items(user_id, current_outfit->id);
-        if (!contents) {
-            std::cerr << "{\"level\":\"warning\",\"message\":\"current outfit could not be listed, "
-                         "wearing the default outfit\",\"userId\":"
-                      << homeworldz::api::json_string(user_id) << "}" << std::endl;
-            return ensure_default_outfit_bake();
-        }
-        std::vector<std::string> wearable_asset_ids;
-        std::size_t broken = 0;
-        for (const auto& entry : *contents) {
-            if (entry.asset_type != 5 && entry.asset_type != 13) {
-                // A link the grid could not resolve arrives with no asset and
-                // no type. Counted, because a wearer missing a garment is owed
-                // a reason that names the item.
-                if (entry.asset_id.empty()) {
-                    ++broken;
-                    std::cerr << "{\"level\":\"warning\",\"message\":\"worn item could not be "
-                                 "resolved and is not baked\",\"userId\":"
-                              << homeworldz::api::json_string(user_id) << ",\"itemId\":"
-                              << homeworldz::api::json_string(entry.item_id) << ",\"name\":"
-                              << homeworldz::api::json_string(entry.name) << "}" << std::endl;
-                }
-                continue;
-            }
-            wearable_asset_ids.push_back(entry.asset_id);
-        }
-        if (wearable_asset_ids.empty()) {
-            // An outfit of nothing wearable is not a bake. The grid links the
-            // default wearables into a new account's COF, so this is an empty
-            // folder or an outfit of attachments alone.
-            std::cout << "{\"level\":\"info\",\"message\":\"no wearables in the current outfit, "
-                         "wearing the default outfit\",\"userId\":"
-                      << homeworldz::api::json_string(user_id) << ",\"entries\":"
-                      << contents->size() << ",\"unresolved\":" << broken << "}" << std::endl;
-            return ensure_default_outfit_bake();
-        }
-        if (const auto* baked = bake_outfit_of(wearable_asset_ids, "worn")) return baked;
-        return ensure_default_outfit_bake();
-    };
 
     homeworldz::simulation::FixedStepLoop simulation(scene);
 #ifdef HOMEWORLDZ_JOLT_AVAILABLE
@@ -3819,6 +3540,17 @@ int main(int argc, char* argv[]) {
     // viewer's event queue uses, for the same reason: the loop must keep
     // running while the answer is prepared.
     std::vector<PendingUploadResponse> pending_upload_responses;
+    // The same deferral for outfits being baked, in the order they were asked
+    // for, which is the order they come back in.
+    std::deque<PendingOutfitBake> pending_outfit_bakes;
+    const auto outfit_bake_pending = [&](std::string_view user_id) {
+        return std::any_of(pending_outfit_bakes.begin(), pending_outfit_bakes.end(),
+                           [&](const PendingOutfitBake& pending) {
+                               return pending.purpose == PendingOutfitBake::Purpose::arrival &&
+                                   appearance_version_key(pending.user_id) ==
+                                       appearance_version_key(user_id);
+                           });
+    };
     std::vector<PendingAgentMovementComplete> pending_agent_movement_completes;
     // An avatar that crossed or moved to a neighbour is destroyed for this
     // region's watchers two seconds late, not at once (2026-10-01).
@@ -10173,6 +9905,148 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // An outfit bake came back. Dress the wearer in it, tell everyone who
+    // renders them, and answer whoever asked.
+    const auto finish_outfit_bake = [&](const PendingOutfitBake& pending,
+                                        const std::optional<homeworldz::region::WornAppearance>&
+                                            baked) {
+        using Purpose = PendingOutfitBake::Purpose;
+        if (baked && baked->cof_version)
+            outfit_versions[appearance_version_key(pending.user_id)] = *baked->cof_version;
+        // Looked up again: a circuit's key moves with the facet it is on, and
+        // the wearer may have left while the bake was made.
+        const auto wearer = std::find_if(avatars.begin(), avatars.end(), [&](const auto& entry) {
+            const auto& live = entry.second;
+            return pending.purpose == Purpose::refresh ?
+                appearance_version_key(live.user_id) == appearance_version_key(pending.user_id) :
+                live.session_id == pending.session_id;
+        });
+        const bool here = wearer != avatars.end();
+        const auto key = here ? wearer->first : std::string{};
+        const bool dressed = here && avatar_appearances.contains(key);
+        const auto agent_id = homeworldz::viewer::parse_uuid(pending.user_id);
+        // An appearance the wearer's own client sent in the meantime stands,
+        // unless that viewer is the one asking.
+        const bool own_bake = pending.purpose == Purpose::arrival ? dressed :
+            pending.purpose == Purpose::refresh && dressed &&
+                !server_seeded_appearances.contains(key);
+        const bool wanted = here && agent_id && !own_bake &&
+            (dressed || pending.purpose == Purpose::arrival);
+        std::uint32_t serial = 0;
+        std::size_t told = 0;
+        if (wanted && baked) {
+            auto& live = wearer->second;
+            homeworldz::viewer::AgentSetAppearance seeded;
+            if (dressed) seeded = avatar_appearances.at(key);
+            seeded.agent_id = *agent_id;
+            if (const auto session = homeworldz::viewer::parse_uuid(live.session_id))
+                seeded.session_id = *session;
+            // The version is the viewer's own COF version when it asked, because
+            // it will not ask again for any version at or below the last one it
+            // received; otherwise the COF version the bake read.
+            if (pending.purpose == Purpose::request) {
+                observe_appearance_version(pending.user_id, pending.requested_version);
+                seeded.serial = pending.requested_version;
+            } else {
+                seeded.serial = seed_serial(pending.user_id);
+            }
+            serial = seeded.serial;
+            seeded.texture_entry = baked->texture_entry;
+            seeded.visual_params = baked->visual_params;
+            // The version the region claims (server_bake_version) — see
+            // OutfitBaker for why an unclaimed v1 greys the avatar for every
+            // watcher. Encoded from this field below, not a literal: a literal 1
+            // here survived the switch to v0 for five weeks (2aec93b).
+            seeded.appearance_version = server_bake_version;
+            avatar_appearances.insert_or_assign(key, seeded);
+            server_seeded_appearances.insert(key);
+            // A client that never sends AgentSetAppearance gets its body's
+            // measurements from here too, or its physics capsule keeps default
+            // dimensions (wrong height -> bent-knee stance).
+            if (const auto geometry = homeworldz::viewer::avatar_geometry(seeded)) {
+                avatar_geometries[key] = *geometry;
+                static_cast<void>(
+                    reshape_avatar_capsule(live, geometry->height, geometry->hip_offset));
+            }
+            const auto encoded = homeworldz::viewer::encode_avatar_appearance(
+                {seeded.agent_id, seeded.serial, seeded.texture_entry, seeded.visual_params, {},
+                 seeded.appearance_version});
+            const auto sent_at = std::chrono::steady_clock::now();
+            const auto tell = [&](const std::string& recipient) {
+                if (const auto outgoing = circuits.send(recipient, encoded, true, sent_at, true)) {
+                    static_cast<void>(send_udp(viewer_server, recipient, *outgoing));
+                    ++told;
+                }
+            };
+            if (!encoded.empty()) {
+                // The wearer is told only when it asked. A client that bakes for
+                // itself (Firestorm, on a region that claims no baking) would
+                // apply a server bake to itself and lose its own.
+                for (const auto& [recipient, other] : avatars) {
+                    static_cast<void>(other);
+                    if (pending.purpose == Purpose::request || recipient != key) tell(recipient);
+                }
+                // Sessions watching from a neighbour (ADR 0038) render this
+                // wearer too.
+                const auto& standing = live.controller.state().position;
+                for_each_child_circuit_holding(
+                    static_cast<std::uint32_t>(live.entity_id),
+                    facet_of_position(standing.x, standing.y), sent_at,
+                    [&](const std::string& route, const auto& child) {
+                        if (child.session_id != live.session_id) tell(route);
+                    });
+            }
+        }
+        const bool done = wanted && baked;
+        const auto user = homeworldz::api::json_string(pending.user_id);
+        std::optional<homeworldz::http::Response> response;
+        std::string outcome;
+        switch (pending.purpose) {
+        case Purpose::arrival:
+            // Gone already, or dressed by its own client: nothing to say.
+            if (!wanted) return;
+            outcome = done ? "server appearance seeded on arrival" : "arrival could not be dressed";
+            break;
+        case Purpose::refresh:
+            outcome = done ? "appearance refreshed" :
+                own_bake ? "outfit change left to the wearer's own baking" :
+                !wanted ? "wearer left before the outfit was baked" : "outfit could not be baked";
+            response = done || own_bake ?
+                homeworldz::http::response_for_content(
+                    pending.request, 200, "application/json",
+                    homeworldz::api::to_json(
+                        homeworldz::api::Status{done ? "refreshed" : "client_bakes"})) :
+                !wanted ?
+                homeworldz::http::response_for_content(
+                    pending.request, 404, "application/json",
+                    homeworldz::api::to_json(homeworldz::api::Error{
+                        "avatar_not_here", "that avatar is not on this region"})) :
+                homeworldz::http::response_for_content(
+                    pending.request, 503, "application/json",
+                    homeworldz::api::to_json(homeworldz::api::Error{
+                        "bake_unavailable", "the outfit could not be baked"}));
+            break;
+        case Purpose::request:
+            outcome = done ? "appearance baked on request" : "appearance bake request refused";
+            response = homeworldz::http::response_for_content(
+                pending.request, 200, "application/llsd+xml",
+                homeworldz::viewer::update_avatar_appearance_reply_xml(
+                    done, done ? "" : here ? "the outfit could not be baked" :
+                                             "no avatar of this session is on this region"));
+            break;
+        }
+        std::cout << "{\"level\":\"info\",\"message\":" << homeworldz::api::json_string(outcome)
+                  << ",\"userId\":" << user;
+        if (done)
+            std::cout << ",\"cofVersion\":" << serial << ",\"slots\":" << baked->slots
+                      << ",\"told\":" << told;
+        std::cout << "}" << std::endl;
+        if (response) {
+            static_cast<void>(send_all(pending.client, response->content));
+            finish_http_response(pending.client);
+            close_socket(pending.client);
+        }
+    };
     // Re-key a viewer from one facet's endpoint to another's (ADR 0036). An
     // internal line crossing moves nothing but the transport key: the avatar
     // entity, its physics character, appearance, and animations all survive.
@@ -12027,6 +11901,13 @@ int main(int argc, char* argv[]) {
                 session_server->send_to(recipient.session_id, notice);
             }
         };
+        for (auto& done : outfit_bakes->take_completed()) {
+            for (const auto& [problem, line] : done.log)
+                (problem ? std::cerr : std::cout) << line << std::endl;
+            const auto pending = std::move(pending_outfit_bakes.front());
+            pending_outfit_bakes.pop_front();
+            finish_outfit_bake(pending, done.appearance);
+        }
         if (publish_queue) {
             for (auto& done : publish_queue->take_completed()) {
                 // An import has no socket waiting on it: the creator was
@@ -12532,89 +12413,6 @@ int main(int argc, char* argv[]) {
                 if (received_request) {
                     const std::string_view request(*received_request);
                     auto response = homeworldz::http::response_for(request, region_version);
-                    // Re-bake a server-seeded avatar's current outfit and send it
-                    // to everyone who renders it. Shared by the grid's outfit
-                    // refresh and UpdateAvatarAppearance (ADR 0029), which differ
-                    // in two things only: the version the result carries, and
-                    // whether the wearer is told.
-                    //
-                    // The version is the viewer's own COF version when it asked
-                    // (requested_serial), because it will not ask again for any
-                    // version at or below the last one it received; otherwise the
-                    // next one this region has not used.
-                    struct Rebaked {
-                        std::uint32_t serial{};
-                        std::size_t slots{};
-                        std::size_t told{};
-                    };
-                    const auto rebake_and_announce =
-                        [&](const std::string& key, std::string_view user_id,
-                            std::optional<std::uint32_t> requested_serial,
-                            bool tell_wearer) -> std::optional<Rebaked> {
-                        const auto current = avatar_appearances.find(key);
-                        if (current == avatar_appearances.end()) return std::nullopt;
-                        const auto* bake = ensure_worn_outfit_bake(user_id);
-                        if (!bake) return std::nullopt;
-                        homeworldz::viewer::AgentSetAppearance reseeded = current->second;
-                        if (requested_serial) {
-                            observe_appearance_version(user_id, *requested_serial);
-                            reseeded.serial = *requested_serial;
-                        } else {
-                            // The COF version the bake just read: an outfit
-                            // change has moved it on, and under server-side
-                            // baking the wearer's viewer takes this number as
-                            // the COF version it now holds.
-                            reseeded.serial = seed_serial(user_id);
-                        }
-                        reseeded.texture_entry = bake->bake.texture_entry;
-                        reseeded.visual_params = bake->visual_params;
-                        // The version the region claims (server_bake_version) —
-                        // see the bake cache for why an unclaimed v1 greys the
-                        // avatar for every watcher. Encoded from this field
-                        // below, not a literal: a literal 1 here survived the
-                        // switch to v0 for five weeks (2aec93b).
-                        reseeded.appearance_version = server_bake_version;
-                        avatar_appearances.insert_or_assign(key, reseeded);
-                        if (const auto geometry = homeworldz::viewer::avatar_geometry(reseeded))
-                            avatar_geometries[key] = *geometry;
-                        const auto encoded = homeworldz::viewer::encode_avatar_appearance(
-                            {reseeded.agent_id, reseeded.serial, reseeded.texture_entry,
-                             reseeded.visual_params, {}, reseeded.appearance_version});
-                        Rebaked result{reseeded.serial, bake->bake.assets.size(), 0};
-                        if (encoded.empty()) return result;
-                        const auto sent_at = std::chrono::steady_clock::now();
-                        for (const auto& [recipient_endpoint, recipient] : avatars) {
-                            static_cast<void>(recipient);
-                            // The refresh leaves the wearer out, for the reason
-                            // the join seed has: a client that bakes for itself
-                            // must not be handed a server bake of its own.
-                            if (!tell_wearer && recipient_endpoint == key) continue;
-                            if (const auto outgoing =
-                                    circuits.send(recipient_endpoint, encoded, true, sent_at, true)) {
-                                static_cast<void>(
-                                    send_udp(viewer_server, recipient_endpoint, *outgoing));
-                                ++result.told;
-                            }
-                        }
-                        // Sessions watching from a neighbour (ADR 0038) render
-                        // this wearer too, and they never bake for themselves,
-                        // so the wearer-only exclusion above cannot apply.
-                        if (const auto wearer = avatars.find(key); wearer != avatars.end()) {
-                            const auto& standing = wearer->second.controller.state().position;
-                            for_each_child_circuit_holding(
-                                static_cast<std::uint32_t>(wearer->second.entity_id),
-                                facet_of_position(standing.x, standing.y), sent_at,
-                                [&](const std::string& route, const auto& child) {
-                                    if (child.session_id == wearer->second.session_id) return;
-                                    if (const auto outgoing =
-                                            circuits.send(route, encoded, true, sent_at, true)) {
-                                        static_cast<void>(send_udp(viewer_server, route, *outgoing));
-                                        ++result.told;
-                                    }
-                                });
-                        }
-                        return result;
-                    };
                     if (response.path == "/map/terrain.raw") {
                         const auto authorization =
                             homeworldz::http::request_header_value(request, "Authorization");
@@ -12721,7 +12519,8 @@ int main(int argc, char* argv[]) {
                                     key = candidate;
                                     break;
                                 }
-                            if (key.empty()) {
+                            const bool arriving = outfit_bake_pending(requested_user);
+                            if (key.empty() && !arriving) {
                                 // Not here is not an error: a grid telling every
                                 // region a wearer changed clothes is right to,
                                 // and all but one of them will say this.
@@ -12729,7 +12528,7 @@ int main(int argc, char* argv[]) {
                                     request, 404, "application/json",
                                     homeworldz::api::to_json(homeworldz::api::Error{
                                         "avatar_not_here", "that avatar is not on this region"}));
-                            } else if (!server_seeded_appearances.contains(key)) {
+                            } else if (!key.empty() && !server_seeded_appearances.contains(key)) {
                                 // The wearer composites its own bake, so it has
                                 // already applied this change and will send the
                                 // result itself. Re-baking here would replace a
@@ -12743,21 +12542,16 @@ int main(int argc, char* argv[]) {
                                 response = homeworldz::http::response_for_content(
                                     request, 200, "application/json",
                                     homeworldz::api::to_json(homeworldz::api::Status{"client_bakes"}));
-                            } else if (const auto rebaked = rebake_and_announce(
-                                           key, requested_user, std::nullopt, false)) {
-                                std::cout << "{\"level\":\"info\",\"message\":\"appearance refreshed\","
-                                             "\"userId\":" << homeworldz::api::json_string(requested_user)
-                                          << ",\"serial\":" << rebaked->serial << ",\"slots\":"
-                                          << rebaked->slots << ",\"told\":" << rebaked->told
-                                          << "}" << std::endl;
-                                response = homeworldz::http::response_for_content(
-                                    request, 200, "application/json",
-                                    homeworldz::api::to_json(homeworldz::api::Status{"refreshed"}));
                             } else {
-                                response = homeworldz::http::response_for_content(
-                                    request, 503, "application/json",
-                                    homeworldz::api::to_json(homeworldz::api::Error{
-                                        "bake_unavailable", "the outfit could not be baked"}));
+                                // An arrival still being baked may have been
+                                // read before this change, so it is baked again.
+                                pending_outfit_bakes.push_back(
+                                    {.job = outfit_bakes->submit(std::string(requested_user)),
+                                     .purpose = PendingOutfitBake::Purpose::refresh,
+                                     .user_id = std::string(requested_user),
+                                     .client = client,
+                                     .request = std::string(request)});
+                                response_deferred = true;
                             }
                         }
                     }
@@ -14736,13 +14530,13 @@ int main(int argc, char* argv[]) {
                                     break;
                                 }
                             std::string refusal;
-                            std::optional<Rebaked> rebaked;
                             if (!cof_version || *cof_version < 0) {
                                 refusal = "cof_version is required";
                             } else if (key.empty()) {
                                 refusal = "no avatar of this session is on this region";
                             } else if (!server_seeded_appearances.contains(key) &&
-                                       !server_bake_version) {
+                                       !server_bake_version &&
+                                       !outfit_bake_pending(authorized_agent_id)) {
                                 refusal = "this avatar bakes for itself";
                             } else {
                                 // On a region claiming server-side baking, the
@@ -14751,29 +14545,30 @@ int main(int argc, char* argv[]) {
                                 // bakes. An AgentSetAppearance that slipped in
                                 // before the handshake must not lock it out,
                                 // or it is a cloud to itself for the session.
+                                //
+                                // Answered when the bake is done.
                                 server_seeded_appearances.insert(key);
-                                rebaked = rebake_and_announce(
-                                    key, authorized_agent_id,
-                                    static_cast<std::uint32_t>(*cof_version), true);
-                                if (!rebaked) refusal = "the outfit could not be baked";
+                                pending_outfit_bakes.push_back(
+                                    {.job = outfit_bakes->submit(authorized_agent_id),
+                                     .purpose = PendingOutfitBake::Purpose::request,
+                                     .user_id = authorized_agent_id,
+                                     .session_id = session_id,
+                                     .requested_version = static_cast<std::uint32_t>(*cof_version),
+                                     .client = client,
+                                     .request = std::string(request)});
+                                response_deferred = true;
                             }
-                            if (rebaked)
-                                std::cout << "{\"level\":\"info\",\"message\":\"appearance baked on "
-                                             "request\",\"userId\":"
-                                          << homeworldz::api::json_string(authorized_agent_id)
-                                          << ",\"cofVersion\":" << rebaked->serial << ",\"slots\":"
-                                          << rebaked->slots << ",\"told\":" << rebaked->told << "}"
-                                          << std::endl;
-                            else
+                            if (!response_deferred) {
                                 std::cout << "{\"level\":\"info\",\"message\":\"appearance bake "
                                              "request refused\",\"userId\":"
                                           << homeworldz::api::json_string(authorized_agent_id)
                                           << ",\"reason\":" << homeworldz::api::json_string(refusal)
                                           << "}" << std::endl;
-                            response = homeworldz::http::response_for_content(
-                                request, 200, "application/llsd+xml",
-                                homeworldz::viewer::update_avatar_appearance_reply_xml(
-                                    rebaked.has_value(), refusal));
+                                response = homeworldz::http::response_for_content(
+                                    request, 200, "application/llsd+xml",
+                                    homeworldz::viewer::update_avatar_appearance_reply_xml(
+                                        false, refusal));
+                            }
                         } else if (authorized && render_materials) {
                             // Legacy Blinn-Phong materials. A viewer POSTs the
                             // definitions it wants ids for and GETs definitions
@@ -19727,102 +19522,17 @@ int main(int argc, char* argv[]) {
                             }
                             // If this avatar has not supplied an appearance yet,
                             // publish a server-side bake of what it is wearing
-                            // so it rezzes immediately even if its client never
-                            // bakes. A later AgentSetAppearance overrides this.
+                            // so it rezzes even if its client never bakes. A later
+                            // AgentSetAppearance overrides this, and one that comes
+                            // before the bake is done stands.
                             if (!avatar_appearances.contains(endpoint)) {
-                                if (const auto* bake = ensure_worn_outfit_bake(
-                                        homeworldz::viewer::format_uuid(identity->agent_id))) {
-                                    homeworldz::viewer::AgentSetAppearance seeded;
-                                    seeded.agent_id = identity->agent_id;
-                                    seeded.session_id = identity->session_id;
-                                    seeded.serial = seed_serial(agent_id);
-                                    seeded.texture_entry = bake->bake.texture_entry;
-                                    seeded.visual_params = bake->visual_params;
-                                    // The version the region claims — see the
-                                    // bake cache for why an unclaimed v1 greys
-                                    // the avatar for every watcher.
-                                    seeded.appearance_version = server_bake_version;
-                                    avatar_appearances.insert_or_assign(endpoint, seeded);
-                                    server_seeded_appearances.insert(endpoint);
-                                    // LMV never sends AgentSetAppearance, so derive
-                                    // the avatar's body geometry from the seeded
-                                    // default shape too, or its physics capsule
-                                    // keeps default dimensions (wrong height ->
-                                    // bent-knee stance).
-                                    if (const auto geometry =
-                                            homeworldz::viewer::avatar_geometry(seeded)) {
-                                        avatar_geometries[endpoint] = *geometry;
-                                        if (const auto live = avatars.find(endpoint);
-                                            live != avatars.end())
-                                            // Through the shared reshape, which this
-                                            // site used to bypass with a hand-written
-                                            // definition: radius 0.3 and slope 0.4
-                                            // rather than avatar_capsule_radius and
-                                            // the region's walkable slope, so a seeded
-                                            // avatar stood on a different capsule from
-                                            // every other one, for no reason anybody
-                                            // wrote down.
-                                            static_cast<void>(reshape_avatar_capsule(
-                                                live->second, geometry->height,
-                                                geometry->hip_offset));
-                                    }
-                                    const auto seeded_appearance =
-                                        homeworldz::viewer::encode_avatar_appearance({
-                                            identity->agent_id, seeded.serial,
-                                            bake->bake.texture_entry,
-                                            bake->visual_params, {}, seeded.appearance_version});
-                                    // Send the seeded bake only to OTHER
-                                    // avatars, never back to the joiner: a real
-                                    // baker (e.g. Firestorm) would otherwise apply
-                                    // this server-side (v1) default to itself and
-                                    // lose its own local bake. Its own appearance
-                                    // still overrides this entry for others when it
-                                    // sends AgentSetAppearance.
-                                    //
-                                    // This holds for an arriving crossing too,
-                                    // which is not obvious and was tried the
-                                    // other way on 2026-08-21. An avatar that
-                                    // arrived invisible looked exactly like an
-                                    // avatar that had never been told its own
-                                    // appearance, but the viewer had one and was
-                                    // discarding it: the region advertised no
-                                    // RegionProtocols, so every crossing landed
-                                    // in what the viewer read as a region that
-                                    // does not bake, and it unwound its own
-                                    // server-baked appearance on arrival. The
-                                    // seed sent here was dropped as a stale COF
-                                    // version anyway. The handshake is the fix
-                                    // (encode_region_handshake); seeding the
-                                    // arriver was not.
-                                    if (!seeded_appearance.empty()) {
-                                        for (const auto& [recipient_endpoint, recipient] : avatars) {
-                                            static_cast<void>(recipient);
-                                            if (recipient_endpoint == endpoint) continue;
-                                            if (const auto outgoing = circuits.send(
-                                                    recipient_endpoint, seeded_appearance, true, now,
-                                                    true))
-                                                static_cast<void>(send_udp(
-                                                    viewer_server, recipient_endpoint, *outgoing));
-                                        }
-                                        // And to sessions watching from a
-                                        // neighbour (ADR 0038); the arriving
-                                        // session is still a child here and is
-                                        // spared like the wearer above.
-                                        for_each_child_circuit_holding(
-                                static_cast<std::uint32_t>(live_avatar.entity_id), arrival_facet, now,
-                                            [&](const std::string& route, const auto& child) {
-                                                if (child.session_id == session_id) return;
-                                                if (const auto outgoing = circuits.send(
-                                                        route, seeded_appearance, true, now, true))
-                                                    static_cast<void>(send_udp(
-                                                        viewer_server, route, *outgoing));
-                                            });
-                                    }
-                                    std::cout << "{\"level\":\"info\",\"message\":\"server "
-                                                 "appearance seeded on join\",\"slots\":"
-                                              << bake->bake.assets.size() << ",\"cofVersion\":"
-                                              << seeded.serial << "}" << std::endl;
-                                }
+                                auto user_id = homeworldz::viewer::format_uuid(identity->agent_id);
+                                const auto job = outfit_bakes->submit(user_id);
+                                pending_outfit_bakes.push_back(
+                                    {.job = job,
+                                     .purpose = PendingOutfitBake::Purpose::arrival,
+                                     .user_id = std::move(user_id),
+                                     .session_id = session_id});
                             }
                             // The world, but only if the viewer has already been
                             // told it is here. When AgentMovementComplete was
@@ -22447,29 +22157,16 @@ int main(int argc, char* argv[]) {
                     // a default-shaped body, and the physics capsule keeps
                     // default dimensions (the bent-knee stance). This is also
                     // the only way an alpha layer a session client wears has
-                    // any effect: it never composites a bake of its own.
+                    // any effect: it never composites a bake of its own. It stands
+                    // in the default body until the bake is done.
                     const auto session_agent = homeworldz::viewer::parse_uuid(inbound.user_id);
                     if (session_agent && !avatar_appearances.contains(participant_key)) {
-                        if (const auto* bake = ensure_worn_outfit_bake(inbound.user_id)) {
-                            homeworldz::viewer::AgentSetAppearance seeded;
-                            seeded.agent_id = *session_agent;
-                            seeded.serial = seed_serial(inbound.user_id);
-                            seeded.texture_entry = bake->bake.texture_entry;
-                            seeded.visual_params = bake->visual_params;
-                            // The version the region claims — see the bake
-                            // cache for why an unclaimed v1 greys the avatar
-                            // for every watcher.
-                            seeded.appearance_version = server_bake_version;
-                            avatar_appearances.insert_or_assign(participant_key, seeded);
-                            server_seeded_appearances.insert(participant_key);
-                            const auto geometry = homeworldz::viewer::avatar_geometry(seeded);
-                            if (geometry) avatar_geometries[participant_key] = *geometry;
-                            std::cout << "{\"level\":\"info\",\"message\":\"session avatar appearance seeded\""
-                                      << ",\"agent\":" << homeworldz::api::json_string(inbound.user_id)
-                                      << ",\"cofVersion\":" << seeded.serial
-                                      << ",\"height\":" << (geometry ? geometry->height : 0.0)
-                                      << "}" << std::endl;
-                        }
+                        const auto job = outfit_bakes->submit(inbound.user_id);
+                        pending_outfit_bakes.push_back(
+                            {.job = job,
+                             .purpose = PendingOutfitBake::Purpose::arrival,
+                             .user_id = inbound.user_id,
+                             .session_id = inbound.session_id});
                     }
                     const auto known_session_geometry = avatar_geometries.find(participant_key);
                     const auto session_geometry =
@@ -24814,6 +24511,9 @@ int main(int argc, char* argv[]) {
     if (registration) registration->stop();
     for (const auto& pending : pending_event_responses) close_socket(pending.client);
     for (const auto& pending : pending_upload_responses) close_socket(pending.client);
+    for (const auto& pending : pending_outfit_bakes)
+        if (pending.client != invalid_socket) close_socket(pending.client);
+    outfit_bakes.reset();
     // Destroyed before the loop's own storage and grid handles go, since its
     // destructor drains whatever it accepted: an upload taken and dropped on
     // shutdown is one the creator was told nothing about and whose assets may

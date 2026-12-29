@@ -139,6 +139,12 @@ around there. It then checks a move target, a force that holds something up, and
 a push that lifts the second bot. The things it builds delete themselves, so it
 may be run against a live grid as the friends test is.
 
+## Outfit test (two bots)
+
+`run-local.sh outfit` logs in two bots that send no appearance of their own.
+Each must see the other dressed by the region, and one then asks for its own
+bake as a viewer does. The region must go on answering all the while.
+
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 
 `grid/internal/httpapi/viewer_login.go` vs LMV `LoginResponseData.cs`:

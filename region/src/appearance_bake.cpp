@@ -64,7 +64,7 @@ std::optional<OutfitBake> bake_worn_outfit(const std::vector<Uuid>& wearable_ass
     result.unfetchable_masks = std::move(unfetchable_masks);
     result.faces.fill(default_id);
     // Each slot is independent of the others and encoding is most of the time,
-    // all of it on the region's one loop, so the slots are encoded side by side.
+    // so the slots are encoded side by side.
     const auto encode_slot = [&](BakeSlot slot,
                                  image::Image& slot_image) -> std::optional<OutfitBake::BakedAsset> {
         double hidden = 0.0;
