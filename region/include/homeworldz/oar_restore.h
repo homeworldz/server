@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,8 +30,11 @@ struct Options {
     // Who owns everything restored: a user of this grid.
     std::string owner_id;
     // People of the old grid who are known here, archive id to grid id. Used
-    // for creators and for parcel access lists; everybody else is unknown.
+    // for creators and for parcel access lists.
     std::map<std::string, std::string> people;
+    // Creators the grid has given an account under the archive's own id. Any
+    // other is unknown.
+    std::set<std::string> creators;
     // The region's size in metres. Taken from the archive when not given.
     std::optional<std::pair<int, int>> size;
     // Which region of an archive that holds several: its directory or its id.
@@ -59,6 +63,13 @@ struct PlannedAsset {
     std::vector<std::byte> content;
 };
 
+// Somebody the archive says made things in it.
+struct Creator {
+    std::string name;         // from the archive's list of people, if it has one
+    std::string creator_data; // "address;name", for one of another grid
+    std::size_t things{};     // prims and items, inside objects too
+};
+
 struct Report {
     std::size_t objects{};       // linksets
     std::size_t prims{};
@@ -74,6 +85,8 @@ struct Report {
     std::map<std::string, std::size_t> adjusted;
     // Asset ids something refers to that the archive does not hold.
     std::map<std::string, std::size_t> missing_assets;
+    // Everybody named as a creator and not given in Options::people.
+    std::map<std::string, Creator> creators;
 };
 
 struct Plan {
@@ -94,6 +107,9 @@ struct Plan {
 // Throws std::runtime_error, saying why, on an archive that cannot be used.
 // One bad object does not make it so: that is left out and reported.
 Plan read_oar(const std::filesystem::path& archive, const Options& options);
+
+// The creators the archive names, for the grid's restored-creators to read.
+std::string creators_json(const std::filesystem::path& archive, const Report& report);
 
 // Whether a region has this data directory open.
 bool region_running(const std::filesystem::path& data_path);

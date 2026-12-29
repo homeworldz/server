@@ -283,6 +283,19 @@ struct Converter {
         return found == options.people.end() ? std::string(no_id) : found->second;
     }
 
+    // Who made something: as its archive says, if the grid has an account by
+    // that id, and unknown if not.
+    std::string creator(const XmlNode& node) {
+        const auto id = person_of(node, "CreatorID");
+        if (id == no_id) return id;
+        if (const auto known = person(id); known != no_id) return known;
+        auto& creator = report.creators[id];
+        ++creator.things;
+        if (creator.creator_data.empty())
+            creator.creator_data = label(trim(text_of(node, "CreatorData")), 1024);
+        return options.creators.contains(id) ? id : std::string(no_id);
+    }
+
     // The id an asset has here. One the archive does not hold keeps its own: it
     // may be a texture every grid has, and otherwise it is no more missing than
     // it was.
@@ -606,8 +619,7 @@ struct Converter {
                 item.asset_id = held->second;
                 item.asset_type = static_cast<std::int8_t>(type);
                 item.inventory_type = static_cast<std::int8_t>(kind);
-                const auto creator = person_of(node, "CreatorID");
-                item.creator_id = person(creator);
+                item.creator_id = creator(node);
                 item.owner_id = options.owner_id;
                 item.last_owner_id = options.owner_id;
                 item.group_id = no_id;
@@ -654,7 +666,7 @@ struct Converter {
         prim.name = named(text_of(part, "Name"), "Primitive");
         prim.description = label(text_of(part, "Description"), maximum_name);
         prim.owner_id = options.owner_id;
-        prim.creator_id = person(person_of(part, "CreatorID"));
+        prim.creator_id = creator(part);
         prim.creation_date = date_of(text_of(part, "CreationDate"));
         const auto material = integer(text_of(part, "Material"), 3);
         prim.material = static_cast<std::uint8_t>(material >= 0 && material <= 7 ? material : 3);
@@ -753,6 +765,11 @@ void absorb(Report& into, const Report& from, bool standing) {
     for (const auto& [what, count] : from.dropped) into.dropped[what] += count;
     for (const auto& [what, count] : from.adjusted) into.adjusted[what] += count;
     for (const auto& [id, count] : from.missing_assets) into.missing_assets[id] += count;
+    for (const auto& [id, creator] : from.creators) {
+        auto& known = into.creators[id];
+        known.things += creator.things;
+        if (known.creator_data.empty()) known.creator_data = creator.creator_data;
+    }
 }
 
 // ---- The archive's files --------------------------------------------------
@@ -1085,7 +1102,32 @@ void settings_of(const XmlNode& root, Converter& converter, Plan& plan) {
     if (root.find("Telehub")) converter.drop("telehub");
 }
 
+// Halcyon's list of the people an archive names: "uuid name" to a line.
+constexpr std::string_view people_file = "userlist.txt";
+
+void name_people(std::string_view text, std::map<std::string, Creator>& creators) {
+    while (!text.empty()) {
+        const auto end = (std::min)(text.find('\n'), text.size());
+        const auto line = trim(text.substr(0, end));
+        text.remove_prefix((std::min)(end + 1, text.size()));
+        if (line.size() < 38) continue;
+        const auto id = uuid(line.substr(0, 36));
+        if (!id) continue;
+        if (const auto found = creators.find(*id); found != creators.end())
+            found->second.name = label(trim(line.substr(36)), maximum_name);
+    }
+}
+
 } // namespace
+
+std::string creators_json(const std::filesystem::path& archive, const Report& report) {
+    std::string list;
+    for (const auto& [id, creator] : report.creators)
+        list += (list.empty() ? "\n{\"id\":" : ",\n{\"id\":") + json_string(id) + ",\"name\":" +
+            json_string(creator.name) + ",\"creatorData\":" + json_string(creator.creator_data) +
+            ",\"things\":" + std::to_string(creator.things) + '}';
+    return "{\"archive\":" + json_string(archive.filename().string()) + ",\"creators\":[" + list + "]}\n";
+}
 
 Plan read_oar(const std::filesystem::path& archive, const Options& options) {
     if (const auto owner = uuid(options.owner_id); !owner || *owner == no_id || *owner != options.owner_id)
@@ -1115,6 +1157,7 @@ Plan read_oar(const std::filesystem::path& archive, const Options& options) {
     // on everything that decides how, so an id never stands for two contents.
     std::string recipe = std::string(conversion_version) + '|' + options.owner_id;
     for (const auto& [theirs, ours] : options.people) recipe += '|' + theirs + '=' + ours;
+    for (const auto& known : options.creators) recipe += '|' + known;
     std::vector<std::string> names;
     for (const auto& asset : files.assets) names.push_back(asset.original_id + asset.sha256);
     std::sort(names.begin(), names.end());
@@ -1225,10 +1268,12 @@ Plan read_oar(const std::filesystem::path& archive, const Options& options) {
         } else if (name.starts_with("settings/") && name.ends_with(".xml")) {
             if (!options.merge && options.settings)
                 settings_of(parse_xml(as_text(entry.data)), converter, plan);
-        } else if (name != "archive.xml") {
+        } else if (name != "archive.xml" && name != people_file) {
             report.skipped.push_back("file " + label(entry.name, 200) + ": not a part this tool reads");
         }
     }
+    for (const auto& entry : files.held)
+        if (entry.name == people_file) name_people(as_text(entry.data), report.creators);
     if (!plan.parcels.empty())
         settle_parcels(plan.parcels, plan.size_x / 4, plan.size_y / 4, options.owner_id, report);
     report.parcels = plan.parcels.size();

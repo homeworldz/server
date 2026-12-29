@@ -350,6 +350,7 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Refuse to start a grid service against a database older than it requires.
 - [ ] Back up and restore grid, region, asset, terrain, and configuration state.
 - [x] Restore OpenSim and Halcyon region archives (OAR) into a region.
+- [x] Name the creators of restored content who have no account on the grid.
 - [ ] Save region archives (OAR), and load and save inventory archives (IAR).
 - [ ] Write the latest OAR and IAR versions and read older ones where practical.
 - [ ] Test full-grid, single-region, and single-user recovery.

@@ -4,8 +4,9 @@
 a Homeworldz region: its objects and what is inside them, the assets they use,
 the ground, the parcels, and the region settings that have a place here.
 
-It works on a **stopped** region's data directory. It does not talk to the grid,
-and it does not write archives. Inventory archives (`.iar`) are a separate
+It works on a **stopped** region's data directory. It does not talk to the grid;
+the grid's own `restored-creators` names the people whose work is in the archive.
+It does not write archives. Inventory archives (`.iar`) are a separate
 matter, planned in
 [ADR 0042](adr/0042-inventory-archives.md).
 
@@ -19,11 +20,14 @@ matter, planned in
    homeworldz-oar --data var/region --owner <user-uuid> --dry-run old-region.oar
    ```
 
-3. Stop the region, and run the same command without `--dry-run`. If the region
+3. Name the creators, as [below](#name-the-creators), or they are recorded as
+   unknown.
+4. Stop the region, and run the same command without `--dry-run`, with
+   `--creators admitted.txt`. If the region
    already holds objects, say what to do with them: `--replace` puts the archive
    in their place, and `--merge` adds its objects and leaves the ground, parcels
    and settings alone.
-4. Start the region.
+5. Start the region.
 
 `--help` lists the other options. The ones most often needed:
 
@@ -38,6 +42,41 @@ matter, planned in
 The archive's ground and parcels must be the region's own size, which the grid
 provisions. A region's data must not be given to the tool at one size and
 started at another: the region would discard the parcels and the ground.
+
+## Name the creators
+
+Most people whose work is in an old archive have no account here. Each is given
+one that stands for them, under the id they had, so that their work names them
+wherever it is taken. Nobody can log in to it.
+
+```
+homeworldz-oar --owner <user-uuid> --list-creators creators.json old-region.oar
+restored-creators -config /etc/homeworldz/grid admit creators.json admitted.txt
+```
+
+The first reads the archive and writes who made things in it. The second runs on
+the grid host, and writes the list that `--creators` takes. Running either again
+is harmless.
+
+| What is known of a creator | Shown as |
+| --- | --- |
+| Their id has an account here | that account |
+| Their id is on a list of a closed grid's residents | `First Last (InWorldz)`, by the list's name |
+| The archive names their home grid | `First Last (HG)`; that grid is asked for the name |
+| The archive has only a name | `First Last (Restored)`, or `admit -from <label>` |
+| No name | `User00001 Unknown (Restored)` |
+| A name that belongs to somebody else we know | as unknown, and reported |
+
+The last is for an archive that gives a made-up id a trusted name. Letters that
+pass for each other count as the same. It may also be the same person on another
+grid, so if one is genuine, `restored-creators approve <uuid>` shows the name.
+`approve <uuid> <name>` sets one that is learnt later.
+
+`restored-creators residents <grid> <list.txt>` records a closed grid's people,
+one `uuid name` to a line.
+
+Home grids are asked with OpenSim's `get_user_info`. Only public addresses are
+contacted, since the addresses come from the archive.
 
 ## Undo it
 
@@ -62,10 +101,10 @@ Delete the copies once the restore has proved good, but keep
 
 - **Owner.** Everything becomes the property of the `--owner`. Groups are
   cleared, since the old grid's groups are not here.
-- **Creator.** Somebody the archive names is unknown here, and is recorded as
-  unknown, unless `--person` says who they are. An archive is a file anyone can
-  edit, so its word that a user of this grid made something is not taken: give
-  `--person` only for people you know. The ids it gave are in
+- **Creator.** The id the archive gives, if it is in the list given with
+  `--creators`, and otherwise unknown. An archive is a file anyone can edit, so a
+  creator it names is a claim. `--person` puts an account here in place of an old
+  id: give it only for people you know. The ids the archive gave are always in
   `provenance.json`, by object, item and parcel.
 - **Permissions** are kept as they stand in the archive. Old content that says
   "every permission there is" does not gain Export by it.

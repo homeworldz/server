@@ -25,9 +25,9 @@ var (
 	// in from a viewer. The account_bans table is the website's, but the users
 	// table is shared and a ban is a fact about the account rather than about
 	// one way of reaching it.
-	ErrBanned = errors.New("account is banned")
-	ErrSessionNotFound    = errors.New("session not found")
-	ErrUserNotFound       = errors.New("user not found")
+	ErrBanned          = errors.New("account is banned")
+	ErrSessionNotFound = errors.New("session not found")
+	ErrUserNotFound    = errors.New("user not found")
 )
 
 type User struct {
@@ -154,7 +154,7 @@ func (s *PostgresStore) FindUser(ctx context.Context, id string) (User, error) {
 // the concrete Postgres store rather than widening every test double.
 func (s *PostgresStore) CountUsers(ctx context.Context) (int, error) {
 	var count int
-	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users").Scan(&count); err != nil {
+	if err := s.db.QueryRowContext(ctx, "SELECT COUNT(*) FROM users WHERE kind <> 'restored'").Scan(&count); err != nil {
 		return 0, fmt.Errorf("count users: %w", err)
 	}
 	return count, nil
@@ -234,7 +234,8 @@ func (s *PostgresStore) SetPassword(ctx context.Context, username, password stri
 
 func (s *PostgresStore) CreateSession(ctx context.Context, username, password string, duration time.Duration) (Session, error) {
 	var userID, passwordHash string
-	err := s.db.QueryRowContext(ctx, "SELECT id, password_hash FROM users WHERE username = $1", username).
+	err := s.db.QueryRowContext(ctx,
+		"SELECT id, password_hash FROM users WHERE username = $1 AND password_hash IS NOT NULL", username).
 		Scan(&userID, &passwordHash)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Session{}, ErrInvalidCredentials
@@ -252,7 +253,7 @@ func (s *PostgresStore) CreateViewerSession(ctx context.Context, username, passw
 	var userID, expected string
 	var banned bool
 	err := s.db.QueryRowContext(ctx, `
-		SELECT u.id, u.viewer_password_hash,
+		SELECT u.id, COALESCE(u.viewer_password_hash, ''),
 		       EXISTS (SELECT 1 FROM account_bans b
 		               WHERE b.user_id = u.id
 		                 AND (b.expires_at IS NULL OR b.expires_at > now()))

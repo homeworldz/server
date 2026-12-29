@@ -54,6 +54,10 @@ user's inventory through the grid's API.
 ### Creators and owners
 
 - The **owner** is the user it is loaded for.
+- *Settled for region archives on 2026-12-29, and to be the same here:* a creator
+  keeps the archive's id, with an account that stands for them
+  ([ARCHIVES.md](../ARCHIVES.md#name-the-creators)). What follows was the
+  proposal before that.
 - A **creator** in the archive is a claim by whoever wrote the file.
   `inventory_items.creator_user_id` refers to a user of this grid, so a foreign
   id cannot be stored there, and a local one must not be taken on the archive's

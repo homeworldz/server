@@ -541,6 +541,36 @@ void unknown_people_stay_unknown(Fixture& fixture) {
     }
 }
 
+void admitted_creators_keep_their_ids(Fixture& fixture) {
+    auto entries = whole_region();
+    entries.push_back({"userlist.txt", foreign_owner + " Some Owner\r\n" + foreign_creator + " Curt Halberd\r\n"});
+    const auto archive = fixture.archive(entries);
+    const auto unnamed = oar::read_oar(archive, for_owner());
+    CHECK(unnamed.report.creators.size() == 1); // the owner made nothing
+    const auto& creator = unnamed.report.creators.at(foreign_creator);
+    CHECK(creator.name == "Curt Halberd");
+    CHECK(creator.things > 8); // the five prims, their items, and what is inside those
+    CHECK(oar::creators_json(archive, unnamed.report).find("\"name\":\"Curt Halberd\"") != std::string::npos);
+    CHECK(std::none_of(unnamed.report.skipped.begin(), unnamed.report.skipped.end(), [](const auto& line) {
+        return line.find("userlist") != std::string::npos;
+    }));
+
+    auto options = for_owner();
+    options.creators = {foreign_creator};
+    const auto plan = oar::read_oar(archive, options);
+    for (const auto& entity : plan.entities) {
+        CHECK(entity.creator_id == foreign_creator && entity.owner_id == owner);
+        for (const auto& item : entity.task_inventory) CHECK(item.creator_id == foreign_creator);
+    }
+    // They are not let onto the land by it.
+    for (const auto& parcel : plan.parcels) CHECK(parcel.access.empty());
+    // What names them inside an asset makes it another asset.
+    CHECK(std::any_of(plan.assets.begin(), plan.assets.end(), [&](const auto& asset) {
+        return asset.entry.empty() && std::none_of(unnamed.assets.begin(), unnamed.assets.end(),
+            [&](const auto& other) { return other.id == asset.id; });
+    }));
+}
+
 void guards_what_is_there(Fixture& fixture) {
     const auto archive = fixture.archive(whole_region());
     const auto data = fixture.region();
@@ -823,6 +853,7 @@ int main() {
     try {
         restores_everything(fixture);
         unknown_people_stay_unknown(fixture);
+        admitted_creators_keep_their_ids(fixture);
         guards_what_is_there(fixture);
         failure_changes_nothing(fixture);
         sizes(fixture);

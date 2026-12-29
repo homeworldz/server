@@ -534,7 +534,9 @@ func (s *PostgresStore) SetClassification(ctx context.Context, id, kind, tags st
 		return ManagedAccount{}, err
 	}
 	result, err := s.db.ExecContext(ctx,
-		"UPDATE users SET kind = $2, tags = $3 WHERE id = $1", id, kind, normalized)
+		// What stands for a creator an archive named keeps its kind, which is
+		// what keeps anybody from logging in to it.
+		"UPDATE users SET kind = $2, tags = $3 WHERE id = $1 AND kind <> 'restored'", id, kind, normalized)
 	if err != nil {
 		return ManagedAccount{}, fmt.Errorf("set classification: %w", err)
 	}

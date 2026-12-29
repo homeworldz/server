@@ -4,8 +4,10 @@
 #include "homeworldz/oar_restore.h"
 #include "homeworldz/viewer_protocol.h"
 
+#include <algorithm>
 #include <charconv>
 #include <exception>
+#include <fstream>
 #include <iostream>
 #include <optional>
 #include <stdexcept>
@@ -19,6 +21,7 @@ constexpr std::string_view usage =
     "\n"
     "  homeworldz-oar --data <directory> --owner <user-uuid> [options] <archive.oar>\n"
     "  homeworldz-oar --data <directory> --undo\n"
+    "  homeworldz-oar --owner <user-uuid> --list-creators <file> <archive.oar>\n"
     "\n"
     "  --data <directory>    the region's data directory (region.data_path)\n"
     "  --owner <uuid>        the user of this grid who will own everything restored\n"
@@ -29,6 +32,10 @@ constexpr std::string_view usage =
     "  --region <name>       which region of an archive that holds several\n"
     "  --person <old>=<new>  somebody of the old grid who has an account here;\n"
     "                        may be repeated\n"
+    "  --list-creators <file> write who made things in it, for restored-creators to\n"
+    "                        read; restore nothing\n"
+    "  --creators <file>     the creators the grid has admitted, as restored-creators\n"
+    "                        wrote them; without it they are recorded as unknown\n"
     "  --no-terrain          leave the ground as it is\n"
     "  --no-parcels          leave the parcels as they are\n"
     "  --no-settings         leave the region settings as they are\n"
@@ -39,6 +46,15 @@ std::string user_id(std::string_view text) {
     const auto id = homeworldz::viewer::parse_uuid(text);
     if (!id) throw std::invalid_argument('"' + std::string(text) + "\" is not a UUID");
     return homeworldz::viewer::format_uuid(*id);
+}
+
+std::set<std::string> admitted(const std::filesystem::path& path) {
+    std::ifstream input(path);
+    if (!input) throw std::runtime_error("cannot read " + path.string());
+    std::set<std::string> ids;
+    for (std::string line; std::getline(input, line);)
+        if (!line.empty() && line != "\r") ids.insert(user_id(std::string_view(line).substr(0, 36)));
+    return ids;
 }
 
 int edge(std::string_view text) {
@@ -68,6 +84,12 @@ void print(const homeworldz::oar::Plan& plan, const homeworldz::oar::Options& op
     };
     counted("Not kept, for want of a place to keep it (how many had it):", report.dropped);
     counted("Changed to fit:", report.adjusted);
+    const auto unknown = std::count_if(report.creators.begin(), report.creators.end(), [&](const auto& entry) {
+        return !options.creators.contains(entry.first);
+    });
+    if (unknown != 0)
+        std::cout << "\nCreators who will be recorded as unknown: " << unknown
+                  << "\n(--list-creators is the first step to naming them)\n";
     constexpr std::size_t shown = 20;
     if (!report.skipped.empty()) {
         std::cout << "\nLeft out: " << report.skipped.size() << '\n';
@@ -92,7 +114,7 @@ int main(int argc, char** argv) {
     namespace oar = homeworldz::oar;
     try {
         oar::Options options;
-        std::optional<std::filesystem::path> data, archive;
+        std::optional<std::filesystem::path> data, archive, creators_to;
         bool dry_run = false, all = false, undo = false;
         for (int index = 1; index < argc; ++index) {
             const std::string_view argument = argv[index];
@@ -127,11 +149,27 @@ int main(int argc, char** argv) {
                 if (equals == std::string_view::npos)
                     throw std::invalid_argument("--person takes <old-uuid>=<new-uuid>");
                 options.people[user_id(text.substr(0, equals))] = user_id(text.substr(equals + 1));
+            } else if (argument == "--creators") {
+                options.creators = admitted(value());
+            } else if (argument == "--list-creators") {
+                creators_to = std::filesystem::path(value());
             } else if (argument.starts_with("-") || archive) {
                 throw std::invalid_argument("what is \"" + std::string(argument) + "\"? See --help");
             } else {
                 archive = std::filesystem::path(argument);
             }
+        }
+        if (creators_to) {
+            if (!archive || options.owner_id.empty())
+                throw std::invalid_argument("an archive and --owner are needed; see --help");
+            const auto plan = oar::read_oar(*archive, options);
+            std::ofstream output(*creators_to, std::ios::binary | std::ios::trunc);
+            output << oar::creators_json(*archive, plan.report);
+            output.close();
+            if (!output) throw std::runtime_error("cannot write " + creators_to->string());
+            std::cout << plan.report.creators.size() << " creators listed in " << creators_to->string()
+                      << std::endl;
+            return 0;
         }
         if (!data) throw std::invalid_argument("--data is needed; see --help");
         if (undo) {
