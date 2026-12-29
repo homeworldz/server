@@ -40,6 +40,7 @@ homeworldz-region/
   INSTALL-GRID.md         # reference for operators hosting both services
   VERSION
   homeworldz-region[.exe]
+  homeworldz-oar[.exe]    # restores a region archive; see docs/ARCHIVES.md
   *.dll                 # Windows runtime libraries, when required
   config/
     examples/
@@ -51,6 +52,7 @@ homeworldz-region/
       terrain/plateau-square.raw
       ...
   docs/
+    ARCHIVES.md
     FEATURES.md
     ROADMAP.md
   deploy/

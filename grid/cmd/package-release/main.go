@@ -156,11 +156,14 @@ func run(ctx context.Context, opts options) error {
 	regionEntries := []archiveEntry{
 		{versionFile, "VERSION"},
 		{regionExecutable, "homeworldz-region" + binarySuffix},
+		// Built beside it by the same build.
+		{filepath.Join(filepath.Dir(regionExecutable), "homeworldz-oar"+binarySuffix), "homeworldz-oar" + binarySuffix},
 		{filepath.Join(root, "config", "examples", "region.ini"), "config/examples/region.ini"},
 		{filepath.Join(root, "config", "examples", "region-personal.ini"), "config/examples/region-personal.ini"},
 		{filepath.Join(root, "config", "examples", "region-cloud.ini"), "config/examples/region-cloud.ini"},
 		{filepath.Join(root, "docs", "INSTALL-REGION.md"), "INSTALL-REGION.md"},
 		{filepath.Join(root, "docs", "INSTALL-GRID.md"), "INSTALL-GRID.md"},
+		{filepath.Join(root, "docs", "ARCHIVES.md"), "docs/ARCHIVES.md"},
 		{filepath.Join(root, "docs", "FEATURES.md"), "docs/FEATURES.md"},
 		{filepath.Join(root, "docs", "ROADMAP.md"), "docs/ROADMAP.md"},
 		{filepath.Join(root, "deploy", "linux", "homeworldz-region@.service"), "deploy/linux/homeworldz-region@.service"},

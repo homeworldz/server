@@ -13,8 +13,8 @@ client.
 <p>
 <label class="roadmap-overall-progress">
  <span>Legacy (Firestorm-compatible) services:</span>
-  <progress data-color="primary" max="100" value="50">50%</progress>
- <strong>50%</strong>
+  <progress data-color="primary" max="100" value="51">51%</progress>
+ <strong>51%</strong>
 </label>
 </p>
 
@@ -34,7 +34,7 @@ client.
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
 | 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="14" aria-label="Phase 5 progress: 14%">14%</progress> | 14% |
 | 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="61" aria-label="Phase 6 progress: 61%">61%</progress> | 61% |
-| 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="25" aria-label="Phase 7 progress: 25%">25%</progress> | 25% |
+| 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="27" aria-label="Phase 7 progress: 27%">27%</progress> | 27% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
 | 9. Modernized Communications Transport | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="70" aria-label="Phase 9 progress: 70%">70%</progress> | 70% |
 | 10. Modern Client Support | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="12" aria-label="Phase 10 progress: 12%">12%</progress> | 12% |
@@ -349,7 +349,8 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Report one version everywhere.
 - [x] Refuse to start a grid service against a database older than it requires.
 - [ ] Back up and restore grid, region, asset, terrain, and configuration state.
-- [ ] Export and import OpenSim-compatible region (OAR) and inventory (IAR) archives.
+- [x] Restore OpenSim and Halcyon region archives (OAR) into a region.
+- [ ] Save region archives (OAR), and load and save inventory archives (IAR).
 - [ ] Write the latest OAR and IAR versions and read older ones where practical.
 - [ ] Test full-grid, single-region, and single-user recovery.
 - [ ] Support rolling grid and region upgrades within a documented compatibility window.
