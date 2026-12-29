@@ -436,6 +436,9 @@ struct PendingEventResponse {
     // whole queue hostage for the poll's full deadline after every login
     // onto a non-zero facet (found live, 2026-08-20).
     std::string visit_id;
+    // The session has since polled the same facet's queue again. A viewer
+    // given a new seed drops the poll it had, and what is sent there is lost.
+    bool superseded{};
 };
 
 // A mesh upload whose publish is running on the worker thread. The socket stays
@@ -9518,20 +9521,23 @@ int main(int argc, char* argv[]) {
         // CrossedRegion telling it to move on never left the server, and the
         // ceremony re-signaled forever (found live the same evening).
         //
-        // Within that, the newest poll: a viewer can briefly hold more than one
-        // on a queue, and an older one may be a poller it has since abandoned.
+        // Within that, only the newest poll: a viewer can briefly hold more than
+        // one on a queue, and an older one may be a poller it has since
+        // abandoned. Once the newest is answered the rest waits for the next.
+        // Sent to the older one, a TeleportFinish queued right behind an
+        // EnableSimulator was never seen (2026-12-28).
         const auto primary = session_primary_facet(session_id);
         auto pending = primary ?
             std::find_if(pending_event_responses.rbegin(), pending_event_responses.rend(),
                 [&](const PendingEventResponse& candidate) {
-                    return candidate.session_id == session_id &&
+                    return candidate.session_id == session_id && !candidate.superseded &&
                            event_poll_facet(candidate.session_id, candidate.visit_id) == *primary;
                 }) :
             pending_event_responses.rend();
         if (pending == pending_event_responses.rend())
             pending = std::find_if(pending_event_responses.rbegin(), pending_event_responses.rend(),
                 [&](const PendingEventResponse& candidate) {
-                    return candidate.session_id == session_id;
+                    return candidate.session_id == session_id && !candidate.superseded;
                 });
         if (pending == pending_event_responses.rend()) return;
         const auto events = take_viewer_events(session_id);
@@ -13705,6 +13711,12 @@ int main(int argc, char* argv[]) {
                                 // 2026-11-12). The flush sends to the newest,
                                 // which is never the abandoned one, and the
                                 // rest expire at their deadline.
+                                const auto polled_facet =
+                                    event_poll_facet(session_id, capability_visit_id);
+                                for (auto& older : pending_event_responses)
+                                    if (older.session_id == session_id &&
+                                        event_poll_facet(session_id, older.visit_id) == polled_facet)
+                                        older.superseded = true;
                                 pending_event_responses.push_back(PendingEventResponse{
                                     client, std::string(request), session_id,
                                     std::chrono::steady_clock::now() + std::chrono::seconds(20),
@@ -18215,6 +18227,44 @@ int main(int argc, char* argv[]) {
                                               << "}" << std::endl;
                                 }
                             }
+                            // An avatar that walked over a border arrives on
+                            // the ground, and the two regions' terrain need
+                            // not agree to the centimetre at the seam — Jolt
+                            // quantizes the heightfield per block, so the
+                            // edge either side of a border is the coarsest
+                            // part of both. Carried across unchanged, the
+                            // source's height leaves the arrival hanging
+                            // above the destination's ground or buried in
+                            // it; hanging means a fall and then a landing
+                            // animation for a walk (operator, in-world
+                            // 2026-08-27), which is what this is really for.
+                            //
+                            // Only for an arrival, only when not flying, and
+                            // only across a seam-sized gap: someone who
+                            // crossed while genuinely falling from height is
+                            // owed the fall and the landing at the end of it.
+                            const auto reground_arrival = [&](homeworldz::scene::Vector3& spawn,
+                                                              double height) {
+                                if (!arrival->flying) {
+                                    const auto ground = collision_ground_height(spawn);
+                                    const auto support = ground +
+                                        std::clamp(static_cast<double>(height),
+                                                   1.0, 3.0) * 0.5;
+                                    const auto gap = spawn.z - support;
+                                    if (std::abs(gap) <= 2.0) {
+                                        std::cout << "{\"level\":\"info\",\"message\":"
+                                                     "\"arrival regrounded\",\"arrivedAt\":" << spawn.z
+                                                  << ",\"destinationSupport\":" << support
+                                                  << ",\"gap\":" << gap << "}" << std::endl;
+                                        spawn.z = support;
+                                    } else {
+                                        std::cout << "{\"level\":\"info\",\"message\":"
+                                                     "\"arrival left airborne\",\"arrivedAt\":" << spawn.z
+                                                  << ",\"destinationSupport\":" << support
+                                                  << ",\"gap\":" << gap << "}" << std::endl;
+                                    }
+                                }
+                            };
                             if (!avatars.contains(endpoint)) {
                                 const auto name = agent_id;
                                 homeworldz::scene::EntityId entity{};
@@ -18284,41 +18334,7 @@ int main(int argc, char* argv[]) {
                                 const auto known_geometry = avatar_geometries.find(endpoint);
                                 const auto geometry = known_geometry == avatar_geometries.end() ?
                                     homeworldz::viewer::AvatarGeometry{} : known_geometry->second;
-                                // An avatar that walked over a border arrives on
-                                // the ground, and the two regions' terrain need
-                                // not agree to the centimetre at the seam — Jolt
-                                // quantizes the heightfield per block, so the
-                                // edge either side of a border is the coarsest
-                                // part of both. Carried across unchanged, the
-                                // source's height leaves the arrival hanging
-                                // above the destination's ground or buried in
-                                // it; hanging means a fall and then a landing
-                                // animation for a walk (operator, in-world
-                                // 2026-08-27), which is what this is really for.
-                                //
-                                // Only for an arrival, only when not flying, and
-                                // only across a seam-sized gap: someone who
-                                // crossed while genuinely falling from height is
-                                // owed the fall and the landing at the end of it.
-                                if (arrival && !arrival->flying) {
-                                    const auto ground = collision_ground_height(spawn);
-                                    const auto support = ground +
-                                        std::clamp(static_cast<double>(geometry.height),
-                                                   1.0, 3.0) * 0.5;
-                                    const auto gap = spawn.z - support;
-                                    if (std::abs(gap) <= 2.0) {
-                                        std::cout << "{\"level\":\"info\",\"message\":"
-                                                     "\"arrival regrounded\",\"arrivedAt\":" << spawn.z
-                                                  << ",\"destinationSupport\":" << support
-                                                  << ",\"gap\":" << gap << "}" << std::endl;
-                                        spawn.z = support;
-                                    } else {
-                                        std::cout << "{\"level\":\"info\",\"message\":"
-                                                     "\"arrival left airborne\",\"arrivedAt\":" << spawn.z
-                                                  << ",\"destinationSupport\":" << support
-                                                  << ",\"gap\":" << gap << "}" << std::endl;
-                                    }
-                                }
+                                if (arrival) reground_arrival(spawn, geometry.height);
                                 homeworldz::viewer::AvatarController controller{
                                     spawn, collision_ground_height(spawn),
                                     geometry.height, geometry.hip_offset,
@@ -18489,8 +18505,41 @@ int main(int argc, char* argv[]) {
                                 // noticed gone: the scripts in it stopped here
                                 // when it left, and went on there.
                                 if (arrival) {
+                                    static_cast<void>(stand_avatar(endpoint, now));
                                     auto& returned = avatars.at(endpoint);
                                     returned.handing_off = false;
+                                    returned.outbound_transit_id.clear();
+                                    returned.next_crossing_attempt =
+                                        now + std::chrono::milliseconds(250);
+                                    returned.next_region_crossing = now + std::chrono::seconds(1);
+                                    // It is put where the transit says, not
+                                    // left where it stood when it went.
+                                    homeworldz::scene::Vector3 spawn{
+                                        arrival->position[0] + facet_origin_x(arrival_facet),
+                                        arrival->position[1] + facet_origin_y(arrival_facet),
+                                        arrival->position[2]};
+                                    auto& controller = returned.controller;
+                                    reground_arrival(spawn, controller.state().height);
+                                    const auto yaw = std::atan2(arrival->look_at[1], arrival->look_at[0]);
+                                    controller.set_ground_height(collision_ground_height(spawn));
+                                    controller.teleport(spawn, arrival->flying);
+                                    controller.restore_motion({},
+                                        {0.0F, 0.0F, static_cast<float>(std::sin(yaw * 0.5))},
+                                        arrival->flying);
+                                    if (physics_world && returned.physics_character != 0)
+                                        if (auto state = physics_world->character_state(
+                                                returned.physics_character)) {
+                                            state->position = controller.state().position;
+                                            state->linear_velocity = {};
+                                            state->grounded = controller.state().grounded;
+                                            physics_world->set_character_state(
+                                                returned.physics_character, *state);
+                                            physics_world->set_character_flying(
+                                                returned.physics_character, arrival->flying);
+                                            if (state->grounded) controller.ignore_next_landing();
+                                        }
+                                    const auto look = controller.look_direction();
+                                    response.look_at = {look[0], look[1], 0.0F};
                                     if (const auto held = held_worn_scripts.find(returned.user_id);
                                         held != held_worn_scripts.end()) {
                                         // Their names are the other region's to

@@ -215,10 +215,14 @@ async Task Walk(string region) {
     if (!there) throw new Exception($"did not walk to {region}, stopped at {c.Self.SimPosition} in {c.Network.CurrentSim.Name}");
 }
 
-async Task Go(string region) {
-    for (int i = 0; i < 3 && c.Network.CurrentSim.Name != region; i++)
-        await c.Self.TeleportAsync(region, new Vector3(region == "Welcome" ? 236 : 40, 128, 30));
+async Task Go(string region, float x = 0) {
+    if (x == 0) x = region == "Welcome" ? 236 : 40;
+    await c.Self.TeleportAsync(region, new Vector3(x, 128, 30));
     if (c.Network.CurrentSim.Name != region) throw new Exception("could not reach " + region);
+    if (!await Until(() => Math.Abs(c.Self.SimPosition.X - x) < 2)) {
+        Console.WriteLine($"FAIL asked for {x} in {region}, put at {c.Self.SimPosition}");
+        bad++;
+    }
     await Task.Delay(3000);
 }
 
@@ -229,6 +233,12 @@ try {
     await Task.Delay(1500);
     string key = "key " + door.ID;
     await Step("sent within the region", () => Touch(near), "sent 0", key, $"pong from Welcome {me}", "rang 0", $"ring from Welcome {me}");
+    // An event poll nobody reads, as a viewer leaves behind when it is given a
+    // new seed. A region answers a poll within 20 seconds, so the bot's own
+    // comes round again and is the newer. The teleport must reach that one.
+    _ = new HttpClient().PostAsync(c.Network.CurrentSim.Caps.CapabilityURI("EventQueueGet"),
+        new StringContent("<llsd><map><key>done</key><boolean>0</boolean></map></llsd>", Encoding.UTF8, "application/llsd+xml"));
+    await Task.Delay(19000);
     await Go("Sandbox");
     far = await Rez(3, sender);
     await Task.Delay(1500);
@@ -250,10 +260,8 @@ try {
     await Step("a worn object registers", () => Wear(bag), ["bag 0 0", .. In("Welcome")]);
     // It is not told to register again after this.
     await Step("its names go with its wearer by teleport", () => Go("Sandbox"), In("Sandbox"));
-    // Soon enough that Welcome has not yet noticed it gone.
-    await Step("and straight back", () => Go("Welcome"), In("Welcome"));
-    // Long enough that Sandbox has.
-    await Task.Delay(10000);
+    // Soon enough that Welcome has not yet noticed it gone, and to another spot.
+    await Step("and straight back", () => Go("Welcome", 226), In("Welcome"));
     await Step("its names go with its wearer on foot", () => Walk("Sandbox"), In("Sandbox"));
     if (heard.Any(line => line.StartsWith("bag"))) { Console.WriteLine("FAIL it registered again"); bad++; }
 
