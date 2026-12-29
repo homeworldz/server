@@ -16,11 +16,16 @@ if (args.Length < 2 || string.IsNullOrEmpty(pass)) {
     return 2;
 }
 int bad = 0;
+// Ends every name, so that boxes left by an earlier run do not have them.
+string run = Guid.NewGuid().ToString("N")[..8];
 InventoryItem wearing = null;
 var heard = new ConcurrentQueue<string>();
 var bot = new GridClient();
 var c = bot;
 c.Settings.Agent.MultipleSims = false;
+// Otherwise the library takes off and puts back what is worn after every
+// arrival, which Firestorm does not, and what the region carried is lost.
+c.Settings.Agent.SendAppearance = false;
 c.Self.ChatFromSimulator += (_, e) => {
     if (e.Type == ChatType.OwnerSay) heard.Enqueue(e.Message);
 };
@@ -31,11 +36,11 @@ const string holder = """
         timer() { llDie(); }
         state_entry() {
             llSetTimerEvent(180.0);
-            llOwnerSay("register " + (string)hwRegisterName("Door", HW_SCOPE_GRID));
-            llOwnerSay("near " + (string)hwRegisterName("Bell", HW_SCOPE_NEARBY));
+            llOwnerSay("register " + (string)hwRegisterName("Door RUN", HW_SCOPE_GRID));
+            llOwnerSay("near " + (string)hwRegisterName("Bell RUN", HW_SCOPE_NEARBY));
         }
         changed(integer what) {
-            if (what & CHANGED_REGION) llOwnerSay("again " + (string)hwRegisterName("Door", HW_SCOPE_GRID));
+            if (what & CHANGED_REGION) llOwnerSay("again " + (string)hwRegisterName("Door RUN", HW_SCOPE_GRID));
         }
         object_message(key region, key object, key script, key owner, string message) {
             hwMessageRemoteObject(region, object, script, message + " from " + llGetRegionName() + " " + (string)owner);
@@ -47,10 +52,10 @@ const string sender = """
         state_entry() { llSetTimerEvent(180.0); }
         timer() { llDie(); }
         touch_start(integer n) {
-            integer result = hwMessageName(llGetOwner(), "Door", HW_SCOPE_GRID, "pong");
+            integer result = hwMessageName(llGetOwner(), "Door RUN", HW_SCOPE_GRID, "pong");
             llOwnerSay("sent " + (string)result);
-            llOwnerSay("key " + (string)hwGetRegistrationKey(llGetOwner(), "Door", HW_SCOPE_GRID));
-            result = hwMessageName(llGetOwner(), "Bell", HW_SCOPE_NEARBY, "ring");
+            llOwnerSay("key " + (string)hwGetRegistrationKey(llGetOwner(), "Door RUN", HW_SCOPE_GRID));
+            result = hwMessageName(llGetOwner(), "Bell RUN", HW_SCOPE_NEARBY, "ring");
             llOwnerSay("rang " + (string)result);
         }
         object_message(key region, key object, key script, key owner, string message) {
@@ -62,7 +67,7 @@ const string sender = """
 // Worn, and says who called it and where that found it.
 const string worn = """
     register() {
-        llOwnerSay("bag " + (string)hwRegisterName("Bag", HW_SCOPE_GRID) + " " + (string)hwRegisterName("Bag", HW_SCOPE_NEARBY));
+        llOwnerSay("bag " + (string)hwRegisterName("Bag RUN", HW_SCOPE_GRID) + " " + (string)hwRegisterName("Bag RUN", HW_SCOPE_NEARBY));
     }
     default {
         state_entry() { register(); }
@@ -72,14 +77,23 @@ const string worn = """
         }
     }
     """;
+const string heir = """
+    default {
+        state_entry() {
+            llSetTimerEvent(60.0);
+            llOwnerSay("heir " + (string)hwRegisterName("Bag RUN", HW_SCOPE_GRID));
+        }
+        timer() { llDie(); }
+    }
+    """;
 const string caller = """
     integer count;
     default {
         state_entry() { llSetTimerEvent(3.0); }
         timer() {
             if (++count > 60) llDie();
-            hwMessageName(llGetOwner(), "Bag", HW_SCOPE_GRID, "grid call from " + llGetRegionName());
-            hwMessageName(llGetOwner(), "Bag", HW_SCOPE_NEARBY, "near call from " + llGetRegionName());
+            hwMessageName(llGetOwner(), "Bag RUN", HW_SCOPE_GRID, "grid call from " + llGetRegionName());
+            hwMessageName(llGetOwner(), "Bag RUN", HW_SCOPE_NEARBY, "near call from " + llGetRegionName());
         }
     }
     """;
@@ -87,7 +101,7 @@ const string ear = """
     default {
         state_entry() {
             llSetTimerEvent(180.0);
-            llOwnerSay("ear " + (string)hwRegisterName("Ear", HW_SCOPE_GRID));
+            llOwnerSay("ear " + (string)hwRegisterName("Ear RUN", HW_SCOPE_GRID));
         }
         timer() { llDie(); }
         object_message(key region, key object, key script, key owner, string message) {
@@ -101,7 +115,7 @@ const string knocker = """
         state_entry() { llSetTimerEvent(2.0); }
         timer() {
             if (++count > 60) llDie();
-            hwMessageName("OWNER", "Ear", HW_SCOPE_GRID, "knock from " + llGetRegionName());
+            hwMessageName("OWNER", "Ear RUN", HW_SCOPE_GRID, "knock from " + llGetRegionName());
         }
     }
     """;
@@ -147,7 +161,7 @@ async Task<Primitive> Rez(float east, string source, GridClient by = null, float
     c.Objects.DeselectObject(sim, box.LocalID);
     var item = await c.Inventory.CreateItemAsync(c.Inventory.FindFolderForType(AssetType.LSLText), "Script", "",
         AssetType.LSLText, UUID.Zero, InventoryType.LSL, PermissionMask.All);
-    var made = await c.Inventory.RequestUpdateScriptAgentInventoryAsync(Encoding.UTF8.GetBytes(source), item.UUID, true);
+    var made = await c.Inventory.RequestUpdateScriptAgentInventoryAsync(Encoding.UTF8.GetBytes(source.Replace("RUN", run)), item.UUID, true);
     if (!made.uploadSuccess) throw new Exception("script: " + made.uploadStatus);
     item.AssetUUID = made.assetID;
     c.Inventory.CopyScriptToTask(box.LocalID, item, true);
@@ -235,14 +249,26 @@ try {
     await Step("a worn object registers", () => Wear(bag), ["bag 0 0", .. In("Welcome")]);
     // It is not told to register again after this.
     await Step("its names go with its wearer by teleport", () => Go("Sandbox"), In("Sandbox"));
-    await Step("and back", () => Go("Welcome"), In("Welcome"));
+    // Soon enough that Welcome has not yet noticed it gone.
+    await Step("and straight back", () => Go("Welcome"), In("Welcome"));
+    // Long enough that Sandbox has.
+    await Task.Delay(10000);
     await Step("its names go with its wearer on foot", () => Walk("Sandbox"), In("Sandbox"));
     if (heard.Any(line => line.StartsWith("bag"))) { Console.WriteLine("FAIL it registered again"); bad++; }
+
+    // Taken off as soon as it arrives, it lets go of its names there, even
+    // though its wearer has only just left the other region.
+    if (!await c.Self.TeleportAsync("Welcome", new Vector3(236, 128, 30))) throw new Exception("could not reach Welcome");
+    await Task.Delay(500);
+    c.Appearance.Detach(wearing);
+    await Task.Delay(500);
+    await Step("names let go on arrival are free", () => Rez(7, heir), "heir 0");
 
     if (args.Length > 2) {
         await Go("Welcome");
         var other = new GridClient();
         other.Settings.Agent.MultipleSims = false;
+        other.Settings.Agent.SendAppearance = false;
         if (!await Login(other, args[2], 118)) return 2;
         await Task.Delay(4000);
         string them = other.Self.AgentID.ToString();
