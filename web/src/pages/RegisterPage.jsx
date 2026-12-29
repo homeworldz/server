@@ -83,6 +83,26 @@ export function RegisterPage() {
               <strong>{registered()?.displayName}</strong> (login ID{" "}
               <code>{registered()?.userid}</code>).
             </p>
+            <Show when={registered()?.heldFor}>
+              <p class="form-note">
+                This name belonged to a resident of {registered()?.heldFor}. If
+                that was you,{" "}
+                <Show
+                  when={registered()?.oldEmailSent}
+                  fallback={
+                    <>
+                      we have no address from there to check with, so please
+                      write to{" "}
+                    </>
+                  }
+                >
+                  we've also sent a code to the email address you used there,
+                  and you'll need both. If you no longer have that address, or
+                  you're somebody else, write to{" "}
+                </Show>
+                <a href="mailto:support@homeworldz.com">support@homeworldz.com</a>.
+              </p>
+            </Show>
             <p class="auth-alt">
               Didn't get it? Check your spam folder,{" "}
               <button

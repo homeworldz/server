@@ -41,11 +41,11 @@ func (s *memoryAccountStore) Get(_ context.Context, id string) (webaccount.Accou
 	return account, nil
 }
 
-func (s *memoryAccountStore) Register(context.Context, string, string) (webaccount.Account, string, error) {
-	return webaccount.Account{}, "", errUnimplemented
+func (s *memoryAccountStore) Register(context.Context, string, string) (webaccount.Account, string, *webaccount.Hold, error) {
+	return webaccount.Account{}, "", nil, errUnimplemented
 }
 
-func (s *memoryAccountStore) Verify(context.Context, string, string) (webaccount.Account, error) {
+func (s *memoryAccountStore) Verify(context.Context, string, string, string) (webaccount.Account, error) {
 	return webaccount.Account{}, errUnimplemented
 }
 

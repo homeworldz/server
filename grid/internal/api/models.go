@@ -56,6 +56,11 @@ type TokenResponse struct {
 type RegistrationPending struct {
 	Userid      string `json:"userid"`
 	DisplayName string `json:"displayName"`
+	// HeldFor is the closed grid that had a resident of this name, when the
+	// registration waits to know whether this is them, and OldEmailSent whether
+	// a code went to the address that grid had.
+	HeldFor      string `json:"heldFor,omitempty"`
+	OldEmailSent bool   `json:"oldEmailSent,omitempty"`
 }
 
 // ManagedRegion is a provisioned region with derived online state.
@@ -100,8 +105,9 @@ type registerAvatarRequest struct {
 }
 
 type verifyRegistrationRequest struct {
-	Code     string `json:"code"`
-	Password string `json:"password"`
+	Code         string `json:"code"`
+	ResidentCode string `json:"residentCode"`
+	Password     string `json:"password"`
 }
 
 type resendVerificationRequest struct {

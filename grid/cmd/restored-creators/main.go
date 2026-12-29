@@ -19,6 +19,7 @@ import (
 	"github.com/homeworldz/server/grid/internal/config"
 	"github.com/homeworldz/server/grid/internal/restored"
 	"github.com/homeworldz/server/grid/internal/schema"
+	"github.com/homeworldz/server/grid/internal/webaccount"
 	_ "github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -30,6 +31,13 @@ const usage = `Names the creators of what a region archive holds.
       show a name that was held back, or set another
   restored-creators [-config <dir>] residents <grid> <list.txt>
       record the people of a grid that has closed, one "uuid name" to a line
+  restored-creators [-config <dir>] emails <list.txt>
+      record the addresses that grid had for them, one "uuid address" to a line
+  restored-creators [-config <dir>] held
+      list registrations waiting under the name of one of those people
+  restored-creators [-config <dir>] decide <userid> same|new|refuse
+      it is them, and the account gets the id they had; it is somebody else, who
+      may have the name; or neither, and the registration is removed
 
   -from <label>    what to put after the name of somebody whose grid nothing
                    tells, in place of (Restored)
@@ -95,6 +103,49 @@ func run(ctx context.Context, configDirectory string, arguments []string) error 
 			return err
 		}
 		fmt.Printf("%d residents of %s recorded.\n", count, rest[0])
+		return nil
+	case "emails":
+		if len(rest) != 1 {
+			return errors.New("emails takes a list")
+		}
+		residents, err := readResidents(rest[0])
+		if err != nil {
+			return err
+		}
+		count, err := store.LoadEmails(ctx, residents)
+		if err != nil {
+			return err
+		}
+		fmt.Printf("%d addresses recorded, %d left out for want of a resident or a usable address.\n",
+			count, len(residents)-count)
+		return nil
+	case "held":
+		list, err := webaccount.NewPostgresStore(database).Held(ctx)
+		if err != nil {
+			return err
+		}
+		for _, held := range list {
+			asked := "no old address to ask"
+			if held.HasEmail {
+				asked = "asked at the old address"
+			}
+			fmt.Printf("%s  since %s: %s of %s (%s), %s\n", held.Userid,
+				held.Since.Format("2006-01-02"), held.Resident, held.Grid, held.ResidentID, asked)
+		}
+		fmt.Printf("%d registrations held.\n", len(list))
+		return nil
+	case "decide":
+		if len(rest) != 2 {
+			return errors.New("decide takes a userid, as held lists it, and same, new or refuse")
+		}
+		if err := webaccount.NewPostgresStore(database).DecideHeld(ctx, rest[0], rest[1]); err != nil {
+			return err
+		}
+		if rest[1] != webaccount.DecideRefuse {
+			fmt.Println("Done. Their emailed link works now; if it has expired, a new one can be sent from the site.")
+		} else {
+			fmt.Println("Removed.")
+		}
 		return nil
 	default:
 		return fmt.Errorf("what is %q? See -h", command)

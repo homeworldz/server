@@ -9,6 +9,9 @@ export function VerifyPage() {
   const navigate = useNavigate();
   const [password, setPassword] = createSignal("");
   const [confirm, setConfirm] = createSignal("");
+  // Asked for only when the registration turns out to be held.
+  const [held, setHeld] = createSignal(null);
+  const [residentCode, setResidentCode] = createSignal("");
   const [reveal, setReveal] = createSignal(false);
   const [error, setError] = createSignal(null);
   const [submitting, setSubmitting] = createSignal(false);
@@ -29,12 +32,15 @@ export function VerifyPage() {
 
     setSubmitting(true);
     try {
-      const token = await verify(code(), password());
+      const token = await verify(code(), password(), residentCode().trim());
       login(token);
       navigate("/account", { replace: true });
     } catch (err) {
       if (err instanceof ApiError && err.status === 400) {
         setError("This verification link is invalid or has expired.");
+      } else if (err instanceof ApiError && err.code === "registration_held") {
+        setError(held() ? "That code doesn't match the one we sent." : null);
+        setHeld(err.message);
       } else if (err instanceof ApiError && err.status === 409) {
         setError("This account is already verified. You can login.");
       } else if (err instanceof ApiError && err.status === 429) {
@@ -98,6 +104,21 @@ export function VerifyPage() {
               required
             />
           </div>
+
+          <Show when={held()}>
+            <div class="field">
+              <label for="residentCode">Code from your old email address</label>
+              <input
+                id="residentCode"
+                name="residentCode"
+                type="text"
+                autocomplete="off"
+                value={residentCode()}
+                onInput={(event) => setResidentCode(event.currentTarget.value)}
+              />
+              <p class="field-hint">{held()}</p>
+            </div>
+          </Show>
 
           <Show when={error()}>
             <p class="form-error" role="alert">

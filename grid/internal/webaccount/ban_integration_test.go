@@ -40,12 +40,12 @@ func TestBannedAccountCannotSignIn(t *testing.T) {
 	displayName := fmt.Sprintf("Ban Test%d", stamp)
 	const password = "integration-password"
 
-	account, code, err := store.Register(ctx, displayName, fmt.Sprintf("ban.%d@example.invalid", stamp))
+	account, code, _, err := store.Register(ctx, displayName, fmt.Sprintf("ban.%d@example.invalid", stamp))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _, _ = db.Exec("DELETE FROM users WHERE id = $1", account.ID) })
-	if _, err := store.Verify(ctx, code, password); err != nil {
+	if _, err := store.Verify(ctx, code, "", password); err != nil {
 		t.Fatal(err)
 	}
 

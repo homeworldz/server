@@ -39,8 +39,8 @@ import (
 // AccountStore is the account persistence the API depends on. It is satisfied
 // by *webaccount.PostgresStore.
 type AccountStore interface {
-	Register(ctx context.Context, displayName, email string) (webaccount.Account, string, error)
-	Verify(ctx context.Context, code, password string) (webaccount.Account, error)
+	Register(ctx context.Context, displayName, email string) (webaccount.Account, string, *webaccount.Hold, error)
+	Verify(ctx context.Context, code, residentCode, password string) (webaccount.Account, error)
 	ResendVerification(ctx context.Context, userid string) (code, email string, err error)
 	Authenticate(ctx context.Context, userid, password string) (webaccount.Account, error)
 	Get(ctx context.Context, id string) (webaccount.Account, error)

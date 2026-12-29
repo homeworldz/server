@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/homeworldz/server/grid/internal/identifier"
+	"github.com/homeworldz/server/grid/internal/restored"
 	"github.com/jackc/pgx/v5/pgconn"
 	"golang.org/x/crypto/bcrypt"
 )
@@ -162,28 +163,28 @@ func scanAccount(row rowScanner) (Account, error) {
 // Register derives the userid from displayName, creates an unverified account,
 // and stores a single-use confirmation code. It returns the created account and
 // the plaintext code (delivered by email exactly once).
-func (s *PostgresStore) Register(ctx context.Context, displayName, email string) (Account, string, error) {
+func (s *PostgresStore) Register(ctx context.Context, displayName, email string) (Account, string, *Hold, error) {
 	userid, err := ValidateDisplayName(displayName)
 	if err != nil {
-		return Account{}, "", err
+		return Account{}, "", nil, err
 	}
 	email = strings.TrimSpace(email)
 	if err := validateEmail(email); err != nil {
-		return Account{}, "", err
+		return Account{}, "", nil, err
 	}
 	id, err := identifier.NewUUID()
 	if err != nil {
-		return Account{}, "", err
+		return Account{}, "", nil, err
 	}
 	code, err := newConfirmationCode()
 	if err != nil {
-		return Account{}, "", err
+		return Account{}, "", nil, err
 	}
 	codeHash := hashCode(code)
 
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return Account{}, "", fmt.Errorf("begin registration: %w", err)
+		return Account{}, "", nil, fmt.Errorf("begin registration: %w", err)
 	}
 	defer tx.Rollback() //nolint:errcheck // no-op after Commit
 
@@ -195,26 +196,32 @@ func (s *PostgresStore) Register(ctx context.Context, displayName, email string)
 	account, err = scanAccount(row)
 	var pgErr *pgconn.PgError
 	if errors.As(err, &pgErr) && pgErr.Code == "23505" {
-		return Account{}, "", ErrConflict
+		return Account{}, "", nil, ErrConflict
 	}
 	if err != nil {
-		return Account{}, "", fmt.Errorf("create account: %w", err)
+		return Account{}, "", nil, fmt.Errorf("create account: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO account_verifications (user_id, code_hash, email, expires_at)
 		VALUES ($1, $2, $3, now() + $4 * interval '1 second')`,
 		id, codeHash, email, int64(s.verificationTTL/time.Second)); err != nil {
-		return Account{}, "", fmt.Errorf("create verification: %w", err)
+		return Account{}, "", nil, fmt.Errorf("create verification: %w", err)
+	}
+	held, err := hold(ctx, tx, id, displayName)
+	if err != nil {
+		return Account{}, "", nil, err
 	}
 	if err := tx.Commit(); err != nil {
-		return Account{}, "", fmt.Errorf("commit registration: %w", err)
+		return Account{}, "", nil, fmt.Errorf("commit registration: %w", err)
 	}
-	return account, code, nil
+	return account, code, held, nil
 }
 
 // Verify consumes a confirmation code, sets the password (both representations),
-// marks the account verified, and returns the verified account.
-func (s *PostgresStore) Verify(ctx context.Context, code, password string) (Account, error) {
+// marks the account verified, and returns the verified account. residentCode is
+// the one sent to a former resident's old address, for a registration held
+// because it is under their name.
+func (s *PostgresStore) Verify(ctx context.Context, code, residentCode, password string) (Account, error) {
 	codeHash := hashCode(code)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -243,6 +250,9 @@ func (s *PostgresStore) Verify(ctx context.Context, code, password string) (Acco
 			return Account{}, fmt.Errorf("commit expired verification: %w", err)
 		}
 		return Account{}, ErrInvalidCode
+	}
+	if userID, err = releaseHeld(ctx, tx, userID, residentCode); err != nil {
+		return Account{}, err
 	}
 	bcryptHash, viewerHash, err := hashPassword(password)
 	if err != nil {
@@ -562,17 +572,34 @@ func (s *PostgresStore) UpdateProfile(ctx context.Context, id, displayName strin
 	name := strings.TrimSpace(displayName)
 
 	// Reject a normalized display name that matches another account's userid or
-	// normalized display name. The unique index on display_name_key is the
+	// normalized display name, or that would pass for one: the last two compare
+	// as restored.NameKey does. The unique index on display_name_key is the
 	// backstop against a concurrent writer racing between this check and the
 	// UPDATE; it surfaces as a 23505 handled below.
 	var taken bool
 	if err := s.db.QueryRowContext(ctx,
 		`SELECT EXISTS(SELECT 1 FROM users
-		   WHERE id <> $1 AND (username = $2 OR display_name_key = $2))`,
-		id, key).Scan(&taken); err != nil {
+		   WHERE id <> $1 AND (username = $2 OR display_name_key = $2 OR $3 IN (
+		     translate(regexp_replace(lower(username), '[^[:alnum:]]', '', 'g'), '01l', 'oii'),
+		     translate(regexp_replace(lower(display_name), '[^[:alnum:]]', '', 'g'), '01l', 'oii'))))`,
+		id, key, restored.NameKey(name)).Scan(&taken); err != nil {
 		return Account{}, fmt.Errorf("check display name: %w", err)
 	}
 	if taken {
+		return Account{}, ErrDisplayNameTaken
+	}
+	// Nor may it be a former resident's, whom nothing has shown this to be. A
+	// registration under such a name is held; changing to one later would be a
+	// way round that. An account already named so keeps its name.
+	var username string
+	var resident bool
+	if err := s.db.QueryRowContext(ctx, `
+		SELECT username, EXISTS (SELECT 1 FROM former_residents WHERE name_key = $2 AND id <> $1)
+		FROM users WHERE id = $1`, id, restored.NameKey(name)).Scan(&username, &resident); err != nil &&
+		!errors.Is(err, sql.ErrNoRows) {
+		return Account{}, fmt.Errorf("compare with former residents: %w", err)
+	}
+	if resident && restored.NameKey(username) != restored.NameKey(name) {
 		return Account{}, ErrDisplayNameTaken
 	}
 

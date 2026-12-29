@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"net/mail"
 	"strings"
 )
 
@@ -379,4 +380,36 @@ func (s *Store) LoadResidents(ctx context.Context, grid string, residents []Resi
 		return 0, fmt.Errorf("commit residents: %w", err)
 	}
 	return len(residents), nil
+}
+
+// LoadEmails records the address a closed grid had for each of its residents,
+// given in the place of a name. It returns how many were kept: one for nobody
+// known, or that is not an address, is passed over.
+func (s *Store) LoadEmails(ctx context.Context, addresses []Resident) (int, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("begin loading addresses: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after Commit
+	kept := 0
+	for _, entry := range addresses {
+		parsed, err := mail.ParseAddress(entry.Name)
+		if err != nil || parsed.Address != entry.Name || len(entry.Name) > 254 {
+			continue
+		}
+		result, err := tx.ExecContext(ctx, `
+			INSERT INTO former_resident_emails (resident_id, email)
+			SELECT id, $2 FROM former_residents WHERE id = $1
+			ON CONFLICT (resident_id) DO UPDATE SET email = EXCLUDED.email`, entry.ID, entry.Name)
+		if err != nil {
+			return 0, fmt.Errorf("record the address of %s: %w", entry.ID, err)
+		}
+		if count, err := result.RowsAffected(); err == nil {
+			kept += int(count)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit addresses: %w", err)
+	}
+	return kept, nil
 }

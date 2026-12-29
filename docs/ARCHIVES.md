@@ -75,6 +75,28 @@ grid, so if one is genuine, `restored-creators approve <uuid>` shows the name.
 `restored-creators residents <grid> <list.txt>` records a closed grid's people,
 one `uuid name` to a line.
 
+### When one of them registers
+
+A registration under the name of somebody on a closed grid's list is held, so
+that nobody can pass for them. They get a code at the address they registered
+with, as everybody does, and another goes to the address the old grid had. With
+both codes the account takes the id they had, and what they made is theirs.
+
+An old address may no longer work, or not be known. Then an operator decides:
+
+```
+restored-creators -config /etc/homeworldz/grid held
+restored-creators -config /etc/homeworldz/grid decide julia.hathor same
+```
+
+`same` gives the account the old id. `new` lets somebody else have the name, with
+an id of their own. `refuse` removes the registration. The old id can only be
+taken up while registering, since everything a finished account owns names its id.
+
+`restored-creators emails <list.txt>` records the old addresses, one
+`uuid address` to a line. They are used for that one message, are not copied to
+an account, and are not given to regions.
+
 Home grids are asked with OpenSim's `get_user_info`. Only public addresses are
 contacted, since the addresses come from the archive.
 

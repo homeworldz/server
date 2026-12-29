@@ -30,7 +30,7 @@ func (a *API) registrations(w http.ResponseWriter, r *http.Request) {
 	if !decodeJSON(w, r, &request) {
 		return
 	}
-	account, code, err := a.accounts.Register(r.Context(), request.DisplayName, request.Email)
+	account, code, held, err := a.accounts.Register(r.Context(), request.DisplayName, request.Email)
 	switch {
 	case errors.Is(err, webaccount.ErrInvalidDisplayName):
 		writeError(w, http.StatusBadRequest, Error{Code: "invalid_display_name", Message: "display name must be two words that form a 3-32 character userid", Field: "displayName"})
@@ -48,9 +48,20 @@ func (a *API) registrations(w http.ResponseWriter, r *http.Request) {
 	eventlog.Note(r.Context(), a.events, a.logger, eventlog.Event{
 		Kind: eventlog.KindRegistration, UserID: account.ID,
 	})
-	a.sendVerificationEmail(r.Context(), account.Userid, request.Email, code)
+	pending := RegistrationPending{Userid: account.Userid, DisplayName: account.DisplayName}
+	if held != nil {
+		pending.HeldFor = held.Grid
+		if held.OldEmail != "" {
+			pending.OldEmailSent = a.sendResidentEmail(r.Context(), account.DisplayName, held)
+		}
+		if a.logger != nil {
+			a.logger.Info("registration held under a former resident's name",
+				"userid", account.Userid, "grid", held.Grid, "oldEmailSent", pending.OldEmailSent)
+		}
+	}
+	a.sendVerificationEmail(r.Context(), account.Userid, request.Email, code, held)
 	w.Header().Set("Location", "/v1/account")
-	writeJSON(w, http.StatusCreated, RegistrationPending{Userid: account.Userid, DisplayName: account.DisplayName})
+	writeJSON(w, http.StatusCreated, pending)
 }
 
 // verifications handles POST /v1/verifications (public, rate-limited).
@@ -77,10 +88,14 @@ func (a *API) verifications(w http.ResponseWriter, r *http.Request) {
 	if !validPassword(w, request.Password) {
 		return
 	}
-	account, err := a.accounts.Verify(r.Context(), request.Code, request.Password)
+	account, err := a.accounts.Verify(r.Context(), strings.TrimSpace(request.Code),
+		strings.TrimSpace(request.ResidentCode), request.Password)
 	switch {
 	case errors.Is(err, webaccount.ErrInvalidCode):
 		writeError(w, http.StatusConflict, Error{Code: "invalid_code", Message: "the confirmation code is invalid or expired"})
+		return
+	case errors.Is(err, webaccount.ErrHeld), errors.Is(err, webaccount.ErrResidentHasAccount):
+		writeError(w, http.StatusForbidden, Error{Code: "registration_held", Message: heldMessage, Field: "residentCode"})
 		return
 	case err != nil:
 		a.internalError(w, r, "verify registration", err)
@@ -109,7 +124,7 @@ func (a *API) resendVerification(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.accounts != nil {
 		if code, email, err := a.accounts.ResendVerification(r.Context(), request.Userid); err == nil {
-			a.sendVerificationEmail(r.Context(), request.Userid, email, code)
+			a.sendVerificationEmail(r.Context(), request.Userid, email, code, nil)
 		}
 	}
 	w.WriteHeader(http.StatusAccepted)
@@ -301,7 +316,36 @@ func (a *API) sendPasswordResetEmail(ctx context.Context, email, token string) {
 	}
 }
 
-func (a *API) sendVerificationEmail(ctx context.Context, userid, email, code string) {
+// heldMessage is for somebody whose registration waits, wherever they meet it.
+const heldMessage = "This name belonged to a resident of a grid that has closed. If that was you, " +
+	"enter the code we sent to the email address you used there. If you no longer have that address, " +
+	"or you are somebody else, write to support@homeworldz.com."
+
+// sendResidentEmail asks a former resident, at the address their old grid had,
+// whether they are the person registering. It says nothing of the address that
+// was registered with. It reports whether the mail was accepted for delivery.
+func (a *API) sendResidentEmail(ctx context.Context, displayName string, held *webaccount.Hold) bool {
+	var body strings.Builder
+	body.WriteString("Somebody is registering on Homeworldz as \"" + displayName + "\", a name you had on " + held.Grid + ".\n\n")
+	body.WriteString("If it is you, this code shows that it is. Enter it on the page where you set your password:\n\n")
+	body.WriteString("    " + held.Code + "\n\n")
+	body.WriteString("What you made on " + held.Grid + " will then name you as its creator wherever it appears here.\n\n")
+	body.WriteString("If it is not you, do not give the code to anybody. Without it they cannot take your name.\n")
+	body.WriteString("We will not use this address for anything else. Questions: support@homeworldz.com\n")
+	if err := a.mailer.Send(ctx, mailer.Message{
+		To:      held.OldEmail,
+		Subject: "Is this you registering on Homeworldz?",
+		Body:    body.String(),
+	}); err != nil {
+		if a.logger != nil {
+			a.logger.Error("send former resident email", "error", err)
+		}
+		return false
+	}
+	return true
+}
+
+func (a *API) sendVerificationEmail(ctx context.Context, userid, email, code string, held *webaccount.Hold) {
 	var body strings.Builder
 	body.WriteString("Welcome to Homeworldz.\n\n")
 	body.WriteString("Your confirmation code for avatar \"" + userid + "\" is:\n\n")
@@ -309,6 +353,9 @@ func (a *API) sendVerificationEmail(ctx context.Context, userid, email, code str
 	if a.verificationURL != "" {
 		body.WriteString("Or open this link to finish setting up your account:\n")
 		body.WriteString(a.verificationURL + "?code=" + url.QueryEscape(code) + "\n\n")
+	}
+	if held != nil {
+		body.WriteString(heldMessage + "\n\n")
 	}
 	body.WriteString("This code expires in 24 hours. If you did not request it, ignore this email.\n")
 	if err := a.mailer.Send(ctx, mailer.Message{

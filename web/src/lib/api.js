@@ -60,10 +60,10 @@ export function register(displayName, email) {
   });
 }
 
-export function verify(code, password) {
+export function verify(code, password, residentCode) {
   return request("/verifications", {
     method: "POST",
-    body: { code, password },
+    body: residentCode ? { code, password, residentCode } : { code, password },
   });
 }
 
