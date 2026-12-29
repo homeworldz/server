@@ -11814,10 +11814,216 @@ int main(int argc, char* argv[]) {
         }
     };
 
+    // Taking what a creator made out of a build that somebody else made, and
+    // leaving the build (docs/ARCHIVES.md, creator_content.h).
+    const homeworldz::region::MaterialTextures creator_material_textures{
+        [&](std::span<const std::byte> material) {
+            std::vector<std::string> maps;
+            homeworldz::material::MaterialId id{};
+            if (material.size() != id.size()) return maps;
+            std::copy(material.begin(), material.end(), id.begin());
+            const auto stored = render_material_cache.find(homeworldz::material::format_id(id));
+            if (stored == render_material_cache.end()) return maps;
+            if (const auto value = homeworldz::llsd::parse_binary(std::span<const std::byte>(stored->second))) {
+                const auto parsed = homeworldz::material::from_llsd(*value);
+                maps = {parsed.material.normal_map, parsed.material.specular_map};
+            }
+            return maps;
+        },
+        [&](const std::string& asset_id) {
+            try {
+                const auto content = read_federated_asset(asset_id);
+                return homeworldz::region::uuids_in(std::string_view(
+                    reinterpret_cast<const char*>(content.data()), content.size()));
+            } catch (const std::exception&) {
+                return std::vector<std::string>{};
+            }
+        }};
+    struct BlankedAsset {
+        std::string asset_id; // of the copy without their work, where one was made
+        homeworldz::region::Blanked did;
+        std::vector<std::string> shown;
+    };
+    using BlankedAssets = std::map<std::pair<std::string, bool>, BlankedAsset>;
+    // An object that is not standing in the scene, and those inside it. An asset
+    // is never changed, so what is asked for is a new one; without make it is
+    // only counted. Throws if a new one cannot be kept.
+    std::function<BlankedAsset(const std::string&, const homeworldz::region::CreatorRequest&, bool, bool,
+                               BlankedAssets&)> blank_object_asset;
+    // The items in a prim's contents: with take_theirs their own are taken out,
+    // and the objects among the others are blanked.
+    const auto blank_contents = [&](homeworldz::scene::Entity& prim,
+                                    const homeworldz::region::CreatorRequest& work, bool take_theirs,
+                                    bool make, BlankedAssets& known, std::vector<std::string>& shown) {
+        std::size_t changed = 0;
+        const auto old_enough = [&](const auto& item) {
+            return work.before == 0 || item.creation_date < work.before;
+        };
+        if (take_theirs)
+            changed += std::erase_if(prim.task_inventory, [&](const auto& item) {
+                return old_enough(item) && homeworldz::region::is_their_item(item, work);
+            });
+        for (auto& item : prim.task_inventory) {
+            if (item.asset_type != 6 || homeworldz::region::is_their_item(item, work)) continue;
+            const auto inner = blank_object_asset(item.asset_id, work, old_enough(item), make, known);
+            shown.insert(shown.end(), inner.shown.begin(), inner.shown.end());
+            if (!inner.did.any()) continue;
+            if (make) item.asset_id = inner.asset_id;
+            ++changed;
+        }
+        if (changed != 0)
+            prim.task_inventory_serial = prim.task_inventory_serial == 65535
+                ? 1 : static_cast<std::uint16_t>(prim.task_inventory_serial + 1);
+        return changed;
+    };
+    blank_object_asset = [&](const std::string& asset_id, const homeworldz::region::CreatorRequest& work,
+                             bool prims, bool make, BlankedAssets& known) -> BlankedAsset {
+        const std::pair key{asset_id, prims};
+        if (const auto found = known.find(key); found != known.end()) return found->second;
+        known[key] = {asset_id, {}, {}}; // for one that is somehow inside itself
+        std::vector<std::byte> content;
+        try {
+            content = read_federated_asset(asset_id);
+        } catch (const std::exception&) {
+            return known[key];
+        }
+        const auto linkset = homeworldz::asset::parse_linkset_asset(content);
+        if (!linkset) return known[key];
+        BlankedAsset result{asset_id, {}, {}};
+        const auto build = [&](const homeworldz::asset::ObjectAsset& asset, bool child) {
+            homeworldz::scene::Entity prim;
+            apply_object_asset(prim, asset);
+            prim.id = child ? 2 : 1;
+            prim.parent_id = child ? 1 : 0;
+            prim.name = asset.name;
+            prim.description = asset.description;
+            prim.creator_id = asset.creator_id;
+            prim.base_permissions = asset.base_permissions;
+            prim.owner_permissions = asset.owner_permissions;
+            prim.group_permissions = asset.group_permissions;
+            prim.everyone_permissions = asset.everyone_permissions;
+            prim.next_owner_permissions = asset.next_owner_permissions;
+            prim.local_position = child ? asset.local_position : asset.attached_position;
+            prim.local_rotation = child ? asset.local_rotation : asset.rotation;
+            prim.attachment_point = child ? 0 : asset.attachment_point;
+            result.did += homeworldz::region::blank_prim(prim, work, prims, creator_material_textures);
+            result.did.inside += blank_contents(prim, work, true, make, known, result.shown);
+            for (auto& id : homeworldz::region::shown_assets(prim, creator_material_textures))
+                result.shown.push_back(std::move(id));
+            return prim;
+        };
+        const auto root = build(linkset->root, false);
+        std::vector<homeworldz::scene::Entity> children;
+        for (const auto& child : linkset->children) children.push_back(build(child, true));
+        if (!result.did.any()) return known[key] = result;
+        if (make) {
+            std::vector<const homeworldz::scene::Entity*> parts;
+            for (const auto& child : children) parts.push_back(&child);
+            const auto text = homeworldz::asset::serialize_linkset_asset(root, parts,
+                [](const auto&, const auto& item) { return item.script_state; });
+            const auto bytes = std::span(reinterpret_cast<const std::byte*>(text.data()), text.size());
+            const auto metadata = storage->store_asset(
+                homeworldz::viewer::random_uuid(), root.creator_id, bytes);
+            if (!viewer_grid || !viewer_grid->register_asset(metadata.viewer_id, metadata.creator_id,
+                                    metadata.sha256, metadata.size, region_public_endpoint, true))
+                throw std::runtime_error("the changed object could not be kept");
+            result.asset_id = metadata.viewer_id;
+        }
+        return known[key] = result;
+    };
+    // One object in the scene. With make unset it is only counted, on copies.
+    const auto blank_object = [&](homeworldz::scene::EntityId root_id,
+                                  const homeworldz::region::CreatorRequest& work, bool make,
+                                  BlankedAssets& known, std::vector<std::string>& shown,
+                                  std::chrono::steady_clock::time_point when) {
+        homeworldz::region::Blanked did;
+        std::vector<homeworldz::scene::Entity> changed;
+        for (const auto& [part_id, part] : scene.entities()) {
+            if (part_id != root_id && part.parent_id != root_id) continue;
+            auto copy = part;
+            auto here = homeworldz::region::blank_prim(copy, work,
+                work.before == 0 || part.creation_date < work.before, creator_material_textures);
+            // Their own items here are listed and taken one by one.
+            here.inside += blank_contents(copy, work, false, make, known, shown);
+            for (auto& id : homeworldz::region::shown_assets(copy, creator_material_textures))
+                shown.push_back(std::move(id));
+            did += here;
+            if (make && here.any()) changed.push_back(std::move(copy));
+        }
+        if (changed.empty()) return did;
+        for (auto& copy : changed) *scene.find(copy.id) = copy;
+        storage->save_snapshot(scene);
+        if (const auto* root = scene.find(root_id)) synchronize_physics_object(*root);
+        for (const auto& copy : changed)
+            if (const auto* part = scene.find(copy.id)) broadcast_object_update(*part, when);
+        return did;
+    };
+    const auto id_list = [](std::vector<std::string> ids) {
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        std::string list;
+        for (const auto& id : ids) list += (list.empty() ? "\"" : ",\"") + id + '"';
+        return '[' + list + ']';
+    };
+    // Where their work is part of what others made, and items of it that name
+    // nobody. Disputed is what an item here says is by somebody else.
+    const auto creator_uses_json = [&](const homeworldz::region::CreatorRequest& work) {
+        std::unordered_map<homeworldz::scene::EntityId, std::size_t> parts;
+        std::unordered_map<homeworldz::scene::EntityId, std::size_t> theirs;
+        std::vector<std::string> disputed;
+        std::unordered_set<std::string> credited;
+        std::string items;
+        const auto text = [](const std::string& value) { return homeworldz::api::json_string(value); };
+        const auto about = [&](const homeworldz::scene::Entity& root) {
+            const auto whole = [](double value) { return std::to_string(static_cast<long long>(value)); };
+            return "\"ownerId\":" + text(root.owner_id) + ",\"worn\":" +
+                (root.attachment_point != 0 ? "true" : "false") + ",\"position\":[" +
+                whole(root.position.x) + ',' + whole(root.position.y) + ',' + whole(root.position.z) + ']';
+        };
+        for (const auto& [id, entity] : scene.entities()) {
+            if (entity.object_id.empty()) continue;
+            const auto root_id = homeworldz::region::is_object_root(entity) ? id : entity.parent_id;
+            const auto* root = scene.find(root_id);
+            if (root == nullptr) continue;
+            ++parts[root_id];
+            if (entity.creator_id == work.creator_id) ++theirs[root_id];
+            for (const auto& item : entity.task_inventory) {
+                const bool named = !item.creator_id.empty() &&
+                    item.creator_id != "00000000-0000-0000-0000-000000000000";
+                if (named) credited.insert(item.asset_id);
+                if (!work.assets.contains(item.asset_id) || item.creator_id == work.creator_id) continue;
+                if (named) {
+                    disputed.push_back(item.asset_id);
+                    continue;
+                }
+                items += (items.empty() ? "{" : ",{") + about(*root) + ",\"inside\":" + text(root->name) +
+                    ",\"objectId\":" + text(entity.object_id) + ",\"itemId\":" + text(item.item_id) +
+                    ",\"name\":" + text(item.name) + ",\"assetId\":" + text(item.asset_id) +
+                    ",\"assetType\":" + std::to_string(static_cast<int>(item.asset_type)) +
+                    ",\"created\":" + std::to_string(item.creation_date) + '}';
+            }
+        }
+        BlankedAssets known;
+        std::string objects;
+        for (const auto& [root_id, count] : parts) {
+            const auto* root = scene.find(root_id);
+            // What they own is theirs to change, and what is all theirs goes whole.
+            if (root == nullptr || root->owner_id == work.creator_id || theirs[root_id] == count) continue;
+            std::vector<std::string> shown;
+            const auto did = blank_object(root_id, work, false, known, shown, std::chrono::steady_clock::now());
+            if (!did.any()) continue;
+            std::erase_if(shown, [&](const auto& id) { return credited.contains(id) || work.assets.contains(id); });
+            objects += (objects.empty() ? "{" : ",{") + about(*root) + ",\"objectId\":" + text(root->object_id) +
+                ",\"name\":" + text(root->name) + ',' + did.json() + ",\"shown\":" + id_list(std::move(shown)) + '}';
+        }
+        return "{\"objects\":[" + objects + "],\"items\":[" + items + "],\"disputed\":" +
+            id_list(std::move(disputed)) + '}';
+    };
+
     // What a creator has asked to have removed (docs/ARCHIVES.md): a copy of one
     // thing is put in the grid's vault, and the grid records it, before the
     // thing goes. The answer is what an inventory item made of it would say.
-    const auto copy_creator_thing = [&](const homeworldz::region::CreatorThing& thing,
+    const auto copy_creator_thing = [&](const homeworldz::region::CreatorRequest& thing,
                                         homeworldz::scene::EntityId entity_id) -> std::optional<std::string> {
         const auto* entity = scene.find(entity_id);
         if (!viewer_grid || !storage || entity == nullptr) return std::nullopt;
@@ -11874,7 +12080,7 @@ int main(int argc, char* argv[]) {
             ",\"nextPermissions\":" + std::to_string(copy.next_permissions) +
             ",\"created\":" + std::to_string(copy.creation_date) + '}';
     };
-    const auto remove_creator_thing = [&](const homeworldz::region::CreatorThing& thing,
+    const auto remove_creator_thing = [&](const homeworldz::region::CreatorRequest& thing,
                                           homeworldz::scene::EntityId entity_id,
                                           std::chrono::steady_clock::time_point when) {
         std::vector<std::uint32_t> removed_ids;
@@ -13953,8 +14159,8 @@ int main(int argc, char* argv[]) {
                     constexpr std::string_view creator_content_prefix = "/api/v1/creator-content/";
                     if (response.path.starts_with(creator_content_prefix)) {
                         const auto action = response.path.substr(creator_content_prefix.size());
-                        const bool copying = action == "copy";
-                        const bool removing = action == "remove";
+                        const bool acting = action == "copy" || action == "remove" || action == "uses" ||
+                            action == "blank" || action == "asset";
                         const auto refuse = [&](int status, std::string code, std::string why) {
                             response = homeworldz::http::response_for_content(
                                 request, status, "application/json",
@@ -13964,7 +14170,7 @@ int main(int argc, char* argv[]) {
                             homeworldz::http::request_header_value(request, "Authorization") !=
                                 "Bearer " + service_token) {
                             refuse(401, "unauthorized", "a valid grid service token is required");
-                        } else if (!copying && !removing) {
+                        } else if (!acting) {
                             if (response.method != "GET")
                                 refuse(405, "method_not_allowed", "what a creator made is read with GET");
                             else if (!homeworldz::viewer::parse_uuid(action))
@@ -13974,28 +14180,59 @@ int main(int argc, char* argv[]) {
                                     request, 200, "application/json",
                                     homeworldz::region::creator_content_json(scene, action));
                         } else if (response.method != "POST") {
-                            refuse(405, "method_not_allowed", "copying and removing require POST");
+                            refuse(405, "method_not_allowed", "this requires POST");
                         } else if (const auto thing =
-                                       homeworldz::region::parse_creator_thing(http_request_body(request)); !thing) {
-                            refuse(400, "invalid_thing", "name the creator, the object and any item in it");
-                        } else if (const auto entity_id =
-                                       homeworldz::region::find_creator_thing(scene, *thing); entity_id == 0) {
-                            refuse(404, "not_found", "nothing of theirs by that id is here to take");
+                                       homeworldz::region::parse_creator_request(http_request_body(request)); !thing) {
+                            refuse(400, "invalid_request", "name the creator, and what of theirs is meant");
                         } else {
+                            const auto answer = [&](std::string body) {
+                                response = homeworldz::http::response_for_content(
+                                    request, 200, "application/json", std::move(body));
+                            };
+                            const auto entity_id = homeworldz::region::find_creator_thing(
+                                scene, *thing, action == "remove");
+                            const auto started = std::chrono::steady_clock::now();
+                            const auto log = [&](std::string_view what) {
+                                std::cout << "{\"level\":\"info\",\"message\":\"" << what << " for its creator\","
+                                             "\"creatorId\":" << homeworldz::api::json_string(thing->creator_id)
+                                          << ",\"objectId\":" << homeworldz::api::json_string(thing->object_id)
+                                          << ",\"itemId\":" << homeworldz::api::json_string(thing->item_id)
+                                          << "}" << std::endl;
+                            };
                             try {
-                                if (copying) {
-                                    if (const auto copy = copy_creator_thing(*thing, entity_id))
-                                        response = homeworldz::http::response_for_content(
-                                            request, 200, "application/json", *copy);
-                                    else
-                                        refuse(502, "not_kept", "a copy could not be put in the grid's vault");
+                                BlankedAssets known;
+                                if (action == "uses") {
+                                    answer(creator_uses_json(*thing));
+                                } else if (action == "asset") {
+                                    // "make" is how the caller asks for the new asset.
+                                    const bool make = homeworldz::session::json_field(
+                                        http_request_body(request), "make") == "yes";
+                                    auto done = blank_object_asset(thing->asset_id, *thing,
+                                        homeworldz::session::json_field(
+                                            http_request_body(request), "prims") == "yes", make, known);
+                                    if (make && done.did.any()) {
+                                        static_cast<void>(vault_asset_closure({{done.asset_id, 6}}, "creator removal"));
+                                        const auto missing = viewer_grid->vault_missing_assets({done.asset_id});
+                                        if (!missing || !missing->empty())
+                                            throw std::runtime_error("the changed object could not be kept");
+                                    }
+                                    std::erase_if(done.shown,
+                                        [&](const auto& id) { return thing->assets.contains(id); });
+                                    answer("{\"assetId\":" + homeworldz::api::json_string(done.asset_id) + ',' +
+                                           done.did.json() + ",\"shown\":" + id_list(std::move(done.shown)) + '}');
+                                } else if (entity_id == 0) {
+                                    refuse(404, "not_found", "nothing of theirs by that id is here to take");
+                                } else if (action == "copy") {
+                                    if (const auto copy = copy_creator_thing(*thing, entity_id)) answer(*copy);
+                                    else refuse(502, "not_kept", "a copy could not be put in the grid's vault");
+                                } else if (action == "blank") {
+                                    std::vector<std::string> shown;
+                                    const auto did = blank_object(entity_id, *thing, true, known, shown, started);
+                                    log("blanked");
+                                    answer('{' + did.json() + '}');
                                 } else {
-                                    remove_creator_thing(*thing, entity_id, std::chrono::steady_clock::now());
-                                    std::cout << "{\"level\":\"info\",\"message\":\"removed for its creator\","
-                                                 "\"creatorId\":" << homeworldz::api::json_string(thing->creator_id)
-                                              << ",\"objectId\":" << homeworldz::api::json_string(thing->object_id)
-                                              << ",\"itemId\":" << homeworldz::api::json_string(thing->item_id)
-                                              << "}" << std::endl;
+                                    remove_creator_thing(*thing, entity_id, started);
+                                    log("removed");
                                     response = homeworldz::http::response_for_content(
                                         request, 204, "application/json", {});
                                 }

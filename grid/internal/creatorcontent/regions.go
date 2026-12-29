@@ -21,12 +21,14 @@ type Region struct {
 	Name     string
 	OwnerID  string
 	Endpoint string // empty when it is not running
+	Ours     bool   // run by the grid's own people
 }
 
 type regionItem struct {
 	ObjectID  string `json:"objectId"`
 	ItemID    string `json:"itemId"`
 	Name      string `json:"name"`
+	AssetID   string `json:"assetId"`
 	AssetType int    `json:"assetType"`
 	Created   int64  `json:"created"`
 }
@@ -42,6 +44,68 @@ type regionObject struct {
 	Created    int64        `json:"created"`
 	Position   [3]int       `json:"position"`
 	Items      []regionItem `json:"items"`
+}
+
+// blanked counts what a region takes, or would take, out of a build.
+type blanked struct {
+	Prims     int `json:"prims"`
+	Textures  int `json:"textures"`
+	Shapes    int `json:"shapes"`
+	Materials int `json:"materials"`
+	Effects   int `json:"effects"`
+	Inside    int `json:"inside"`
+}
+
+func (b blanked) any() bool { return b != blanked{} }
+
+func (b blanked) String() string {
+	var parts []string
+	for _, count := range []struct {
+		of        int
+		one, many string
+	}{{b.Prims, "part", "parts"}, {b.Textures, "texture", "textures"}, {b.Shapes, "shape", "shapes"},
+		{b.Materials, "material", "materials"}, {b.Effects, "sound or particles", "sounds or particles"},
+		{b.Inside, "thing inside", "things inside"}} {
+		if count.of == 1 {
+			parts = append(parts, "1 "+count.one)
+		} else if count.of > 1 {
+			parts = append(parts, fmt.Sprintf("%d %s", count.of, count.many))
+		}
+	}
+	return strings.Join(parts, ", ")
+}
+
+// regionUses is where a creator's work is part of what others made.
+type regionUses struct {
+	Objects *[]struct {
+		blanked
+		ObjectID string   `json:"objectId"`
+		Name     string   `json:"name"`
+		OwnerID  string   `json:"ownerId"`
+		Worn     bool     `json:"worn"`
+		Position [3]int   `json:"position"`
+		Shown    []string `json:"shown"`
+	} `json:"objects"`
+	Items []struct {
+		regionItem
+		OwnerID  string `json:"ownerId"`
+		Inside   string `json:"inside"`
+		Worn     bool   `json:"worn"`
+		Position [3]int `json:"position"`
+	} `json:"items"`
+	Disputed []string `json:"disputed"`
+}
+
+// work says whose work a region is asked about, and what is known to be theirs.
+type work struct {
+	CreatorID string   `json:"creatorId"`
+	Before    int64    `json:"before"`
+	Assets    []string `json:"assets"`
+	ObjectID  string   `json:"objectId,omitempty"`
+	ItemID    string   `json:"itemId,omitempty"`
+	AssetID   string   `json:"assetId,omitempty"`
+	Prims     string   `json:"prims,omitempty"`
+	Make      string   `json:"make,omitempty"`
 }
 
 // regionCopy is a thing in a region as the inventory item made of it.

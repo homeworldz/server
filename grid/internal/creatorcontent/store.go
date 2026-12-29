@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/homeworldz/server/grid/internal/assetrefs"
 	"github.com/homeworldz/server/grid/internal/identifier"
 	"github.com/homeworldz/server/grid/internal/inventory"
 	"github.com/homeworldz/server/grid/internal/messages"
@@ -34,8 +35,6 @@ const (
 	// Newer was made, taken or put down since the creator had an account here,
 	// so nothing shows it to have come from an archive.
 	Newer Reason = "not known to be restored; --all includes it"
-	// Mixed is somebody else's work that has something of the creator's in it.
-	Mixed Reason = "somebody else's, with something of theirs in it; --parts includes it"
 )
 
 // Thing is something a creator made, or that holds something they made.
@@ -45,18 +44,25 @@ type Thing struct {
 	Name    string
 	Kind    string
 	Place   string
-	// LeftFor is why it stays; empty when it goes.
+	// Blanked is what is taken out of it, when somebody else made it: it stays
+	// without that. Empty for what goes whole.
+	Blanked string
+	// LeftFor is why it stays as it is; empty when it is dealt with.
 	LeftFor Reason
 
 	region   *Region
 	objectID string
 	itemID   string
+	assetID  string
+	prims    bool // for an inventory item, whether parts by them go
 }
 
-// Scope widens what is removed past what is known to be restored.
+// Scope says what is theirs past what the grid can tell.
 type Scope struct {
-	All   bool
-	Parts bool
+	// All includes what is not known to have been restored.
+	All bool
+	// Assets are textures, meshes and sounds they say are theirs.
+	Assets []string
 }
 
 // Found is what a creator has here.
@@ -66,6 +72,16 @@ type Found struct {
 	Things    []Thing
 	// Unchecked are the regions that could not be asked, and why.
 	Unchecked []string
+	// Assets is how many textures, meshes, sounds and materials are known to be
+	// theirs, besides what they uploaded here, Disputed how many were left out because something here says that
+	// they are somebody else's, and Uncredited how many more are shown by the
+	// things to be blanked without anything saying whose they are.
+	Assets     int
+	Disputed   int
+	Uncredited int
+
+	work  work
+	maker *Region // which looks into and changes objects in inventories
 }
 
 type Finder struct {
@@ -103,7 +119,8 @@ func (f *Finder) creator(ctx context.Context, id string) (name string, since tim
 func (f *Finder) listRegions(ctx context.Context) ([]Region, error) {
 	rows, err := f.db.QueryContext(ctx, `
 		SELECT COALESCE(p.id, r.id), COALESCE(p.name, r.name), COALESCE(p.owner_user_id::text, ''),
-		       CASE WHEN r.lease_expires_at > now() THEN r.public_endpoint ELSE '' END
+		       CASE WHEN r.lease_expires_at > now() THEN r.public_endpoint ELSE '' END,
+		       COALESCE(p.kind = 'grid', false)
 		FROM provisioned_regions p FULL JOIN regions r ON r.id = p.id
 		WHERE COALESCE(p.enabled, true) OR r.lease_expires_at > now()
 		ORDER BY 2`)
@@ -114,7 +131,7 @@ func (f *Finder) listRegions(ctx context.Context) ([]Region, error) {
 	var list []Region
 	for rows.Next() {
 		var region Region
-		if err := rows.Scan(&region.ID, &region.Name, &region.OwnerID, &region.Endpoint); err != nil {
+		if err := rows.Scan(&region.ID, &region.Name, &region.OwnerID, &region.Endpoint, &region.Ours); err != nil {
 			return nil, fmt.Errorf("scan region: %w", err)
 		}
 		list = append(list, region)
@@ -128,16 +145,18 @@ func (f *Finder) Find(ctx context.Context, creatorID string, scope Scope) (Found
 	if err != nil {
 		return Found{}, err
 	}
-	found := Found{CreatorID: creatorID, Name: name}
-	why := func(ownerID string, created time.Time, mixed, worn bool) Reason {
+	found := Found{CreatorID: creatorID, Name: name, work: work{CreatorID: creatorID}}
+	if !scope.All && !since.IsZero() {
+		found.work.Before = since.Unix()
+	}
+	restored := func(created time.Time) bool { return found.work.Before == 0 || created.Before(since) }
+	why := func(ownerID string, created time.Time, worn bool) Reason {
 		switch {
 		case ownerID == creatorID:
 			return Theirs
 		case worn:
 			return Worn
-		case mixed && !scope.Parts:
-			return Mixed
-		case !scope.All && !since.IsZero() && !created.Before(since):
+		case !restored(created):
 			return Newer
 		}
 		return ""
@@ -146,7 +165,24 @@ func (f *Finder) Find(ctx context.Context, creatorID string, scope Scope) (Found
 	if err != nil {
 		return Found{}, err
 	}
-	for _, region := range regions {
+	assets := map[string]bool{}
+	for _, id := range scope.Assets {
+		assets[strings.ToLower(id)] = true
+	}
+	// What an item of theirs is of, is theirs wherever else it is.
+	credit := func(assetID string, assetType int, created time.Time) {
+		if shownTypes[assetType] && restored(created) {
+			assets[assetID] = true
+		}
+	}
+
+	type answered struct {
+		region  *Region
+		objects []regionObject
+	}
+	var running []answered
+	for index := range regions {
+		region := &regions[index]
 		if region.Endpoint == "" {
 			found.Unchecked = append(found.Unchecked, region.Name+": not running")
 			continue
@@ -154,39 +190,81 @@ func (f *Finder) Find(ctx context.Context, creatorID string, scope Scope) (Found
 		var answer struct {
 			Objects *[]regionObject `json:"objects"`
 		}
-		if err := f.regions.call(ctx, region, "GET", creatorID, nil, &answer); err != nil {
+		err := f.regions.call(ctx, *region, "GET", creatorID, nil, &answer)
+		if err == nil && answer.Objects == nil {
+			err = errors.New("its answer cannot be read")
+		}
+		if err != nil {
 			found.Unchecked = append(found.Unchecked, region.Name+": "+err.Error())
 			continue
 		}
-		if answer.Objects == nil {
-			found.Unchecked = append(found.Unchecked, region.Name+": its answer cannot be read")
-			continue
-		}
+		running = append(running, answered{region, *answer.Objects})
 		for _, object := range *answer.Objects {
-			place := fmt.Sprintf("%s at %d, %d, %d", region.Name, object.Position[0], object.Position[1], object.Position[2])
-			goes := false
-			if object.TheirParts > 0 {
-				thing := Thing{OwnerID: object.OwnerID, Name: object.Name, Place: place, region: &region,
-					objectID: object.ObjectID, Kind: "object"}
-				if object.CreatorID != creatorID {
-					thing.Kind = fmt.Sprintf("object, %d of %d parts theirs", object.TheirParts, object.Parts)
-				}
-				thing.LeftFor = why(object.OwnerID, time.Unix(object.Created, 0), object.CreatorID != creatorID, object.Worn)
-				goes = thing.LeftFor == ""
-				found.Things = append(found.Things, thing)
-			}
-			if goes {
-				continue // and what is in it with it
-			}
 			for _, item := range object.Items {
-				found.Things = append(found.Things, Thing{OwnerID: object.OwnerID, Name: item.Name,
-					Kind: kindOf(item.AssetType), Place: fmt.Sprintf("inside %q, %s", object.Name, place),
-					LeftFor: why(object.OwnerID, time.Unix(item.Created, 0), false, object.Worn),
-					region:  &region, objectID: item.ObjectID, itemID: item.ItemID})
+				credit(item.AssetID, item.AssetType, time.Unix(item.Created, 0))
 			}
 		}
 	}
-	if err := f.findInInventories(ctx, creatorID, &found, why); err != nil {
+	items, err := f.readInventories(ctx, creatorID, credit)
+	if err != nil {
+		return Found{}, err
+	}
+	if err := f.creditRemoved(ctx, creatorID, credit); err != nil {
+		return Found{}, err
+	}
+	everywhere(assets)
+	claimed := len(assets)
+	if err := f.dropDisputed(ctx, creatorID, assets); err != nil {
+		return Found{}, err
+	}
+	found.Assets = len(assets)
+	if err := f.creditUploads(ctx, creatorID, credit); err != nil {
+		return Found{}, err
+	}
+
+	// A region may know that something is somebody else's, which counts in all.
+	uses := map[string]regionUses{}
+	for again := true; again; {
+		again = false
+		found.work.Assets = sorted(assets)
+		asked := running
+		running = nil
+		for _, place := range asked {
+			var answer regionUses
+			err := f.regions.call(ctx, *place.region, "POST", "uses", found.work, &answer)
+			if err == nil && answer.Objects == nil {
+				err = errors.New("its answer cannot be read")
+			}
+			if err != nil {
+				found.Unchecked = append(found.Unchecked, place.region.Name+": "+err.Error())
+				continue
+			}
+			running = append(running, place)
+			uses[place.region.ID] = answer
+			for _, id := range answer.Disputed {
+				if assets[id] {
+					delete(assets, id)
+					found.Disputed++
+					again = true
+				}
+			}
+		}
+	}
+	found.Assets -= found.Disputed
+	found.Disputed += claimed - found.Assets - found.Disputed
+
+	shown := map[string]bool{}
+	for _, place := range running {
+		if found.maker == nil || (place.region.Ours && !found.maker.Ours) {
+			found.maker = place.region
+		}
+		found.addRegion(place.region, place.objects, uses[place.region.ID], why, shown)
+	}
+	if err := f.addInventories(ctx, items, &found, why, restored, assets, shown); err != nil {
+		return Found{}, err
+	}
+	everywhere(shown)
+	if found.Uncredited, err = f.countUncredited(ctx, sorted(shown)); err != nil {
 		return Found{}, err
 	}
 	names := map[string]string{}
@@ -204,116 +282,408 @@ func (f *Finder) Find(ctx context.Context, creatorID string, scope Scope) (Found
 	return found, nil
 }
 
-func (f *Finder) findInInventories(ctx context.Context, creatorID string, found *Found,
-	why func(string, time.Time, bool, bool) Reason) error {
+// addRegion lists what is in one region.
+func (found *Found) addRegion(region *Region, objects []regionObject, uses regionUses,
+	why func(string, time.Time, bool) Reason, shown map[string]bool) {
+	at := func(position [3]int) string {
+		return fmt.Sprintf("%s at %d, %d, %d", region.Name, position[0], position[1], position[2])
+	}
+	used := map[string]bool{}
+	for _, object := range *uses.Objects {
+		used[object.ObjectID] = true
+		thing := Thing{OwnerID: object.OwnerID, Name: object.Name, Kind: "object", Place: at(object.Position),
+			Blanked: object.blanked.String(), region: region, objectID: object.ObjectID}
+		if object.Worn {
+			thing.LeftFor = Worn
+		}
+		found.Things = append(found.Things, thing)
+		for _, id := range object.Shown {
+			shown[id] = true
+		}
+	}
+	for _, object := range objects {
+		created := time.Unix(object.Created, 0)
+		if object.TheirParts == object.Parts {
+			thing := Thing{OwnerID: object.OwnerID, Name: object.Name, Kind: "object", Place: at(object.Position),
+				LeftFor: why(object.OwnerID, created, object.Worn), region: region, objectID: object.ObjectID}
+			found.Things = append(found.Things, thing)
+			if thing.LeftFor == "" {
+				continue // and what is in it with it
+			}
+		} else if object.TheirParts > 0 && !used[object.ObjectID] {
+			if reason := why(object.OwnerID, created, object.Worn); reason != "" {
+				found.Things = append(found.Things, Thing{OwnerID: object.OwnerID, Name: object.Name, Kind: "object",
+					Place: at(object.Position), LeftFor: reason,
+					Blanked: fmt.Sprintf("%d of %d parts", object.TheirParts, object.Parts)})
+			}
+		}
+		for _, item := range object.Items {
+			found.Things = append(found.Things, Thing{OwnerID: object.OwnerID, Name: item.Name,
+				Kind: kindOf(item.AssetType), Place: fmt.Sprintf("inside %q, %s", object.Name, at(object.Position)),
+				LeftFor: why(object.OwnerID, time.Unix(item.Created, 0), object.Worn),
+				region:  region, objectID: item.ObjectID, itemID: item.ItemID})
+		}
+	}
+	for _, item := range uses.Items {
+		// It names nobody, but what it is of is known to be theirs.
+		thing := Thing{OwnerID: item.OwnerID, Name: item.Name, Kind: kindOf(item.AssetType),
+			Place:  fmt.Sprintf("inside %q, %s", item.Inside, at(item.Position)),
+			region: region, objectID: item.ObjectID, itemID: item.ItemID}
+		if item.OwnerID == found.CreatorID {
+			thing.LeftFor = Theirs
+		} else if item.Worn {
+			thing.LeftFor = Worn
+		}
+		found.Things = append(found.Things, thing)
+	}
+}
+
+type inventoryItem struct {
+	id, ownerID, creatorID, name, assetID string
+	assetType                             int
+	created                               time.Time
+	worn                                  bool
+	object                                *objectInside
+}
+
+// objectInside is what an object in the vault says of itself, and of what is in
+// it at any depth.
+type objectInside struct {
+	parts, theirs int
+	holds         bool // a part or an item of theirs, in it or in what it holds
+	shows         []string
+}
+
+// readInventories lists every item that may be theirs or have something of
+// theirs in it, and credits them with what their items are of.
+func (f *Finder) readInventories(ctx context.Context, creatorID string,
+	credit func(string, int, time.Time)) ([]inventoryItem, error) {
 	rows, err := f.db.QueryContext(ctx, `
-		SELECT i.id, i.owner_user_id, i.name, i.asset_type, i.asset_id, i.created_at,
-		       COALESCE(i.creator_user_id = $1, false)
+		SELECT i.id, i.owner_user_id, COALESCE(i.creator_user_id::text, ''), i.name, i.asset_type, i.asset_id,
+		       i.created_at, EXISTS (SELECT 1 FROM worn_attachments w JOIN presence p ON p.user_id = w.user_id
+		                             WHERE w.item_id = i.id AND w.user_id = i.owner_user_id)
 		FROM inventory_items i
-		WHERE i.creator_user_id = $1 OR i.asset_type = $2
+		WHERE i.creator_user_id = $1 OR i.creator_user_id IS NULL OR i.asset_type = $2
 		ORDER BY i.owner_user_id, i.name, i.id`, creatorID, objectAsset)
 	if err != nil {
-		return fmt.Errorf("look through inventories: %w", err)
+		return nil, fmt.Errorf("look through inventories: %w", err)
 	}
-	type item struct {
-		id, ownerID, name, assetID string
-		assetType                  int
-		created                    time.Time
-		theirs                     bool
-	}
-	var items []item
+	defer rows.Close()
+	var items []inventoryItem
 	for rows.Next() {
-		var i item
-		if err := rows.Scan(&i.id, &i.ownerID, &i.name, &i.assetType, &i.assetID, &i.created, &i.theirs); err != nil {
-			rows.Close()
-			return fmt.Errorf("scan inventory item: %w", err)
+		var i inventoryItem
+		if err := rows.Scan(&i.id, &i.ownerID, &i.creatorID, &i.name, &i.assetType, &i.assetID,
+			&i.created, &i.worn); err != nil {
+			return nil, fmt.Errorf("scan inventory item: %w", err)
 		}
 		items = append(items, i)
 	}
-	rows.Close()
 	if err := rows.Err(); err != nil {
-		return fmt.Errorf("look through inventories: %w", err)
+		return nil, fmt.Errorf("look through inventories: %w", err)
 	}
-	holds := map[string]bool{}
-	for _, i := range items {
-		kind := kindOf(i.assetType)
-		if !i.theirs {
-			held, err := f.holds(ctx, i.assetID, creatorID, holds)
-			if err != nil {
-				return err
-			}
-			if !held {
-				continue
-			}
-			kind += " with something of theirs in it"
+	known := map[string]*objectInside{}
+	for index := range items {
+		item := &items[index]
+		if item.creatorID == creatorID {
+			credit(item.assetID, item.assetType, item.created)
 		}
-		found.Things = append(found.Things, Thing{OwnerID: i.ownerID, Name: i.name, Kind: kind,
-			Place: "inventory", LeftFor: why(i.ownerID, i.created, !i.theirs, false), itemID: i.id})
+		if item.assetType == objectAsset {
+			if item.object, err = f.lookInside(ctx, item.assetID, creatorID, known, credit); err != nil {
+				return nil, err
+			}
+		}
 	}
-	return nil
+	return items, nil
 }
 
-// holds reads whether an object in the vault has a part or an item of theirs in
-// it, at any depth.
-func (f *Finder) holds(ctx context.Context, assetID, creatorID string, known map[string]bool) (bool, error) {
-	if answer, seen := known[assetID]; seen {
-		return answer, nil
+// lookInside reads an object in the vault. Nil for one that is not there, or is
+// not an object of ours.
+func (f *Finder) lookInside(ctx context.Context, assetID, creatorID string, known map[string]*objectInside,
+	credit func(string, int, time.Time)) (*objectInside, error) {
+	if inside, seen := known[assetID]; seen {
+		return inside, nil
 	}
-	known[assetID] = false // for one that is somehow inside itself
+	known[assetID] = nil // for one that is somehow inside itself
 	var blobID string
 	err := f.db.QueryRowContext(ctx, "SELECT blob_id FROM assets WHERE asset_id = $1", assetID).Scan(&blobID)
 	if errors.Is(err, sql.ErrNoRows) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, fmt.Errorf("find object %s: %w", assetID, err)
+		return nil, fmt.Errorf("find object %s: %w", assetID, err)
 	}
 	stored, _, err := f.vault.Open(ctx, blobID)
 	if errors.Is(err, vault.ErrNotFound) || errors.Is(err, vault.ErrInvalid) {
-		return false, nil
+		return nil, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, err
 	}
 	content, err := io.ReadAll(stored)
 	stored.Close()
 	if err != nil {
-		return false, fmt.Errorf("read object %s: %w", assetID, err)
+		return nil, fmt.Errorf("read object %s: %w", assetID, err)
 	}
 	type part struct {
 		CreatorID     string `json:"creatorId"`
+		FaceMaterials []struct {
+			ID string `json:"id"`
+		} `json:"faceMaterials"`
+		Sound         string `json:"sound"`
+		Particles     string `json:"particles"`
 		TaskInventory []struct {
 			CreatorID string `json:"creatorId"`
 			AssetID   string `json:"assetId"`
 			AssetType int    `json:"assetType"`
+			Created   int64  `json:"creationDate"`
 		} `json:"taskInventory"`
 	}
 	var object struct {
 		part
-		Parts []part `json:"parts"`
+		Format string `json:"format"`
+		Parts  []part `json:"parts"`
 	}
 	if json.Unmarshal(content, &object) != nil {
-		return false, nil // not an object of ours, such as one the library came with
+		return nil, nil
 	}
-	for _, p := range append(object.Parts, object.part) {
+	parts := object.Parts
+	if object.Format == "homeworldz-object-v1" {
+		parts = []part{object.part}
+	}
+	if len(parts) == 0 {
+		return nil, nil
+	}
+	inside := &objectInside{parts: len(parts)}
+	for _, reference := range assetrefs.Gather(assetrefs.TypeObject, content) {
+		inside.shows = append(inside.shows, reference.ID)
+	}
+	for _, p := range parts {
 		if p.CreatorID == creatorID {
-			known[assetID] = true
-			return true, nil
+			inside.theirs++
+			inside.holds = true
+		}
+		if p.Sound != "" {
+			inside.shows = append(inside.shows, p.Sound)
+		}
+		// Only a region reads into these.
+		if len(p.FaceMaterials) > 0 || p.Particles != "" {
+			inside.shows = append(inside.shows, unread)
 		}
 		for _, item := range p.TaskInventory {
-			inside := item.CreatorID == creatorID
-			if !inside && item.AssetType == objectAsset {
-				if inside, err = f.holds(ctx, item.AssetID, creatorID, known); err != nil {
-					return false, err
-				}
+			if item.CreatorID == creatorID {
+				inside.holds = true
+				credit(item.AssetID, item.AssetType, time.Unix(item.Created, 0))
 			}
-			if inside {
-				known[assetID] = true
-				return true, nil
+			if item.AssetType != objectAsset {
+				continue
+			}
+			nested, err := f.lookInside(ctx, item.AssetID, creatorID, known, credit)
+			if err != nil {
+				return nil, err
+			}
+			if nested != nil {
+				inside.holds = inside.holds || nested.holds
+				inside.shows = append(inside.shows, nested.shows...)
 			}
 		}
 	}
-	return false, nil
+	known[assetID] = inside
+	return inside, nil
+}
+
+// unread stands for something shown that takes a region to read.
+const unread = "?"
+
+// creditRemoved adds what items removed before were of. Without it, taking the
+// item that told whose a texture is would leave that texture standing in any
+// region that was not running at the time.
+func (f *Finder) creditRemoved(ctx context.Context, creatorID string, credit func(string, int, time.Time)) error {
+	rows, err := f.db.QueryContext(ctx, `
+		SELECT asset_id, asset_type, created_at FROM removed_content
+		WHERE requested_by = $1 AND creator_user_id = $1`, creatorID)
+	if err != nil {
+		return fmt.Errorf("list what was removed before: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var assetType int
+		var created time.Time
+		if err := rows.Scan(&id, &assetType, &created); err != nil {
+			return fmt.Errorf("scan what was removed before: %w", err)
+		}
+		credit(id, assetType, created)
+	}
+	return rows.Err()
+}
+
+// creditUploads adds what they uploaded here, of which the grid knows the maker.
+func (f *Finder) creditUploads(ctx context.Context, creatorID string, credit func(string, int, time.Time)) error {
+	rows, err := f.db.QueryContext(ctx,
+		"SELECT asset_id, created_at FROM assets WHERE creator_user_id = $1 AND NOT is_bake", creatorID)
+	if err != nil {
+		return fmt.Errorf("list their uploads: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var created time.Time
+		if err := rows.Scan(&id, &created); err != nil {
+			return fmt.Errorf("scan their uploads: %w", err)
+		}
+		// Its type is not on record. One that is never shown does no harm.
+		credit(id, assetrefs.TypeTexture, created)
+	}
+	return rows.Err()
+}
+
+// dropDisputed takes out what the grid has on record as somebody else's.
+func (f *Finder) dropDisputed(ctx context.Context, creatorID string, assets map[string]bool) error {
+	return f.eachAsset(ctx, `
+		SELECT asset_id FROM assets WHERE asset_id = ANY(string_to_array($1, ',')::uuid[])
+			AND creator_user_id NOT IN ($2, '00000000-0000-0000-0000-000000000000')
+		UNION SELECT asset_id FROM inventory_items WHERE asset_id = ANY(string_to_array($1, ',')::uuid[])
+			AND creator_user_id NOT IN ($2, '00000000-0000-0000-0000-000000000000')`,
+		func(id string) { delete(assets, id) }, strings.Join(sorted(assets), ","), creatorID)
+}
+
+// countUncredited counts those that nothing says who made.
+func (f *Finder) countUncredited(ctx context.Context, assets []string) (int, error) {
+	credited := map[string]bool{}
+	err := f.eachAsset(ctx, `
+		SELECT asset_id FROM assets WHERE asset_id = ANY(string_to_array($1, ',')::uuid[])
+			AND creator_user_id <> '00000000-0000-0000-0000-000000000000'
+		UNION SELECT asset_id FROM inventory_items WHERE asset_id = ANY(string_to_array($1, ',')::uuid[])
+			AND creator_user_id <> '00000000-0000-0000-0000-000000000000'`,
+		func(id string) { credited[id] = true }, strings.Join(assets, ","))
+	return len(assets) - len(credited), err
+}
+
+func (f *Finder) eachAsset(ctx context.Context, query string, do func(string), arguments ...any) error {
+	rows, err := f.db.QueryContext(ctx, query, arguments...)
+	if err != nil {
+		return fmt.Errorf("look up who made assets: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return fmt.Errorf("scan who made an asset: %w", err)
+		}
+		do(id)
+	}
+	return rows.Err()
+}
+
+// addInventories lists what is in inventories.
+func (f *Finder) addInventories(ctx context.Context, items []inventoryItem, found *Found,
+	why func(string, time.Time, bool) Reason, restored func(time.Time) bool, assets, shown map[string]bool) error {
+	const nobody = "00000000-0000-0000-0000-000000000000"
+	unasked := 0
+	for _, item := range items {
+		thing := Thing{OwnerID: item.ownerID, Name: item.name, Kind: kindOf(item.assetType),
+			Place: "inventory", itemID: item.id, assetID: item.assetID}
+		theirs := item.creatorID == found.CreatorID
+		if item.object == nil || item.object.theirs == item.object.parts {
+			known := (item.creatorID == "" || item.creatorID == nobody) && assets[item.assetID]
+			if item.object != nil && !theirs {
+				known = true // all of it is theirs, whatever the item says
+			}
+			if !theirs && !known {
+				continue
+			}
+			thing.LeftFor = why(item.ownerID, item.created, item.worn)
+			if thing.LeftFor == Newer && !theirs && item.object == nil {
+				thing.LeftFor = "" // that asset was settled as theirs already
+			}
+			found.Things = append(found.Things, thing)
+			continue
+		}
+		candidate := item.object.holds
+		for _, id := range item.object.shows {
+			candidate = candidate || assets[id] || (id == unread && len(assets) > 0)
+		}
+		if !candidate || item.ownerID == found.CreatorID {
+			continue
+		}
+		if found.maker == nil {
+			unasked++
+			continue
+		}
+		thing.prims = restored(item.created)
+		answer, err := f.blankAsset(ctx, *found, thing, false)
+		if err != nil {
+			return fmt.Errorf("look inside %q: %w", item.name, err)
+		}
+		if !answer.any() {
+			if item.object.holds && !thing.prims {
+				thing.LeftFor = Newer
+				thing.Blanked = "something in it"
+				found.Things = append(found.Things, thing)
+			}
+			continue
+		}
+		thing.Blanked = answer.blanked.String()
+		if item.worn {
+			thing.LeftFor = Worn
+		}
+		for _, id := range answer.Shown {
+			shown[id] = true
+		}
+		found.Things = append(found.Things, thing)
+	}
+	if unasked > 0 {
+		found.Unchecked = append(found.Unchecked, fmt.Sprintf(
+			"inside %d objects in inventories: that takes a running region", unasked))
+	}
+	return nil
+}
+
+type assetAnswer struct {
+	blanked
+	AssetID string   `json:"assetId"`
+	Shown   []string `json:"shown"`
+}
+
+// blankAsset has a region say what of theirs is in an object in an inventory,
+// or make one without it.
+func (f *Finder) blankAsset(ctx context.Context, found Found, thing Thing, make bool) (assetAnswer, error) {
+	which := found.work
+	which.AssetID = thing.assetID
+	if thing.prims {
+		which.Prims = "yes"
+	}
+	if make {
+		which.Make = "yes"
+	}
+	var answer assetAnswer
+	err := f.regions.call(ctx, *found.maker, "POST", "asset", which, &answer)
+	return answer, err
+}
+
+// shownTypes are the assets that can be part of how a build looks or sounds.
+var shownTypes = map[int]bool{0: true, 1: true, 15: true, 49: true, 57: true}
+
+// everywhere takes out what comes with every viewer or with the grid.
+func everywhere(assets map[string]bool) {
+	for _, id := range []string{
+		"5748decc-f629-461c-9a36-a35a221fe21f", "89556747-24cb-43ed-920b-47caed15465f",
+		"8dcd4a48-2d37-4909-9f78-f7a9eb4ef903", "3a367d1c-bef1-6d43-7595-e88c1e3aadb3",
+		"00000000-0000-0000-0000-000000000000", unread} {
+		delete(assets, id)
+	}
+	for _, item := range inventory.LibraryItems() {
+		delete(assets, item.AssetID)
+	}
+}
+
+func sorted(set map[string]bool) []string {
+	list := make([]string, 0, len(set))
+	for id := range set {
+		list = append(list, id)
+	}
+	sort.Strings(list)
+	return list
 }
 
 func kindOf(assetType int) string {
@@ -350,7 +720,7 @@ func (f *Finder) Remove(ctx context.Context, found Found, say func(string)) (rem
 	gone := map[string][]Thing{}
 	failed := 0
 	take := func(thing Thing, tell bool) {
-		if err := f.remove(ctx, found.CreatorID, thing); err != nil {
+		if err := f.remove(ctx, found, thing); err != nil {
 			failed++
 			say(fmt.Sprintf("LEFT %q, %s: %v", thing.Name, thing.Place, err))
 			return
@@ -365,7 +735,8 @@ func (f *Finder) Remove(ctx context.Context, found Found, say func(string)) (rem
 		if region.OwnerID == "" {
 			say(region.Name + " has no owner to tell.")
 		} else if err := f.tell(ctx, region.OwnerID, fmt.Sprintf(
-			"%s has asked for their work to be removed from Homeworldz. This is about to go from your region %s. "+
+			"%s has asked for their work to be removed from Homeworldz. This is about to go from your region %s, "+
+				"or to be made plain where it is part of something else. "+
 				"It does not mean that you did anything wrong. Questions: support@homeworldz.com",
 			found.Name, region.Name), byRegion[id]); err != nil {
 			failed += len(byRegion[id])
@@ -387,7 +758,8 @@ func (f *Finder) Remove(ctx context.Context, found Found, say func(string)) (rem
 	sort.Strings(owners)
 	for _, owner := range owners {
 		if err := f.tell(ctx, owner, fmt.Sprintf(
-			"%s has asked for their work to be removed from Homeworldz, so these are no longer yours. "+
+			"%s has asked for their work to be removed from Homeworldz, so you no longer have these, "+
+				"or they are plain now where they had something of theirs in them. "+
 				"It does not mean that you did anything wrong. Questions: support@homeworldz.com",
 			found.Name), gone[owner]); err != nil {
 			failed++
@@ -406,7 +778,11 @@ func (f *Finder) tell(ctx context.Context, userID, text string, things []Thing) 
 	const longest = 1000
 	pieces := []string{text}
 	for _, thing := range things {
-		line := fmt.Sprintf("\n- %s (%s), %s", shorten(thing.Name), thing.Kind, shorten(thing.Place))
+		kind := thing.Kind
+		if thing.Blanked != "" {
+			kind += ", without " + thing.Blanked
+		}
+		line := fmt.Sprintf("\n- %s (%s), %s", shorten(thing.Name), kind, shorten(thing.Place))
 		if len(pieces[len(pieces)-1])+len(line) > longest {
 			pieces = append(pieces, "")
 		}
@@ -431,16 +807,33 @@ func shorten(text string) string {
 	return text
 }
 
-// remove takes one thing away once a copy of it is kept.
-func (f *Finder) remove(ctx context.Context, creatorID string, thing Thing) error {
+// remove takes one thing away, or their work out of it, once a copy is kept.
+func (f *Finder) remove(ctx context.Context, found Found, thing Thing) error {
+	creatorID := found.CreatorID
 	id, err := identifier.NewUUID()
 	if err != nil {
 		return err
 	}
 	if thing.region == nil {
-		return f.removeItem(ctx, id, creatorID, thing)
+		assetID := ""
+		if thing.Blanked != "" {
+			answer, err := f.blankAsset(ctx, found, thing, true)
+			if err != nil {
+				return err
+			}
+			if answer.AssetID == thing.assetID {
+				return errors.New("nothing of theirs is in it any more")
+			}
+			assetID = answer.AssetID
+		}
+		return f.removeItem(ctx, id, creatorID, assetID, thing)
 	}
-	which := map[string]string{"creatorId": creatorID, "objectId": thing.objectID, "itemId": thing.itemID}
+	which := found.work
+	which.ObjectID, which.ItemID = thing.objectID, thing.itemID
+	action, place := "remove", thing.Place
+	if thing.Blanked != "" {
+		action, place = "blank", place+", as it was"
+	}
 	var copied regionCopy
 	if err := f.regions.call(ctx, *thing.region, "POST", "copy", which, &copied); err != nil {
 		return err
@@ -454,13 +847,13 @@ func (f *Finder) remove(ctx context.Context, creatorID string, thing Thing) erro
 			place, asset_id, asset_type, inventory_type, name, description, flags, base_permissions,
 			current_permissions, everyone_permissions, next_permissions, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, to_timestamp($18))`,
-		id, creatorID, copied.OwnerID, copied.CreatorID, thing.region.ID, thing.objectID, thing.Place,
+		id, creatorID, copied.OwnerID, copied.CreatorID, thing.region.ID, thing.objectID, place,
 		copied.AssetID, copied.AssetType, copied.InventoryType, name, copied.Description, copied.Flags,
 		copied.BasePermissions, copied.CurrentPermissions, copied.EveryonePermissions, copied.NextPermissions,
 		copied.Created); err != nil {
 		return fmt.Errorf("keep a copy: %w", err)
 	}
-	if err := f.regions.call(ctx, *thing.region, "POST", "remove", which, nil); err != nil {
+	if err := f.regions.call(ctx, *thing.region, "POST", action, which, nil); err != nil {
 		// It may have gone even so, if only the answer was lost; the copy stays
 		// and is found with --kept.
 		return fmt.Errorf("its copy %s is kept, but the region says: %w", id, err)
@@ -468,7 +861,13 @@ func (f *Finder) remove(ctx context.Context, creatorID string, thing Thing) erro
 	return nil
 }
 
-func (f *Finder) removeItem(ctx context.Context, id, creatorID string, thing Thing) error {
+// removeItem takes an item out of an inventory, or with an asset has it be of
+// that one instead.
+func (f *Finder) removeItem(ctx context.Context, id, creatorID, assetID string, thing Thing) error {
+	place := "inventory"
+	if assetID != "" {
+		place = "inventory, as it was"
+	}
 	tx, err := f.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -479,19 +878,25 @@ func (f *Finder) removeItem(ctx context.Context, id, creatorID string, thing Thi
 		INSERT INTO removed_content (id, requested_by, owner_user_id, creator_user_id, folder_id, place,
 			asset_id, asset_type, inventory_type, name, description, flags, base_permissions,
 			current_permissions, everyone_permissions, next_permissions, created_at)
-		SELECT $1, $2, owner_user_id, creator_user_id, folder_id, 'inventory', asset_id, asset_type,
+		SELECT $1, $2, owner_user_id, creator_user_id, folder_id, $5, asset_id, asset_type,
 			inventory_type, name, description, flags, base_permissions, current_permissions,
 			everyone_permissions, next_permissions, created_at
-		FROM inventory_items WHERE id = $3 AND owner_user_id = $4 FOR UPDATE
-		RETURNING folder_id`, id, creatorID, thing.itemID, thing.OwnerID).Scan(&folder)
+		FROM inventory_items WHERE id = $3 AND owner_user_id = $4 AND asset_id = $6 FOR UPDATE
+		RETURNING folder_id`, id, creatorID, thing.itemID, thing.OwnerID, place, thing.assetID).Scan(&folder)
 	if errors.Is(err, sql.ErrNoRows) {
-		return errors.New("it is no longer there")
+		return errors.New("it is no longer there, or has changed")
 	}
 	if err != nil {
 		return fmt.Errorf("keep a copy: %w", err)
 	}
-	if _, err := tx.ExecContext(ctx, "DELETE FROM inventory_items WHERE id = $1", thing.itemID); err != nil {
-		return fmt.Errorf("remove the item: %w", err)
+	query, arguments := "DELETE FROM inventory_items WHERE id = $1", []any{thing.itemID}
+	if assetID != "" {
+		query = `UPDATE inventory_items SET asset_id = $2, creator_user_id = NULLIF(creator_user_id, $3),
+			updated_at = now() WHERE id = $1`
+		arguments = append(arguments, assetID, creatorID)
+	}
+	if _, err := tx.ExecContext(ctx, query, arguments...); err != nil {
+		return fmt.Errorf("change the item: %w", err)
 	}
 	if _, err := tx.ExecContext(ctx, `
 		UPDATE inventory_folders SET version = version + 1, updated_at = now() WHERE id = $1`, folder); err != nil {

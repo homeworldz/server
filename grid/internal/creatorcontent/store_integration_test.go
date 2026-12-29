@@ -103,6 +103,10 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 		return id
 	}
 	nested := asset(fmt.Sprintf(`{"format":"homeworldz-object-v1","creatorId":%q,"unique":%q}`, julia, julia))
+	// Her texture is known by an item of it; one that somebody else has an item
+	// of is not hers, whatever hers says; and one the region knows better about.
+	wall, disputed, regional, unknown := newID(), newID(), newID(), newID()
+	made := asset(`{"format":"homeworldz-object-v1","without":"her work ` + julia + `"}`)
 	box := asset(fmt.Sprintf(`{"format":"homeworldz-linkset-v1","parts":[{"creatorId":%q,"taskInventory":[{"creatorId":%q,"assetId":%q,"assetType":6}]}]}`,
 		owner, owner, nested))
 	plain := asset(fmt.Sprintf(`{"format":"homeworldz-object-v1","creatorId":%q,"taskInventory":[]}`, owner))
@@ -111,10 +115,17 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 	item(owner, owner, "Box", box, 6, old)
 	item(owner, owner, "Plain", plain, 6, old)
 	item(julia, julia, "Her Own", nested, 6, old)
+	item(julia, julia, "Wall", wall, 0, old)
+	item(julia, julia, "Disputed", disputed, 0, old)
+	item(owner, landlord, "Disputed Too", disputed, 0, old)
+	item(julia, julia, "Regional", regional, 0, old)
+	item(julia, julia, "Too New", newID(), 0, recent)
+	unnamed := item(owner, julia, "Unnamed", wall, 0, old)
+	exec("UPDATE inventory_items SET creator_user_id = NULL WHERE id = $1", unnamed)
 
 	// The region holds a chair of hers, a table with her script in it, and a hat
 	// of hers that somebody is wearing.
-	chair, table, script, worn := newID(), newID(), newID(), newID()
+	chair, table, script, worn, house := newID(), newID(), newID(), newID(), newID()
 	var asked []string
 	region := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("Authorization") != "Bearer secret" {
@@ -136,20 +147,43 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 			}})
 			return
 		}
-		var which map[string]string
+		var which work
 		_ = json.NewDecoder(r.Body).Decode(&which)
-		asked = append(asked, action+" "+which["objectId"]+which["itemId"])
+		if action == "uses" {
+			if !strings.Contains(strings.Join(which.Assets, " "), wall) || strings.Contains(strings.Join(which.Assets, " "), disputed) {
+				t.Errorf("asked where these are used: %v", which.Assets)
+			}
+			uses := map[string]any{"objects": []map[string]any{{"objectId": house, "name": "House", "ownerId": owner,
+				"textures": 2, "prims": 1, "shown": []string{unknown, wall}}}, "disputed": []string{}}
+			if strings.Contains(strings.Join(which.Assets, " "), regional) {
+				uses["disputed"] = []string{regional}
+			}
+			_ = json.NewEncoder(w).Encode(uses)
+			return
+		}
+		if action == "asset" {
+			answer := map[string]any{"assetId": which.AssetID, "inside": 1}
+			if which.AssetID != box || which.Prims != "yes" {
+				t.Errorf("asked to look into %+v", which)
+			}
+			if which.Make == "yes" {
+				answer["assetId"] = made
+			}
+			_ = json.NewEncoder(w).Encode(answer)
+			return
+		}
+		asked = append(asked, action+" "+which.ObjectID+which.ItemID)
 		var kept, told int
-		_ = db.QueryRow("SELECT count(*) FROM removed_content WHERE object_id = $1", which["objectId"]).Scan(&kept)
+		_ = db.QueryRow("SELECT count(*) FROM removed_content WHERE object_id = $1", which.ObjectID).Scan(&kept)
 		_ = db.QueryRow("SELECT count(*) FROM instant_messages WHERE to_user_id = $1", landlord).Scan(&told)
 		if told == 0 {
 			t.Error("the region was asked before its owner was told")
 		}
-		if action == "remove" {
+		if action == "remove" || action == "blank" {
 			if kept != 1 {
 				t.Error("removed before a copy was kept")
 			}
-			w.WriteHeader(http.StatusNoContent)
+			_, _ = w.Write([]byte("{}"))
 			return
 		}
 		_ = json.NewEncoder(w).Encode(regionCopy{AssetID: nested, CreatorID: julia, OwnerID: owner,
@@ -185,23 +219,27 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, want := range []string{"Chair=|", "Script=|", "Worn=" + string(Worn), "Old Hat=", "New Hat=" + string(Newer),
-		"Box=" + string(Mixed), "Her Own=" + string(Theirs)} {
+		"Box=|", "House=|", "Unnamed=|", "Her Own=" + string(Theirs)} {
 		if !strings.Contains(reasons(found)+"|", want) {
 			t.Errorf("%q is not in %s", want, reasons(found))
 		}
 	}
-	if strings.Contains(reasons(found), "Plain") || strings.Contains(reasons(found), "Goes with it") || len(found.Things) != 7 {
+	if strings.Contains(reasons(found), "Plain") || strings.Contains(reasons(found), "Goes with it") || len(found.Things) != 13 {
 		t.Errorf("found = %s", reasons(found))
 	}
 	if !strings.Contains(strings.Join(found.Unchecked, "|"), "Asleep") {
 		t.Errorf("unchecked = %v", found.Unchecked)
 	}
-	wide, err := finder.Find(ctx, julia, Scope{All: true, Parts: true})
+	// Wall alone: Disputed by an inventory, Regional by the region.
+	if found.Assets != 1 || found.Disputed != 2 || found.Uncredited != 1 {
+		t.Errorf("assets %d, disputed %d, uncredited %d", found.Assets, found.Disputed, found.Uncredited)
+	}
+	wide, err := finder.Find(ctx, julia, Scope{All: true, Assets: []string{unknown}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, thing := range wide.Things {
-		if (thing.LeftFor != "") != (thing.Name == "Worn" || thing.Name == "Her Own") {
+		if (thing.LeftFor != "") != (thing.Name == "Worn" || thing.OwnerID == julia) {
 			t.Errorf("with everything asked for, %s is left for %q", thing.Name, thing.LeftFor)
 		}
 	}
@@ -210,24 +248,28 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 	}
 
 	removed, err := finder.Remove(ctx, found, func(line string) { t.Log(line) })
-	if err != nil || removed != 3 {
+	if err != nil || removed != 6 {
 		t.Fatalf("removed %d, %v", removed, err)
 	}
-	if got := strings.Join(asked, "|"); got != "copy "+chair+"|remove "+chair+"|copy "+table+script+"|remove "+table+script {
+	if got := strings.Join(asked, "|"); got != "copy "+house+"|blank "+house+"|copy "+chair+"|remove "+chair+"|copy "+table+script+"|remove "+table+script {
 		t.Errorf("asked = %s", got)
 	}
 	inInventory := func(name string) (count int) {
 		_ = db.QueryRow("SELECT count(*) FROM inventory_items WHERE owner_user_id = $1 AND name = $2", owner, name).Scan(&count)
 		return count
 	}
-	if inInventory("Old Hat") != 0 || inInventory("New Hat") != 1 || inInventory("Box") != 1 {
+	if inInventory("Old Hat") != 0 || inInventory("New Hat") != 1 || inInventory("Box") != 1 || inInventory("Unnamed") != 0 {
 		t.Error("the wrong items went")
+	}
+	var now string
+	if err := db.QueryRow("SELECT asset_id FROM inventory_items WHERE owner_user_id = $1 AND name = 'Box'", owner).Scan(&now); err != nil || now != made {
+		t.Errorf("the box is now %s, %v", now, err)
 	}
 	message := func(id string) (text string) {
 		_ = db.QueryRow("SELECT string_agg(message, ' ') FROM instant_messages WHERE to_user_id = $1", id).Scan(&text)
 		return text
 	}
-	if text := message(landlord); !strings.Contains(text, "Chair") || !strings.Contains(text, "Script") || strings.Contains(text, "Old Hat") {
+	if text := message(landlord); !strings.Contains(text, "Chair") || !strings.Contains(text, "Script") || !strings.Contains(text, "without 1 part, 2 textures") || strings.Contains(text, "Old Hat") {
 		t.Errorf("the region's owner was told %q", text)
 	}
 	if text := message(owner); !strings.Contains(text, "Chair") || !strings.Contains(text, "Old Hat") || strings.Contains(text, "New Hat") {
@@ -235,7 +277,7 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 	}
 
 	kept, err := finder.ListKept(ctx, julia)
-	if err != nil || len(kept) != 3 {
+	if err != nil || len(kept) != 6 {
 		t.Fatalf("kept %d, %v", len(kept), err)
 	}
 	if err := finder.PutBack(ctx, owner, kept[0].ID); err == nil {
@@ -245,6 +287,9 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 		if err := finder.PutBack(ctx, julia, thing.ID); err != nil {
 			t.Fatal(err)
 		}
+	}
+	if inInventory("Box") != 2 {
+		t.Error("the box as it was did not come back beside the plain one")
 	}
 	var folder, created string
 	if err := db.QueryRow(`SELECT folder_id, to_char(created_at, 'YYYY-MM-DD') FROM inventory_items
@@ -260,11 +305,11 @@ func TestFindRemoveAndPutBack(t *testing.T) {
 	}
 
 	// And after 30 days there is nothing to put back.
-	thing := Thing{OwnerID: owner, Name: "Old Hat", Place: "inventory"}
+	thing := Thing{OwnerID: owner, Name: "Old Hat", Place: "inventory", assetID: nested}
 	if err := db.QueryRow("SELECT id FROM inventory_items WHERE owner_user_id = $1 AND name = 'Old Hat'", owner).Scan(&thing.itemID); err != nil || thing.itemID == hat {
 		t.Fatalf("hat = %s, %v", thing.itemID, err)
 	}
-	if err := finder.remove(ctx, julia, thing); err != nil {
+	if err := finder.remove(ctx, found, thing); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := Forget(ctx, db); err != nil {

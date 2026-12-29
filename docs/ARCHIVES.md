@@ -108,9 +108,32 @@ find-creator -config /etc/homeworldz/grid <uuid> --remove
 ```
 
 The first lists what they made, in every running region, inside objects, and in
-every inventory. The second removes it after asking; `-y` does not ask. A region
-that is not running cannot be looked in and is listed as not checked, so run it
-again when it is back.
+every inventory. The second removes it after asking; `-y` does not ask. Nothing
+happens to anybody's work until this is run. A region that is not running cannot
+be looked in and is listed as not checked, so run it again when it is back,
+within 30 days. Run it again after restoring another archive too.
+
+What is all theirs goes whole. What somebody else built stays, and only their
+work goes out of it:
+
+| Theirs | Becomes |
+| --- | --- |
+| A part they made | a plain box of the same size, in the same place, naming nobody |
+| A texture on a surface | blank |
+| A mesh or a sculpted shape | a plain box |
+| A normal or specular map, or a glTF material | nothing |
+| A sound or particles | nothing |
+| An item in the contents | nothing |
+
+An archive says who made each part and each item, but not who made a texture, a
+mesh or a sound. No grid before this one kept that. One is known to be theirs if:
+
+- an item for it, in any contents or inventory, names them as its creator;
+- they uploaded it here; or
+- they say so. Put the ids they give in a file, for `--assets <file>`.
+
+Nothing is guessed. One that an item says somebody else made is left alone, and
+the count of those that nothing tells about is shown.
 
 Some things are found but left alone, and the list says why:
 
@@ -119,10 +142,8 @@ Some things are found but left alone, and the list says why:
 - What is not known to have come from an archive. This matters once they have an
   account here: anything made, or taken into inventory or put down again, since
   they registered looks new. `--all` includes it.
-- What somebody else made that has something of theirs in it, such as one part
-  of a building. It would go whole. `--parts` includes it.
 
-Objects inside other objects are looked into in inventories, but not in regions.
+Clothing and notecards that somebody else made are not looked into.
 
 The owner of a region gets the list as a message before anything goes from it,
 and everybody else who loses something is told afterwards. Neither message says
@@ -130,7 +151,8 @@ that they did anything wrong.
 
 What was removed is kept for 30 days. `--kept` lists it, and `--put-back <id>` or
 `--put-back all` returns it to the inventory of whoever had it: to the folder it
-was in, or to Lost and Found if it was in a region.
+was in, or to Lost and Found if it was in a region. A build that was made plain
+stays so, and what comes back is a copy of it as it was.
 
 Home grids are asked with OpenSim's `get_user_info`. Only public addresses are
 contacted, since the addresses come from the archive.

@@ -24,15 +24,18 @@ import (
 
 const usage = `Finds what somebody made, in every running region and every inventory.
 
-  find-creator [-config <dir>] <uuid> [--all] [--parts] [--remove [-y]]
+  find-creator [-config <dir>] <uuid> [--all] [--assets <file>] [--remove [-y]]
   find-creator [-config <dir>] <uuid> --kept
   find-creator [-config <dir>] <uuid> --put-back <id>|all
 
-  --remove     remove what is listed, after asking. Only what was restored from
-               an archive goes, and nothing they own themselves
+  --remove     remove what is listed, after asking. What somebody else built stays,
+               and only their work goes out of it: parts become plain boxes, and
+               surfaces blank. Only what was restored from an archive is touched,
+               and nothing they own themselves
   -y, --yes    do not ask
   --all        also what is not known to have been restored
-  --parts      also things other people made that have something of theirs inside
+  --assets     a file of ids of textures, meshes and sounds they say are theirs.
+               An archive does not tell who made those
   --kept       list what was removed in the last 30 days
   --put-back   give it back to the inventory of whoever had it
 `
@@ -65,8 +68,11 @@ func parse(arguments []string) (options, error) {
 			chosen.config, err = value()
 		case "--all":
 			chosen.scope.All = true
-		case "--parts":
-			chosen.scope.Parts = true
+		case "--assets":
+			var name string
+			if name, err = value(); err == nil {
+				chosen.scope.Assets, err = readAssets(name)
+			}
 		case "--remove":
 			chosen.remove = true
 		case "-y", "--yes":
@@ -104,6 +110,20 @@ func parse(arguments []string) (options, error) {
 		return options{}, errors.New("-y goes with --remove")
 	}
 	return chosen, nil
+}
+
+var idPattern = regexp.MustCompile(`(?i)\b[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\b`)
+
+func readAssets(name string) ([]string, error) {
+	content, err := os.ReadFile(name)
+	if err != nil {
+		return nil, err
+	}
+	ids := idPattern.FindAllString(string(content), -1)
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%s has no ids in it", name)
+	}
+	return ids, nil
 }
 
 func main() {
@@ -166,7 +186,7 @@ func run(ctx context.Context, chosen options) error {
 		if info, err := os.Stdin.Stat(); err != nil || info.Mode()&os.ModeCharDevice == 0 {
 			return nobody
 		}
-		fmt.Printf("Remove %d? The region owners and whoever has them will be told. [y/N] ", going)
+		fmt.Printf("Go ahead with these %d? The region owners and whoever has them will be told. [y/N] ", going)
 		answer, err := bufio.NewReader(os.Stdin).ReadString('\n')
 		if err != nil {
 			fmt.Println()
@@ -178,7 +198,7 @@ func run(ctx context.Context, chosen options) error {
 		}
 	}
 	removed, err := finder.Remove(ctx, found, func(line string) { fmt.Println(line) })
-	fmt.Printf("%d removed. They can be put back for 30 days: see --kept.\n", removed)
+	fmt.Printf("%d done. What they were is kept for 30 days: see --kept.\n", removed)
 	return err
 }
 
@@ -190,6 +210,9 @@ func show(found creatorcontent.Found, removing bool) int {
 	left := map[creatorcontent.Reason][]creatorcontent.Thing{}
 	line := func(thing creatorcontent.Thing) {
 		fmt.Printf("  %-40q %-12s %s, owned by %s\n", thing.Name, thing.Kind, thing.Place, thing.Owner)
+		if thing.Blanked != "" {
+			fmt.Printf("      somebody else made it; theirs is %s\n", thing.Blanked)
+		}
 	}
 	for _, thing := range found.Things {
 		if thing.LeftFor != "" {
@@ -198,7 +221,7 @@ func show(found creatorcontent.Found, removing bool) int {
 		}
 		if going++; going == 1 {
 			if removing {
-				fmt.Println("To be removed:")
+				fmt.Println("To be removed, or made plain where somebody else made it:")
 			} else {
 				fmt.Println("Restored:")
 			}
@@ -221,6 +244,13 @@ func show(found creatorcontent.Found, removing bool) int {
 		for _, region := range found.Unchecked {
 			fmt.Println("  " + region)
 		}
+	}
+	fmt.Printf("%d textures, meshes, sounds and materials are known to be theirs, besides anything uploaded here.\n", found.Assets)
+	if found.Disputed > 0 {
+		fmt.Printf("%d more were left out, as something here says somebody else made them.\n", found.Disputed)
+	}
+	if found.Uncredited > 0 {
+		fmt.Printf("%d more are on the things above, and nothing says who made them. --assets can.\n", found.Uncredited)
 	}
 	fmt.Printf("%d found, %d left alone, %d regions not checked.\n", len(found.Things), len(found.Things)-going, len(found.Unchecked))
 	return going
