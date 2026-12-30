@@ -392,11 +392,18 @@ bool StaticSceneMirror::synchronize_linkset(
         static_cast<void>(candidate_id);
         if (candidate.parent_id == root_id) children.push_back(&candidate);
     }
-    if (root->phantom) {
-        if (root->volume_detect) {
+    return synchronize_linkset(*root, children, suspend_dynamic);
+}
+
+bool StaticSceneMirror::synchronize_linkset(
+    const scene::Entity& root, const std::vector<const scene::Entity*>& children,
+    bool suspend_dynamic) {
+    const auto root_id = root.id;
+    if (root.phantom) {
+        if (root.volume_detect) {
             // It stops nothing and stays where it is, each prim a sensor of
             // its own so that what entered which is known.
-            if (!synchronize(*root, MotionType::Static, true)) return false;
+            if (!synchronize(root, MotionType::Static, true)) return false;
             for (const auto* child : children)
                 if (!synchronize(*child, MotionType::Static, true)) return false;
             return true;
@@ -405,8 +412,8 @@ bool StaticSceneMirror::synchronize_linkset(
         for (const auto* child : children) static_cast<void>(remove(child->id));
         return true;
     }
-    if (!root->physical || children.empty()) {
-        auto synchronized_root = *root;
+    if (!root.physical || children.empty()) {
+        auto synchronized_root = root;
         if (suspend_dynamic) synchronized_root.physical = false;
         if (!synchronize(synchronized_root)) return false;
         for (const auto* child : children) {
@@ -473,7 +480,7 @@ bool StaticSceneMirror::synchronize_linkset(
         weighted_restitution += mass * restitution;
         weighted_gravity += mass * gravity;
     };
-    add_part(*root, {}, {0.0, 0.0, 0.0, 1.0});
+    add_part(root, {}, {0.0, 0.0, 0.0, 1.0});
     for (const auto* child : children)
         add_part(*child, child->local_position, quaternion(child->local_rotation));
     if (definition.shape.compound_parts.empty()) {
@@ -481,13 +488,13 @@ bool StaticSceneMirror::synchronize_linkset(
         for (const auto* child : children) static_cast<void>(remove(child->id));
         return true;
     }
-    definition.position = root->position;
-    definition.velocity = root->velocity;
+    definition.position = root.position;
+    definition.velocity = root.velocity;
     definition.mass = total_mass;
-    definition.friction = is_vehicle(*root) ? 0.0 : weighted_friction / total_mass;
+    definition.friction = is_vehicle(root) ? 0.0 : weighted_friction / total_mass;
     definition.restitution = weighted_restitution / total_mass;
     definition.gravity_multiplier = weighted_gravity / total_mass;
-    definition.rotation = quaternion(root->rotation);
+    definition.rotation = quaternion(root.rotation);
     const auto replacement = world_.create_body(definition);
     if (replacement == 0) return false;
     if (const auto found = bodies_.find(root_id); found != bodies_.end())
@@ -498,30 +505,38 @@ bool StaticSceneMirror::synchronize_linkset(
 }
 
 void StaticSceneMirror::synchronize(const scene::Scene& scene) {
+    // Children by parent, found in one pass: a search of the whole scene for
+    // each object's children takes over half a minute at 43,000 prims.
+    std::unordered_map<scene::EntityId, std::vector<const scene::Entity*>> children_of;
+    for (const auto& [entity_id, entity] : scene.entities()) {
+        static_cast<void>(entity_id);
+        if (entity.parent_id != 0) children_of[entity.parent_id].push_back(&entity);
+    }
+    const std::vector<const scene::Entity*> none;
     std::unordered_set<scene::EntityId> present;
     for (const auto& [entity_id, entity] : scene.entities()) {
         if (entity.parent_id != 0) continue;
-        if (!synchronize_linkset(scene, entity_id)) continue;
+        const auto found = children_of.find(entity_id);
+        const auto& children = found == children_of.end() ? none : found->second;
+        if (!synchronize_linkset(entity, children, false)) continue;
         const bool collidable_child = std::any_of(
-            scene.entities().begin(), scene.entities().end(), [&](const auto& entry) {
-                const auto& child = entry.second;
-                return child.parent_id == entity_id && !child.object_id.empty() &&
-                    !child.phantom && scene::has_solid_shape(child);
+            children.begin(), children.end(), [](const auto* child) {
+                return !child->object_id.empty() && !child->phantom &&
+                    scene::has_solid_shape(*child);
             });
         if (!entity.object_id.empty() && !entity.phantom &&
             (scene::has_solid_shape(entity) || (entity.physical && collidable_child)))
             present.insert(entity_id);
         if (entity.phantom && entity.volume_detect) {
             if (!entity.object_id.empty() && scene::has_solid_shape(entity)) present.insert(entity_id);
-            for (const auto& [child_id, child] : scene.entities())
-                if (child.parent_id == entity_id && !child.object_id.empty() &&
-                    scene::has_solid_shape(child))
-                    present.insert(child_id);
+            for (const auto* child : children)
+                if (!child->object_id.empty() && scene::has_solid_shape(*child))
+                    present.insert(child->id);
         } else if (!entity.physical) {
-            for (const auto& [child_id, child] : scene.entities())
-                if (child.parent_id == entity_id && !child.object_id.empty() && !child.phantom &&
-                    scene::has_solid_shape(child))
-                    present.insert(child_id);
+            for (const auto* child : children)
+                if (!child->object_id.empty() && !child->phantom &&
+                    scene::has_solid_shape(*child))
+                    present.insert(child->id);
         }
     }
     for (auto iterator = bodies_.begin(); iterator != bodies_.end();) {

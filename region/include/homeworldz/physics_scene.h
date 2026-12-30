@@ -5,6 +5,7 @@
 
 #include <cstddef>
 #include <unordered_map>
+#include <vector>
 
 namespace homeworldz::physics {
 
@@ -65,6 +66,10 @@ public:
     std::size_t size() const { return bodies_.size(); }
 
 private:
+    bool synchronize_linkset(const scene::Entity& root,
+                             const std::vector<const scene::Entity*>& children,
+                             bool suspend_dynamic);
+
     World& world_;
     std::unordered_map<scene::EntityId, BodyId> bodies_;
 };
