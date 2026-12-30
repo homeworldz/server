@@ -15121,7 +15121,7 @@ int main(int argc, char* argv[]) {
                                                   << ",\"answered\":" << answer.elements.size()
                                                   << "}" << std::endl;
                                     }
-                                    bool scene_changed = false;
+                                    std::set<homeworldz::scene::EntityId> changed;
                                     for (const auto& placement : definitions) {
                                         const auto* definition = placement.definition;
                                         const auto parsed =
@@ -15215,7 +15215,7 @@ int main(int argc, char* argv[]) {
                                             homeworldz::texture_entry::encode(*decoded);
                                         if (rewritten == target->texture_entry) continue;
                                         target->texture_entry = std::move(rewritten);
-                                        scene_changed = true;
+                                        changed.insert(target->id);
                                         std::cout << "{\"level\":\"info\",\"message\":\"material"
                                                      " applied to face\",\"localId\":"
                                                   << *placement.local_id << ",\"face\":" << face
@@ -15224,7 +15224,7 @@ int main(int argc, char* argv[]) {
                                                          removing ? "removed" : text)
                                                   << "}" << std::endl;
                                     }
-                                    if (scene_changed) {
+                                    if (!changed.empty()) {
                                         try {
                                             storage->save_snapshot(scene);
                                         } catch (const std::exception& error) {
@@ -15233,6 +15233,11 @@ int main(int argc, char* argv[]) {
                                                       << homeworldz::api::json_string(error.what())
                                                       << "}" << std::endl;
                                         }
+                                        // Everybody here sees it, not only who
+                                        // made the change.
+                                        for (const auto id : changed)
+                                            if (const auto* prim = scene.find(id))
+                                                broadcast_object_update(*prim, std::chrono::steady_clock::now());
                                     }
                                 }
                             }
