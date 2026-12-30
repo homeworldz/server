@@ -20,6 +20,12 @@ settings on a new grid. The standard default-day settings asset is sourced
 from OpenSimulator's BSD-licensed asset set; its upstream notice is retained
 beside the asset.
 
+Among them are the 21 tree and 5 grass textures that viewers' `trees.xml` and
+`grass.xml` name. Without them a tree is drawn grey. They are Linden Research's
+own, released in its viewer artwork package under Creative Commons
+Attribution-ShareAlike 3.0, and unchanged here; the notice is in
+`HALCYON-ASSET-LICENSES.txt`.
+
 `viewer-standard/animations/` holds the Second Life standard animations — stand,
 walk, sit, fly and the rest — by the UUID a viewer fetches. They are Linden
 Research's own files, under the **LGPL 2.1 rather than this repository's MIT
