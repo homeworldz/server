@@ -190,6 +190,9 @@ void make_box(scene::Entity& prim) {
     prim.physics_shape_type = box.physics_shape_type;
     prim.sculpt_id.clear();
     prim.sculpt_type = 0;
+    prim.flexible.clear();
+    prim.plant = 0;
+    prim.species = 0;
 }
 
 // Runs over every value a field has: the one most faces share, and the others.
@@ -254,6 +257,7 @@ Blanked blank_prim(scene::Entity& prim, const CreatorRequest& request, bool prim
     if (!theirs) return did;
     make_box(prim);
     prim.texture_animation.clear();
+    prim.light.clear();
     prim.creator_id = nobody;
     return {.prims = 1};
 }

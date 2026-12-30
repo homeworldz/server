@@ -195,12 +195,12 @@ The tool counts each of these when it meets one.
 
 | In the archive | What happens |
 | --- | --- |
-| Flexible paths, lights, projectors, reflection probes | the prim is restored without it |
+| Projectors, reflection probes | the prim is restored without it |
 | Normal and specular maps, glTF materials, media on faces | the prim is restored without it |
 | Prices, for-sale settings, paid parcel passes | cleared |
 | Collision sounds, stand targets, script access pins, keyframed motion, linkset data | the prim is restored without it |
 | Scripts' saved states and compiled scripts | left out; each script starts afresh from its source |
-| Trees and grass, temporary objects, objects outside the region | left out |
+| Temporary objects, objects outside the region | left out |
 | An item in contents whose asset is not in the archive | left out |
 | Several objects taken as one item, and objects in Halcyon's binary form, inside contents | left out |
 | Damage, resale, pushing, maturity and other region rules; telehubs | not set |

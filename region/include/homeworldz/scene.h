@@ -85,6 +85,15 @@ struct LinksetDatum {
 };
 using LinksetData = std::map<std::string, LinksetDatum>;
 
+constexpr std::uint8_t path_line = 0x10;
+constexpr std::uint8_t path_flexible = 0x80;
+
+// What a viewer draws from its own models: the kind of thing a plant is, as
+// the protocol's PCode numbers them. A viewer makes the second kind of tree.
+constexpr std::uint8_t plant_grass = 95;
+constexpr std::uint8_t plant_new_tree = 111;
+constexpr std::uint8_t plant_tree = 255;
+
 struct Entity {
     EntityId id{};
     std::string name;
@@ -194,6 +203,14 @@ struct Entity {
     double sound_gain{};
     std::uint8_t sound_flags{};
     double sound_radius{};
+    // A flexible path and a light, in the 16 bytes viewers read
+    // (extra_params.h). Empty for none. A prim bends only while its path is
+    // path_flexible too: see is_flexible.
+    std::vector<std::byte> flexible;
+    std::vector<std::byte> light;
+    // One of the plant_ kinds above, and which species of it. Zero is a prim.
+    std::uint8_t plant{};
+    std::uint8_t species{};
     std::string sit_text;
     // The pie menu's label for touching, from llSetTouchText, and where a
     // touch on this prim goes, from llPassTouches: 0 to the root when no
@@ -217,6 +234,21 @@ struct Entity {
 // Whether a script has put a seat on this prim. The offset carries the answer;
 // see the note on Entity::sit_target_position.
 bool has_sit_target(const Entity& entity);
+
+inline bool is_plant(std::uint8_t code) {
+    return code == plant_grass || code == plant_new_tree || code == plant_tree;
+}
+
+// The path is what decides, as it is in a viewer: archives hold many solid
+// prims with a flexible block left over from an old edit.
+inline bool is_flexible(const Entity& entity) { return entity.path_curve == path_flexible; }
+
+// Whether anything can bump into the prim, its object not being phantom. A
+// flexible prim bends only in viewers, each in its own way, so nothing here
+// knows where it is; plants are walked through as in Second Life.
+inline bool has_solid_shape(const Entity& entity) {
+    return entity.physics_shape_type != 0x01 && !is_flexible(entity) && entity.plant == 0;
+}
 
 // Rotations here are a quaternion's x, y and z with w implied non-negative, as
 // every Entity rotation is stored.

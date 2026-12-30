@@ -643,6 +643,28 @@ private:
         expect_string("motion");
         expect(":");
         result.motion = string();
+        if (consume("}")) return result;
+        expect(",");
+        expect_string("flexible");
+        expect(":");
+        result.flexible = bytes();
+        expect(",");
+        expect_string("light");
+        expect(":");
+        result.light = bytes();
+        expect(",");
+        expect_string("plant");
+        expect(":");
+        const auto plant = unsigned_integer();
+        if (plant > 255 || (plant != 0 && !scene::is_plant(static_cast<std::uint8_t>(plant))))
+            fail("a plant is of no known kind");
+        result.plant = static_cast<std::uint8_t>(plant);
+        expect(",");
+        expect_string("species");
+        expect(":");
+        const auto species = unsigned_integer();
+        if (species > 255) fail("a plant's species is outside the supported range");
+        result.species = static_cast<std::uint8_t>(species);
         expect("}");
         return result;
     }
@@ -782,7 +804,8 @@ std::string snapshot_json(const scene::Scene& scene) {
         };
         // What a script has set going: written together, and the hover text
         // before it whenever it is, since only the tail may be left off.
-        const bool moving = !entity->motion.empty();
+        const bool shown = !entity->flexible.empty() || !entity->light.empty() || entity->plant != 0;
+        const bool moving = shown || !entity->motion.empty();
         const bool collisions = moving || entity->volume_detect || entity->pass_collisions;
         const bool touch = collisions || !entity->touch_text.empty() || entity->pass_touches != 0;
         const bool effects = touch || entity->omega.x != 0.0 || entity->omega.y != 0.0 ||
@@ -831,6 +854,10 @@ std::string snapshot_json(const scene::Scene& scene) {
                 json += std::string(",\"volumeDetect\":") + (entity->volume_detect ? "1" : "0") +
                     ",\"passCollisions\":" + (entity->pass_collisions ? "1" : "0");
             if (moving) json += ",\"motion\":" + api::json_string(entity->motion);
+            if (shown)
+                json += ",\"flexible\":\"" + hex(entity->flexible) + "\",\"light\":\"" +
+                    hex(entity->light) + "\",\"plant\":" + std::to_string(entity->plant) +
+                    ",\"species\":" + std::to_string(entity->species);
         }
         json += "}";
     }

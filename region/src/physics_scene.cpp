@@ -149,7 +149,7 @@ double entity_mass(const scene::Entity& entity) {
 
 double linkset_mass(const scene::Scene& scene, const scene::Entity& root) {
     const auto collidable = [](const scene::Entity& entity) {
-        return !entity.object_id.empty() && !entity.phantom && entity.physics_shape_type != 0x01;
+        return !entity.object_id.empty() && !entity.phantom && scene::has_solid_shape(entity);
     };
     double result = collidable(root) ? entity_mass(root) : 0.0;
     for (const auto& [entity_id, child] : scene.entities()) {
@@ -300,7 +300,7 @@ static bool is_vehicle(const scene::Entity& entity) {
 bool StaticSceneMirror::synchronize(
     const scene::Entity& entity, std::optional<MotionType> linked_motion, bool sensor) {
     if (entity.object_id.empty() || (entity.parent_id != 0 && !linked_motion) ||
-        (entity.phantom && !sensor) || entity.physics_shape_type == 0x01) {
+        (entity.phantom && !sensor) || !scene::has_solid_shape(entity)) {
         static_cast<void>(remove(entity.id));
         return true;
     }
@@ -382,7 +382,7 @@ bool StaticSceneMirror::synchronize_linkset(
     const auto part_for = [&](const scene::Entity& entity, scene::Vector3 position,
                               std::array<double, 4> rotation)
         -> std::optional<CompoundShapePart> {
-        if (entity.phantom || entity.physics_shape_type == 0x01 || entity.object_id.empty())
+        if (entity.phantom || !scene::has_solid_shape(entity) || entity.object_id.empty())
             return std::nullopt;
         CompoundShapePart part;
         const auto shape = prim_collision_shape(entity);
@@ -455,21 +455,21 @@ void StaticSceneMirror::synchronize(const scene::Scene& scene) {
             scene.entities().begin(), scene.entities().end(), [&](const auto& entry) {
                 const auto& child = entry.second;
                 return child.parent_id == entity_id && !child.object_id.empty() &&
-                    !child.phantom && child.physics_shape_type != 0x01;
+                    !child.phantom && scene::has_solid_shape(child);
             });
         if (!entity.object_id.empty() && !entity.phantom &&
-            (entity.physics_shape_type != 0x01 || (entity.physical && collidable_child)))
+            (scene::has_solid_shape(entity) || (entity.physical && collidable_child)))
             present.insert(entity_id);
         if (entity.phantom && entity.volume_detect) {
-            if (!entity.object_id.empty() && entity.physics_shape_type != 0x01) present.insert(entity_id);
+            if (!entity.object_id.empty() && scene::has_solid_shape(entity)) present.insert(entity_id);
             for (const auto& [child_id, child] : scene.entities())
                 if (child.parent_id == entity_id && !child.object_id.empty() &&
-                    child.physics_shape_type != 0x01)
+                    scene::has_solid_shape(child))
                     present.insert(child_id);
         } else if (!entity.physical) {
             for (const auto& [child_id, child] : scene.entities())
                 if (child.parent_id == entity_id && !child.object_id.empty() && !child.phantom &&
-                    child.physics_shape_type != 0x01)
+                    scene::has_solid_shape(child))
                     present.insert(child_id);
         }
     }

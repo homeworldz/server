@@ -40,6 +40,7 @@
 #include "homeworldz/llsd_binary.h"
 #include "homeworldz/render_material.h"
 #include "homeworldz/texture_entry.h"
+#include "homeworldz/extra_params.h"
 #include "homeworldz/falcon_runtime.h"
 #include "homeworldz/script/library.h"
 #include "homeworldz/linkset_data.h"
@@ -1489,6 +1490,12 @@ std::optional<homeworldz::viewer::StaticObject> static_object_from_entity(
                                static_cast<float>(entity.omega.z)};
     object.particle_system = entity.particle_system;
     object.texture_animation = entity.texture_animation;
+    object.flexible = entity.flexible;
+    object.light = entity.light;
+    if (entity.plant != 0) {
+        object.pcode = entity.plant;
+        object.species = entity.species;
+    }
     if (const auto sound = homeworldz::viewer::parse_uuid(entity.sound_id)) {
         object.sound_id = *sound;
         object.sound_gain = static_cast<float>(entity.sound_gain);
@@ -1576,6 +1583,10 @@ void apply_object_asset(
     entity.omega = asset.omega;
     entity.particle_system = asset.particle_system;
     entity.texture_animation = asset.texture_animation;
+    entity.flexible = asset.flexible;
+    entity.light = asset.light;
+    entity.plant = asset.plant;
+    entity.species = asset.species;
     entity.linkset_data = asset.linkset_data;
     entity.sound_id = asset.sound_id;
     entity.sound_gain = asset.sound_gain;
@@ -4054,6 +4065,25 @@ int main(int argc, char* argv[]) {
         }
         return written;
     };
+    const auto session_flexible = [](const homeworldz::scene::Entity& entity) {
+        const auto value = homeworldz::scene::is_flexible(entity)
+            ? homeworldz::extra_params::read_flexible(entity.flexible) : std::nullopt;
+        if (!value) return std::string{};
+        return ",\"flexible\":{\"softness\":" + std::to_string(value->softness) +
+            ",\"gravity\":" + std::to_string(value->gravity) + ",\"drag\":" + std::to_string(value->drag) +
+            ",\"wind\":" + std::to_string(value->wind) + ",\"tension\":" + std::to_string(value->tension) +
+            ",\"force\":[" + std::to_string(value->force[0]) + "," + std::to_string(value->force[1]) + "," +
+            std::to_string(value->force[2]) + "]}";
+    };
+    const auto session_light = [](const homeworldz::scene::Entity& entity) {
+        const auto value = homeworldz::extra_params::read_light(entity.light);
+        if (!value) return std::string{};
+        return ",\"light\":{\"color\":[" + std::to_string(value->color[0] / 255.0) + "," +
+            std::to_string(value->color[1] / 255.0) + "," + std::to_string(value->color[2] / 255.0) +
+            "],\"intensity\":" + std::to_string(value->color[3] / 255.0) +
+            ",\"radius\":" + std::to_string(value->radius) +
+            ",\"falloff\":" + std::to_string(value->falloff) + "}";
+    };
     const auto session_object_envelope = [&](const homeworldz::scene::Entity& entity) {
         return homeworldz::session::encode_envelope("object", {},
             "{\"id\":\"" + std::to_string(entity.id) + "\"" +
@@ -4097,6 +4127,11 @@ int main(int argc, char* argv[]) {
                 ",\"particles\":\"" + session_hex(entity.particle_system) + "\"") +
             (entity.texture_animation.empty() ? std::string{} :
                 ",\"textureAnimation\":\"" + session_hex(entity.texture_animation) + "\"") +
+            session_flexible(entity) + session_light(entity) +
+            (entity.plant == 0 ? std::string{} :
+                std::string(",\"plant\":{\"kind\":\"") +
+                    (entity.plant == homeworldz::scene::plant_grass ? "grass" : "tree") +
+                    "\",\"species\":" + std::to_string(entity.species) + "}") +
             "}");
     };
     // Every animation active on this avatar, as formatted ids. The decision about
@@ -21414,7 +21449,8 @@ int main(int argc, char* argv[]) {
                                 // path curve and profile curve keep every basic shape
                                 // and its edited variations while rejecting garbage.
                                 const bool valid_path_curve = update.path_curve == 0x10 ||
-                                    update.path_curve == 0x20 || update.path_curve == 0x30;
+                                    update.path_curve == 0x20 || update.path_curve == 0x30 ||
+                                    update.path_curve == homeworldz::scene::path_flexible;
                                 const bool valid_profile_curve = (update.profile_curve & 0x0f) <= 0x05;
                                 if (!valid_path_curve || !valid_profile_curve ||
                                     entity->owner_id != user_id ||
@@ -21460,6 +21496,55 @@ int main(int argc, char* argv[]) {
                                             static_cast<void>(falcon.dispatch_event(entity->object_id,
                                                 "changed", {homeworldz::script::Value::make_integer(bits)}));
                                 std::cout << "{\"level\":\"info\",\"message\":\"primitive shapes updated\",\"count\":"
+                                          << originals.size() << "}" << std::endl;
+                            }
+                        }
+                        const auto extra_params =
+                            homeworldz::viewer::decode_object_extra_params(packet->payload);
+                        if (extra_params && extra_params->agent_id == identity->agent_id &&
+                            extra_params->session_id == identity->session_id) {
+                            namespace extra = homeworldz::extra_params;
+                            std::unordered_map<homeworldz::scene::EntityId,
+                                homeworldz::scene::Entity> originals;
+                            std::unordered_set<homeworldz::scene::EntityId> requested_entities;
+                            const auto user_id = homeworldz::viewer::format_uuid(identity->agent_id);
+                            for (const auto& update : extra_params->objects) {
+                                auto* entity = scene.find(update.local_id);
+                                if (!entity || !entity_is_editable_object(*entity)) continue;
+                                auto* const kept = extra::place_for(*entity, update.type);
+                                if (!kept) continue;
+                                requested_entities.insert(entity->id);
+                                if (entity->owner_id != user_id ||
+                                    (entity->owner_permissions & homeworldz::scene::permission_modify) == 0)
+                                    continue;
+                                if (update.in_use && !extra::well_formed(update.type, update.data)) continue;
+                                const auto wanted = update.in_use ? update.data : std::vector<std::byte>{};
+                                if (*kept == wanted) continue;
+                                originals.try_emplace(entity->id, *entity);
+                                *kept = wanted;
+                            }
+                            bool persisted = false;
+                            if (!originals.empty()) {
+                                try {
+                                    storage->save_snapshot(scene);
+                                    persisted = true;
+                                } catch (const std::exception& error) {
+                                    for (const auto& [entity_id, original] : originals)
+                                        if (auto* entity = scene.find(entity_id)) *entity = original;
+                                    std::cout << "{\"level\":\"error\",\"message\":\"primitive feature persistence failed\",\"error\":"
+                                              << homeworldz::api::json_string(error.what()) << "}" << std::endl;
+                                }
+                            }
+                            for (const auto entity_id : requested_entities) {
+                                const auto* entity = scene.find(entity_id);
+                                if (!entity) continue;
+                                send_entity_update(*entity, now);
+                                // And to session clients. See the note at multiple_object_update.
+                                if (session_object_visible(*entity))
+                                    deliver_to_embodied(session_object_envelope(*entity));
+                            }
+                            if (persisted) {
+                                std::cout << "{\"level\":\"info\",\"message\":\"primitive features updated\",\"count\":"
                                           << originals.size() << "}" << std::endl;
                             }
                         }
@@ -21634,13 +21719,18 @@ int main(int argc, char* argv[]) {
                             const bool valid_profile_curve = (object_add->profile_curve & 0x0f) <= 0x05;
                             const bool valid_prim_shape = object_add->pcode == 9 &&
                                 valid_path_curve && valid_profile_curve;
+                            // A tree or grass has no shape of its own to check: the
+                            // viewer draws it from its species, sent as the state.
+                            const bool plant = homeworldz::scene::is_plant(object_add->pcode);
+                            // A prim is placed by its middle and a plant by its foot.
+                            const double half = plant ? 0.0 : 0.5;
                             std::optional<homeworldz::scene::Vector3> placement;
                             if (valid_scale && object_add->bypass_raycast) {
                                 const homeworldz::scene::Vector3 ray_end{
                                     object_add->ray_end[0], object_add->ray_end[1], object_add->ray_end[2]};
                                 placement = homeworldz::scene::Vector3{
                                     ray_end.x, ray_end.y,
-                                    ground_height(*terrain_heightmap, ray_end) + object_add->scale[2] * 0.5};
+                                    ground_height(*terrain_heightmap, ray_end) + object_add->scale[2] * half};
                             } else if (valid_scale) {
                                 const auto target_id = homeworldz::viewer::format_uuid(object_add->ray_target_id);
                                 const homeworldz::scene::Entity* target = nullptr;
@@ -21658,9 +21748,9 @@ int main(int argc, char* argv[]) {
                                         target->position, target->scale);
                                     if (intersection) {
                                         placement = homeworldz::scene::Vector3{
-                                            intersection->position.x + intersection->normal.x * object_add->scale[0] * 0.5,
-                                            intersection->position.y + intersection->normal.y * object_add->scale[1] * 0.5,
-                                            intersection->position.z + intersection->normal.z * object_add->scale[2] * 0.5};
+                                            intersection->position.x + intersection->normal.x * object_add->scale[0] * half,
+                                            intersection->position.y + intersection->normal.y * object_add->scale[1] * half,
+                                            intersection->position.z + intersection->normal.z * object_add->scale[2] * half};
                                     }
                                 }
                             }
@@ -21681,7 +21771,7 @@ int main(int argc, char* argv[]) {
                             bool created = false;
                             std::string object_id;
                             homeworldz::scene::EntityId entity_id{};
-                            if (valid_prim_shape && parcel_allows_build &&
+                            if ((valid_prim_shape || plant) && parcel_allows_build &&
                                 valid_position && valid_rotation && object_add->material <= 7) {
                                 object_id = homeworldz::viewer::random_uuid();
                                 const auto owner_id = homeworldz::viewer::format_uuid(identity->agent_id);
@@ -21694,8 +21784,13 @@ int main(int argc, char* argv[]) {
                                     entity->rotation = {object_add->rotation[0], object_add->rotation[1],
                                                         object_add->rotation[2]};
                                     entity->material = object_add->material;
-                                    entity->physical = (object_add->add_flags & add_use_physics) != 0;
+                                    entity->physical = !plant && (object_add->add_flags & add_use_physics) != 0;
                                     entity->temporary = (object_add->add_flags & add_temporary) != 0;
+                                    if (plant) {
+                                        entity->plant = object_add->pcode;
+                                        entity->species = object_add->state;
+                                        entity->phantom = true;
+                                    }
                                     entity->path_curve = object_add->path_curve;
                                     entity->profile_curve = object_add->profile_curve;
                                     entity->path_begin = object_add->path_begin;
@@ -21986,13 +22081,15 @@ int main(int argc, char* argv[]) {
                                     const auto content = read_federated_asset(item->asset_id);
                                     const auto linkset = read_linkset(content);
                                     const auto* asset = linkset ? &linkset->root : nullptr;
+                                    // A prim is placed by its middle and a plant by its foot.
+                                    const double half = asset && asset->plant != 0 ? 0.0 : 0.5;
                                     std::optional<homeworldz::scene::Vector3> placement;
                                     if (asset && rez->bypass_raycast) {
                                         const homeworldz::scene::Vector3 ray_end{
                                             rez->ray_end[0], rez->ray_end[1], rez->ray_end[2]};
                                         placement = homeworldz::scene::Vector3{
                                             ray_end.x, ray_end.y,
-                                            ground_height(*terrain_heightmap, ray_end) + asset->scale.z * 0.5};
+                                            ground_height(*terrain_heightmap, ray_end) + asset->scale.z * half};
                                     } else if (asset) {
                                         const auto target_id = homeworldz::viewer::format_uuid(rez->ray_target_id);
                                         const homeworldz::scene::Entity* target = nullptr;
@@ -22010,16 +22107,16 @@ int main(int argc, char* argv[]) {
                                                 target->position, target->scale);
                                             if (intersection) {
                                                 placement = homeworldz::scene::Vector3{
-                                                    intersection->position.x + intersection->normal.x * asset->scale.x * 0.5,
-                                                    intersection->position.y + intersection->normal.y * asset->scale.y * 0.5,
-                                                    intersection->position.z + intersection->normal.z * asset->scale.z * 0.5};
+                                                    intersection->position.x + intersection->normal.x * asset->scale.x * half,
+                                                    intersection->position.y + intersection->normal.y * asset->scale.y * half,
+                                                    intersection->position.z + intersection->normal.z * asset->scale.z * half};
                                             }
                                         } else {
                                             const homeworldz::scene::Vector3 ray_end{
                                                 rez->ray_end[0], rez->ray_end[1], rez->ray_end[2]};
                                             placement = homeworldz::scene::Vector3{
                                                 ray_end.x, ray_end.y,
-                                                ground_height(*terrain_heightmap, ray_end) + asset->scale.z * 0.5};
+                                                ground_height(*terrain_heightmap, ray_end) + asset->scale.z * half};
                                         }
                                     }
                                     const bool valid_position = placement &&

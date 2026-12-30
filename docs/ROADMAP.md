@@ -224,6 +224,8 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 
 ### Content creation and inventory breadth
 
+- [x] Make prims flexible and light them from a viewer.
+- [x] Plant and keep trees and grass.
 - [ ] Complete viewer building workflows for linksets, materials, sculpt, animation, sound, gesture, notecard, landmark, and script content.
 - [ ] Store mesh collision sources separately from visual LODs.
 - [ ] Implement upload, validation, and inventory creation for every supported asset type.
@@ -292,6 +294,7 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Read notecards and answer avatar lookups through the `dataserver` event.
 - [x] Move, turn, resize, recolour, and retexture prims from scripts, and delete objects with `llDie`.
 - [x] Spin prims, emit particles, animate textures, and play sounds from scripts.
+- [x] Make prims flexible and light them from scripts.
 - [x] Send instant messages, give inventory, and rez objects from scripts.
 - [x] Sense nearby avatars and objects with `llSensor`, and cast rays with `llCastRay`.
 - [x] Keep linkset data with an object across restarts, takes, and crossings.

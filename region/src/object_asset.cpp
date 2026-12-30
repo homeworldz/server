@@ -1,5 +1,7 @@
 #include "homeworldz/object_asset.h"
 
+#include "homeworldz/extra_params.h"
+
 #include "homeworldz/linkset_data.h"
 #include "homeworldz/texture_entry.h"
 
@@ -405,6 +407,19 @@ std::string object_json(const scene::Entity& entity, bool child, const ScriptSta
         }
         result += '"';
     }
+    for (const auto& [key, block] : {std::pair{",\"flexible\":\"", &entity.flexible},
+                                     std::pair{",\"light\":\"", &entity.light}}) {
+        if (block->empty()) continue;
+        result += key;
+        for (const auto byte : *block) {
+            result += hex[std::to_integer<unsigned>(byte) >> 4];
+            result += hex[std::to_integer<unsigned>(byte) & 0x0f];
+        }
+        result += '"';
+    }
+    if (entity.plant != 0)
+        result += ",\"plant\":" + std::to_string(entity.plant) + ",\"species\":" +
+            std::to_string(entity.species);
     if (!entity.linkset_data.empty()) {
         result += ",\"linksetData\":\"";
         for (const auto byte : region::pack_linkset_data(entity.linkset_data)) {
@@ -710,6 +725,17 @@ std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content
     };
     result.particle_system = bytes_after(R"("particles":")");
     result.texture_animation = bytes_after(R"("textureAnim":")");
+    if (auto flexible = bytes_after(R"("flexible":")"); extra_params::read_flexible(flexible))
+        result.flexible = std::move(flexible);
+    if (auto light = bytes_after(R"("light":")"); extra_params::read_light(light))
+        result.light = std::move(light);
+    if (const auto plant = integer_after<unsigned>(text, R"("plant":)");
+        plant && *plant <= 255 && scene::is_plant(static_cast<std::uint8_t>(*plant))) {
+        const auto species = integer_after<unsigned>(text, R"("species":)");
+        if (!species || *species > 255) return std::nullopt;
+        result.plant = static_cast<std::uint8_t>(*plant);
+        result.species = static_cast<std::uint8_t>(*species);
+    }
     result.linkset_data = region::unpack_linkset_data(bytes_after(R"("linksetData":")"));
     if (auto sound = string_after(text, R"("sound":")")) {
         std::size_t from = 0;

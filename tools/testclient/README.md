@@ -151,6 +151,12 @@ bake as a viewer does. The region must go on answering all the while.
 Welcome, where the other must see it at once, then take it and put it down in
 Sandbox, which must know what the maps are.
 
+## Features test (two bots)
+
+`run-local.sh features` has a bot make a box flexible and light it in Welcome,
+where the other must see both and may change neither, then take it and put it
+down in Sandbox, and plant a tree and some grass there.
+
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 
 `grid/internal/httpapi/viewer_login.go` vs LMV `LoginResponseData.cs`:

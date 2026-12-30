@@ -528,6 +528,18 @@ struct ObjectShape : AgentMessage {
     std::vector<ObjectShapeUpdate> objects;
 };
 
+// One of a prim's ExtraParams blocks set, or taken away when not in use.
+struct ObjectExtraParamsUpdate {
+    std::uint32_t local_id{};
+    std::uint16_t type{};
+    bool in_use{};
+    std::vector<std::byte> data;
+};
+
+struct ObjectExtraParams : AgentMessage {
+    std::vector<ObjectExtraParamsUpdate> objects;
+};
+
 struct ObjectImageUpdate {
     std::uint32_t local_id{};
     std::vector<std::byte> texture_entry;
@@ -1127,6 +1139,11 @@ struct StaticObject {
     std::array<float, 3> angular_velocity{};
     std::vector<std::byte> particle_system;
     std::vector<std::byte> texture_animation;
+    // The flexible path (0x10) and light (0x20) blocks of the ExtraParams.
+    std::vector<std::byte> flexible;
+    std::vector<std::byte> light;
+    // Which tree or grass, when pcode says it is one.
+    std::uint8_t species{};
     Uuid sound_id{};
     float sound_gain{};
     std::uint8_t sound_flags{};
@@ -1369,6 +1386,7 @@ std::optional<ObjectDuplicate> decode_object_duplicate(std::span<const std::byte
 std::optional<ObjectMaterial> decode_object_material(std::span<const std::byte> payload);
 std::optional<ObjectClickAction> decode_object_click_action(std::span<const std::byte> payload);
 std::optional<ObjectShape> decode_object_shape(std::span<const std::byte> payload);
+std::optional<ObjectExtraParams> decode_object_extra_params(std::span<const std::byte> payload);
 std::optional<ObjectImage> decode_object_image(std::span<const std::byte> payload);
 std::optional<ObjectFlagUpdate> decode_object_flag_update(std::span<const std::byte> payload);
 std::optional<RequestObjectPropertiesFamily> decode_request_object_properties_family(

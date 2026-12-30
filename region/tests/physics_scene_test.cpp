@@ -118,6 +118,13 @@ int main() {
     entity.physics_friction = 0.7;
     entity.physics_restitution = 0.25;
     entity.physics_gravity_multiplier = 1.5;
+    // A flexible prim and a tree are walked through; the same prim is not.
+    for (int kind = 0; kind < 3; ++kind) {
+        auto soft = entity;
+        if (kind == 1) soft.path_curve = homeworldz::scene::path_flexible;
+        if (kind == 2) soft.plant = homeworldz::scene::plant_tree;
+        if (!mirror.synchronize(soft) || mirror.size() != (kind == 0 ? 1U : 0U)) return 90 + kind;
+    }
     if (!mirror.synchronize(entity) || mirror.size() != 1 ||
         world.last_definition.motion != physics::MotionType::Dynamic ||
         !close(world.last_definition.mass, 3000.0) ||

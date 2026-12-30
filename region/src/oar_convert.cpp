@@ -3,6 +3,7 @@
 #include "homeworldz/oar_restore.h"
 
 #include "homeworldz/api_models.h"
+#include "homeworldz/extra_params.h"
 #include "homeworldz/llsd_xml.h"
 #include "homeworldz/object_asset.h"
 #include "homeworldz/physics_scene.h"
@@ -34,7 +35,7 @@ using api::json_string;
 constexpr std::string_view no_id = "00000000-0000-0000-0000-000000000000";
 // Raised when conversion writes different bytes for the same archive, since an
 // asset's bytes never change under its id.
-constexpr std::string_view conversion_version = "oar-1";
+constexpr std::string_view conversion_version = "oar-2";
 constexpr std::size_t maximum_name = 255;
 constexpr std::size_t maximum_url = 1023;
 // What is held in memory at once: everything but textures, sounds, animations
@@ -370,8 +371,10 @@ struct Converter {
             const auto size = byte(at + 2) | byte(at + 3) << 8 | byte(at + 4) << 16 | byte(at + 5) << 24;
             at += 6;
             if (size > bytes.size() - at) break;
-            if (type == 0x10) lost.insert("flexible path");
-            else if (type == 0x20) lost.insert("light");
+            const auto block = std::span(bytes).subspan(at, size);
+            if (auto* place = extra_params::place_for(prim, type)) {
+                if (extra_params::well_formed(type, block)) place->assign(block.begin(), block.end());
+            }
             else if (type == 0x40) lost.insert("projected light");
             else if (type == 0x80) lost.insert("glTF materials on faces");
             else if (type == 0x90) lost.insert("reflection probe");
@@ -388,9 +391,12 @@ struct Converter {
     void shape_of(const XmlNode& part, scene::Entity& prim, std::set<std::string>& lost) {
         const auto* shape = part.find("Shape");
         if (!shape) bad("a prim has no shape");
-        if (const auto code = integer(text_of(*shape, "PCode"), 9); code != 9)
-            bad(code == 95 || code == 111 || code == 255 ? "trees and grass are not supported"
-                                                         : "it is not a prim");
+        if (const auto code = integer(text_of(*shape, "PCode"), 9); code != 9) {
+            if (code < 0 || code > 255 || !scene::is_plant(static_cast<std::uint8_t>(code)))
+                bad("it is not a prim");
+            prim.plant = static_cast<std::uint8_t>(code);
+            prim.species = shape_byte(*shape, "State");
+        }
         prim.path_curve = shape_byte(*shape, "PathCurve", 0x10);
         prim.path_begin = shape_word(*shape, "PathBegin");
         prim.path_end = shape_word(*shape, "PathEnd");
@@ -418,8 +424,22 @@ struct Converter {
         extra_parameters(*shape, prim, lost);
         if (!prim.sculpt_id.empty())
             prim.sculpt_id = prim.sculpt_id == no_id ? std::string{} : asset(prim.sculpt_id);
-        if (boolean(text_of(*shape, "FlexiEntry"))) lost.insert("flexible path");
-        if (boolean(text_of(*shape, "LightEntry"))) lost.insert("light");
+        // Beside ExtraParams, the same values are written out one by one.
+        const auto number = [&](std::string_view name) { return real(text_of(*shape, name), 0.0); };
+        if (prim.flexible.empty() && boolean(text_of(*shape, "FlexiEntry"))) {
+            prim.flexible = extra_params::pack(extra_params::Flexible{
+                static_cast<int>(std::clamp<std::int64_t>(integer(text_of(*shape, "FlexiSoftness"), 0), 0, 3)),
+                number("FlexiTension"), number("FlexiDrag"), number("FlexiGravity"), number("FlexiWind"),
+                {number("FlexiForceX"), number("FlexiForceY"), number("FlexiForceZ")}});
+        }
+        if (prim.light.empty() && boolean(text_of(*shape, "LightEntry"))) {
+            const auto part = [&](std::string_view name) {
+                return static_cast<std::uint8_t>(std::lround(std::clamp(number(name), 0.0, 1.0) * 255.0));
+            };
+            prim.light = extra_params::pack(extra_params::Light{
+                {part("LightColorR"), part("LightColorG"), part("LightColorB"), part("LightIntensity")},
+                number("LightRadius"), number("LightCutoff"), number("LightFalloff")});
+        }
         if (boolean(text_of(*shape, "ProjectionEntry"))) lost.insert("projected light");
         if (const auto* media = shape->find("Media");
             media && (!trim(media->text).empty() || !media->children.empty()))

@@ -1,5 +1,6 @@
 #include "homeworldz/script_prim.h"
 
+#include "homeworldz/extra_params.h"
 #include "homeworldz/mesh_publish.h"
 #include "homeworldz/texture_entry.h"
 #include "homeworldz/viewer_protocol.h"
@@ -23,7 +24,7 @@ enum Shape { box, cylinder, prism, sphere, torus, tube, ring, sculpt };
 Shape shape_of(const scene::Entity& prim) {
     if (prim.sculpt_type != 0 || !prim.sculpt_id.empty()) return sculpt;
     const auto profile = prim.profile_curve & 0x0F;
-    if ((prim.path_curve & 0xF0) == 0x10) {
+    if ((prim.path_curve & 0xF0) == scene::path_line || scene::is_flexible(prim)) {
         if (profile == 0) return cylinder;
         if (profile == 3) return prism;
         return box;
@@ -272,8 +273,6 @@ enum Rule : std::int32_t {
 // How many values follow a rule the region reads past without keeping.
 int passed_over(std::int32_t rule) {
     switch (rule) {
-    case rule_flexible: return 7;
-    case rule_point_light: return 5;
     case rule_cast_shadows: return 1;
     case rule_specular: return 8;
     case rule_normal: return 5;
@@ -330,7 +329,7 @@ bool set_shape(scene::Entity& prim, const std::vector<Value>& rules, std::size_t
         const auto* top_size = take(is_vector);
         const auto* top_shear = take(is_vector);
         if (!top_size || !top_shear) return false;
-        next.path_curve = 0x10;
+        next.path_curve = scene::is_flexible(prim) ? scene::path_flexible : scene::path_line;
         next.profile_curve = static_cast<std::uint8_t>(
             hole_bits | (shape == box ? 1 : shape == cylinder ? 0 : 3));
         next.profile_begin = cut_units(cut_begin);
@@ -735,6 +734,41 @@ PrimChanges set_prim_params(std::vector<scene::Entity*> targets,
                 }
                 break;
             }
+            case rule_flexible: {
+                std::int32_t on = 0, softness = 0;
+                extra_params::Flexible flexible;
+                if (!(understood = whole(on) && whole(softness) && real(flexible.gravity) &&
+                                   real(flexible.drag) && real(flexible.wind) &&
+                                   real(flexible.tension) && vector(flexible.force)))
+                    break;
+                flexible.softness = softness;
+                const bool was = scene::is_flexible(*prim);
+                const auto before = prim->flexible;
+                extra_params::set_flexible(
+                    *prim, on != 0 ? std::optional(flexible) : std::nullopt);
+                if (was != scene::is_flexible(*prim))
+                    changed |= prim_changed | prim_reshaped | prim_shape_changed;
+                else if (before != prim->flexible)
+                    changed |= prim_changed;
+                break;
+            }
+            case rule_point_light: {
+                std::int32_t on = 0;
+                std::array<double, 3> colour{};
+                double intensity = 0.0;
+                extra_params::Light light;
+                if (!(understood = whole(on) && vector(colour) && real(intensity) && real(light.radius) &&
+                                   real(light.falloff)))
+                    break;
+                light.color = {unit_byte(colour[0]), unit_byte(colour[1]), unit_byte(colour[2]),
+                               unit_byte(intensity)};
+                auto packed = on != 0 ? extra_params::pack(light) : std::vector<std::byte>{};
+                if (packed != prim->light) {
+                    prim->light = std::move(packed);
+                    changed |= prim_changed;
+                }
+                break;
+            }
             case rule_click_action: {
                 std::int32_t action = 0;
                 if (!(understood = whole(action))) break;
@@ -835,6 +869,30 @@ std::vector<Value> get_prim_params(std::vector<scene::Entity*> targets,
                                          : Value::make_vector(0, 0, 0));
                 out.push_back(Value::make_float(rate));
                 out.push_back(Value::make_float(rate > 0.0 ? 1.0 : 0.0));
+                break;
+            }
+            case rule_flexible: {
+                const auto on = scene::is_flexible(*prim)
+                    ? extra_params::read_flexible(prim->flexible) : std::nullopt;
+                const auto value = on.value_or(extra_params::Flexible{});
+                out.push_back(Value::make_integer(on ? 1 : 0));
+                out.push_back(Value::make_integer(value.softness));
+                out.push_back(Value::make_float(value.gravity));
+                out.push_back(Value::make_float(value.drag));
+                out.push_back(Value::make_float(value.wind));
+                out.push_back(Value::make_float(value.tension));
+                out.push_back(Value::make_vector(value.force[0], value.force[1], value.force[2]));
+                break;
+            }
+            case rule_point_light: {
+                const auto on = extra_params::read_light(prim->light);
+                const auto value = on.value_or(extra_params::Light{});
+                out.push_back(Value::make_integer(on ? 1 : 0));
+                out.push_back(Value::make_vector(value.color[0] / 255.0, value.color[1] / 255.0,
+                                                 value.color[2] / 255.0));
+                out.push_back(Value::make_float(value.color[3] / 255.0));
+                out.push_back(Value::make_float(value.radius));
+                out.push_back(Value::make_float(value.falloff));
                 break;
             }
             case rule_click_action: out.push_back(Value::make_integer(prim->click_action)); break;

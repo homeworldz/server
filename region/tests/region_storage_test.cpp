@@ -144,6 +144,10 @@ int main() {
             entity->pass_touches = 2;
             entity->volume_detect = true;
             entity->motion = "1 2 3";
+            entity->flexible = {std::byte{0x85}, std::byte{0x0A}};
+            entity->light = {std::byte{0xFE}};
+            entity->plant = homeworldz::scene::plant_new_tree;
+            entity->species = 17;
             // The prim beside it has a sit camera and no seat: the seat field is
             // written as zero to keep the order, and must not become a seat.
             if (auto* beside = scene.find(second)) {
@@ -185,6 +189,11 @@ int main() {
                 restored_first->touch_text != "Open" || restored_first->pass_touches != 2 ||
                 !restored_first->volume_detect || restored_first->pass_collisions ||
                 restored_first->motion != "1 2 3" ||
+                restored_first->flexible != scene.find(first)->flexible ||
+                restored_first->light != scene.find(first)->light ||
+                restored_first->plant != 111 || restored_first->species != 17 ||
+                (restored_second != nullptr &&
+                 (restored_second->plant != 0 || !restored_second->light.empty())) ||
                 (restored_second != nullptr && (!restored_second->particle_system.empty() ||
                                                 !restored_second->sound_id.empty())) ||
                 (restored_second != nullptr && !restored_second->hover_text.empty()) ||

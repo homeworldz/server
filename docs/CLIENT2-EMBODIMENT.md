@@ -508,6 +508,12 @@ loses nothing it had before:
   Life ParticleSystem and TextureAnim blocks, as a viewer receives them).
   A change to any of them sends the whole `object` again, so a field gone
   from a later message has been turned off.
+- `object` also gains, since 2026-12-30, each absent unless the prim has it:
+  `flexible: {softness, gravity, drag, wind, tension, force: [x,y,z]}` (the
+  prim bends along its own z in the client and nothing collides with it),
+  `light: {color: [r,g,b], intensity, radius, falloff}` (linear colour, 0-1),
+  and `plant: {kind, species}` where `kind` is `"tree"` or `"grass"` and
+  `species` is the viewers' number for it. A plant has no prim shape to draw.
 - `chat` gains `kind?` and `ownerId?` for what a script says to one person:
   `"owner"` (llOwnerSay), `"direct"` (llRegionSayTo), `"im"`
   (llInstantMessage). `fromId` is then the object's id. Sent to that

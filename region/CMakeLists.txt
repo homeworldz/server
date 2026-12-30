@@ -4,6 +4,7 @@ add_library(homeworldz-region-core
   src/outfit_baker.cpp
   src/avatar_controller.cpp
   src/api_models.cpp
+  src/extra_params.cpp
   src/falcon_runtime.cpp
   src/grid_client.cpp
   src/bake.cpp
@@ -207,6 +208,9 @@ add_test(NAME region-seed-capabilities COMMAND homeworldz-seed-capabilities-test
 add_executable(homeworldz-texture-entry-tests tests/texture_entry_test.cpp)
 target_link_libraries(homeworldz-texture-entry-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-texture-entry COMMAND homeworldz-texture-entry-tests)
+add_executable(homeworldz-extra-params-tests tests/extra_params_test.cpp)
+target_link_libraries(homeworldz-extra-params-tests PRIVATE homeworldz-region-core)
+add_test(NAME region-extra-params COMMAND homeworldz-extra-params-tests)
 add_executable(homeworldz-script-prim-tests tests/script_prim_test.cpp)
 target_link_libraries(homeworldz-script-prim-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-script-prim COMMAND homeworldz-script-prim-tests)

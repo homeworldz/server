@@ -83,6 +83,10 @@ struct ObjectAsset {
     scene::Vector3 omega;
     std::vector<std::byte> particle_system;
     std::vector<std::byte> texture_animation;
+    std::vector<std::byte> flexible;
+    std::vector<std::byte> light;
+    std::uint8_t plant{};
+    std::uint8_t species{};
     scene::LinksetData linkset_data;
     std::string sound_id;
     double sound_gain{};

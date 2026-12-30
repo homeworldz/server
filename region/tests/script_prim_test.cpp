@@ -175,7 +175,26 @@ void rules() {
     host.root = [](const Entity&) -> const Entity* { return nullptr; };
     changes = region::set_prim_params({&lone}, {
         I(23), I(1), V(1, 1, 1), F(1.0), F(10.0), F(0.75), I(27), S("lit"), I(999), I(27), S("never")}, host);
-    check(lone.name == "lit", "a light is read past and the name after it taken; an unknown rule ends the list");
+    check(lone.name == "lit" && !lone.light.empty(), "a light is set and the name after it taken; an unknown rule ends the list");
+    const auto lit = region::get_prim_params({&lone}, {I(23)}, host);
+    check(lit.size() == 5 && lit[0].integer == 1 && near(lit[1].components[2], 1.0) && near(lit[2].number(), 1.0) &&
+          near(lit[3].number(), 10.0) && near(lit[4].number(), 0.75), "a script reads the light back");
+    changes = region::set_prim_params({&lone}, {
+        I(21), I(1), I(2), F(0.3), F(2.0), F(1.5), F(1.0), V(0.5, 0, -1)}, host);
+    const auto bent = region::get_prim_params({&lone}, {I(21), I(9)}, host);
+    check(homeworldz::scene::is_flexible(lone) && region::changed_event_bits(cube(3), lone) == 0x04 &&
+          bent.size() >= 8 && bent[0].integer == 1 && bent[1].integer == 2 && near(bent[2].number(), 0.3) &&
+          near(bent[3].number(), 2.0) && near(bent[4].number(), 1.5) && near(bent[5].number(), 1.0) &&
+          near(bent[6].components[2], -1.0) && bent[7].integer == 0,
+          "a prim made flexible says so, is still a box, and has changed shape");
+    changes = region::set_prim_params({&lone}, {
+        I(9), I(1), I(0), V(0, 1, 0), F(0.0), V(0, 0, 0), V(1, 1, 0), V(0, 0, 0)}, host);
+    check(homeworldz::scene::is_flexible(lone) && !lone.flexible.empty(), "it stays flexible as a cylinder");
+    changes = region::set_prim_params({&lone}, {
+        I(9), I(3), I(0), V(0, 1, 0), F(0.0), V(0, 0, 0), V(0, 1, 0)}, host);
+    check(region::get_prim_params({&lone}, {I(21)}, host)[0].integer == 0, "but not as a sphere");
+    changes = region::set_prim_params({&lone}, {I(23), I(0), V(0, 0, 0), F(0.0), F(0.0), F(0.0)}, host);
+    check(lone.light.empty() && region::get_prim_params({&lone}, {I(23)}, host)[0].integer == 0, "a light goes out");
 
     // A physical object is not placed by a script.
     lone.physical = true;

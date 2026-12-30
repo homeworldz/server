@@ -1,5 +1,6 @@
 // Region archives, built here and restored into data directories of their own.
 
+#include "homeworldz/extra_params.h"
 #include "homeworldz/oar_restore.h"
 
 #include "homeworldz/object_asset.h"
@@ -199,6 +200,7 @@ struct Prim {
     int link = 0;
     std::string base_mask = "647168"; // everything, Export included
     std::string code = "9";
+    std::string path = "16";
 };
 
 std::string part(const Prim& prim) {
@@ -213,7 +215,7 @@ std::string part(const Prim& prim) {
         "<Description>a &lt;prim&gt; &amp; caf\xC3\xA9 &#x263A;</Description>"
         "<LinkNum>" + std::to_string(prim.link) + "</LinkNum><ClickAction>1</ClickAction><Shape>"
         "<ProfileCurve>1</ProfileCurve><TextureEntry>" + base64(two_textures()) + "</TextureEntry>"
-        "<PathBegin>100</PathBegin><PathCurve>16</PathCurve><PathEnd>200</PathEnd>"
+        "<PathBegin>100</PathBegin><PathCurve>" + prim.path + "</PathCurve><PathEnd>200</PathEnd>"
         "<PathScaleX>150</PathScaleX><PathScaleY>100</PathScaleY><PathTwist>-50</PathTwist>"
         "<PathTaperX>-7</PathTaperX><PCode>" + prim.code + "</PCode><ProfileHollow>25000</ProfileHollow>"
         "<ProfileShape>Square</ProfileShape><HollowShape>Same</HollowShape>" + prim.shape_extra +
@@ -318,7 +320,19 @@ std::vector<File> whole_region() {
     Prim second{.id = "e0000000-0000-4000-8000-000000000002", .name = "Second", .offset_x = 1, .link = 2};
     second.shape_extra = "<SculptEntry>true</SculptEntry>" + guid("SculptTexture", mesh_id) +
         "<SculptType>5</SculptType><FlexiEntry>true</FlexiEntry>";
+    // A light in the block viewers read, and one written out in its parts.
+    const std::vector<std::byte> lamp{std::byte{1}, std::byte{0x20}, {}, std::byte{16}, {}, {}, {},
+        std::byte{255}, std::byte{128}, {}, std::byte{204}, {}, {}, std::byte{0x20}, std::byte{0x41},
+        {}, {}, {}, {}, {}, {}, std::byte{0x40}, std::byte{0x3F}};
+    root.shape_extra = "<ExtraParams>" + base64(lamp) + "</ExtraParams><LightEntry>true</LightEntry>";
     Prim third{.id = "e0000000-0000-4000-8000-000000000003", .name = "Third", .offset_y = 1, .link = 3};
+    third.path = "128";
+    third.shape_extra = "<FlexiSoftness>3</FlexiSoftness><FlexiTension>0.5</FlexiTension><FlexiDrag>1</FlexiDrag>"
+        "<FlexiGravity>0.3</FlexiGravity><FlexiWind>1.5</FlexiWind><FlexiForceX>0.5</FlexiForceX>"
+        "<FlexiForceY>-1</FlexiForceY><FlexiForceZ>0</FlexiForceZ><FlexiEntry>true</FlexiEntry>"
+        "<LightColorR>1</LightColorR><LightColorG>0.5</LightColorG><LightColorB>0</LightColorB>"
+        "<LightIntensity>0.8</LightIntensity><LightRadius>10</LightRadius><LightCutoff>0</LightCutoff>"
+        "<LightFalloff>0.75</LightFalloff><LightEntry>true</LightEntry>";
     files.insert(files.begin(), {"archive.xml", control()});
     // Out of link order, as they may be written.
     files.push_back({"objects/Root_128-064-025__" + root_id + ".xml",
@@ -328,7 +342,11 @@ std::vector<File> whole_region() {
                            .flags = "Physics Phantom", .base_mask = "2147483647"}),
                      part({.id = "e0000000-0000-4000-8000-000000000012", .name = "Old child", .link = 2}))});
     files.push_back({"objects/tree.xml", later_form(part({.id = "e0000000-0000-4000-8000-000000000021",
+                                                         .name = "Tree",
+                                                         .shape_extra = "<State>17</State>",
                                                          .code = "111"}))});
+    files.push_back({"objects/odd.xml", later_form(part({.id = "e0000000-0000-4000-8000-000000000023",
+                                                        .code = "47"}))});
     files.push_back({"objects/outside.xml", later_form(part({.id = "e0000000-0000-4000-8000-000000000022",
                                                             .x = 300}))});
     files.push_back({"objects/broken.xml", "<SceneObjectGroup><SceneObjectPart>"});
@@ -392,13 +410,13 @@ void restores_everything(Fixture& fixture) {
     auto options = for_owner();
     options.people[foreign_creator] = local_creator;
     const auto plan = oar::read_oar(archive, options);
-    CHECK(plan.report.objects == 2);
-    CHECK(plan.report.prims == 5);
+    CHECK(plan.report.objects == 3);
+    CHECK(plan.report.prims == 6);
     CHECK(plan.report.items == 3);
     CHECK(plan.report.scripts == 1);
     CHECK(plan.report.assets == 7); // all but the bytecode
     CHECK(plan.report.missing_assets.contains(absent_id));
-    CHECK(plan.report.dropped.at("flexible path") == 1);
+    CHECK(!plan.report.dropped.contains("flexible path") && !plan.report.dropped.contains("light"));
     CHECK(plan.report.dropped.at("script access pin") == 1);
     const auto left_out = [&](const std::string& what) {
         return std::any_of(plan.report.skipped.begin(), plan.report.skipped.end(), [&](const auto& line) {
@@ -406,7 +424,7 @@ void restores_everything(Fixture& fixture) {
         });
     };
     CHECK(left_out("bytecode"));
-    CHECK(left_out("tree.xml: trees"));
+    CHECK(left_out("odd.xml: it is not a prim"));
     CHECK(left_out("outside.xml: it stands outside"));
     CHECK(left_out("broken.xml: XML"));
     CHECK(left_out("absent script"));
@@ -421,7 +439,9 @@ void restores_everything(Fixture& fixture) {
     const RegionStorage region(data);
     homeworldz::scene::Scene scene;
     CHECK(region.load_snapshot(scene));
-    CHECK(scene.size() == 5);
+    CHECK(scene.size() == 6);
+    const auto* tree = named(scene, "Tree");
+    CHECK(tree && tree->plant == 111 && tree->species == 17 && tree->owner_id == owner);
     const auto* root = named(scene, "Root");
     const auto* second = named(scene, "Second");
     const auto* third = named(scene, "Third");
@@ -454,6 +474,14 @@ void restores_everything(Fixture& fixture) {
     CHECK(near(second->local_position.x, 1) && near(third->local_position.y, 1));
     // Turned a quarter, the child on the root's x stands on the world's y.
     CHECK(near(second->position.x, 128) && near(second->position.y, 65));
+    const homeworldz::extra_params::Light lamp{{255, 128, 0, 204}, 10.0, 0.0, 0.75};
+    CHECK(root->light == homeworldz::extra_params::pack(lamp) && root->plant == 0);
+    CHECK(third->light == homeworldz::extra_params::pack(lamp));
+    CHECK(third->flexible == homeworldz::extra_params::pack(
+        homeworldz::extra_params::Flexible{3, 0.5, 1.0, 0.3, 1.5, {0.5, -1.0, 0.0}}));
+    CHECK(homeworldz::scene::is_flexible(*third));
+    // One said to be flexible whose path is not is kept as said, and stays solid.
+    CHECK(!second->flexible.empty() && homeworldz::scene::has_solid_shape(*second));
     CHECK(second->sculpt_type == 5 && second->sculpt_id == planned(plan, mesh_id)->id);
 
     const auto textures = homeworldz::asset::texture_entry_texture_ids(root->texture_entry);
@@ -605,7 +633,7 @@ void guards_what_is_there(Fixture& fixture) {
     {
         RegionStorage region(data);
         homeworldz::scene::Scene scene;
-        CHECK(region.load_snapshot(scene) && scene.size() == 7);
+        CHECK(region.load_snapshot(scene) && scene.size() == 8);
         const auto* second = named(scene, "Second");
         CHECK(second && scene.find(second->parent_id)->name == "Root");
         CHECK(!region.load_parcels());
@@ -620,14 +648,14 @@ void guards_what_is_there(Fixture& fixture) {
     {
         RegionStorage region(data);
         homeworldz::scene::Scene scene;
-        CHECK(region.load_snapshot(scene) && scene.size() == 6);
+        CHECK(region.load_snapshot(scene) && scene.size() == 7);
         CHECK(!named(scene, "Mine") && named(scene, "Somebody's avatar"));
         CHECK(region.take_script_states().empty());
         CHECK(region.load_parcels().has_value());
     }
     // Back past both, to exactly what was there.
     oar::undo(data);
-    CHECK(oar::scene_size(data) == 6);
+    CHECK(oar::scene_size(data) == 7);
     oar::undo(data);
     CHECK(oar::scene_size(data) == 1);
     CHECK_REFUSED(oar::undo(data), "no restore");

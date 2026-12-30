@@ -163,6 +163,8 @@ constexpr std::array<std::byte, 4> object_click_action_id{
     std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{0x5f}};
 constexpr std::array<std::byte, 4> object_shape_id{
     std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{0x62}};
+constexpr std::array<std::byte, 4> object_extra_params_id{
+    std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{0x63}};
 constexpr std::array<std::byte, 4> object_image_id{
     std::byte{0xff}, std::byte{0xff}, std::byte{0x00}, std::byte{0x60}};
 constexpr std::array<std::byte, 4> object_flag_update_id{
@@ -2259,6 +2261,37 @@ std::optional<ObjectShape> decode_object_shape(std::span<const std::byte> payloa
     return result;
 }
 
+std::optional<ObjectExtraParams> decode_object_extra_params(std::span<const std::byte> payload) {
+    constexpr std::size_t header_size = 37;
+    constexpr std::size_t block_size = 12; // and then the data
+    if (payload.size() < header_size ||
+        !std::equal(object_extra_params_id.begin(), object_extra_params_id.end(), payload.begin()))
+        return std::nullopt;
+    ObjectExtraParams result;
+    std::copy_n(payload.begin() + 4, 16, result.agent_id.begin());
+    std::copy_n(payload.begin() + 20, 16, result.session_id.begin());
+    const auto count = std::to_integer<std::size_t>(payload[36]);
+    if (count == 0) return std::nullopt;
+    std::size_t offset = header_size;
+    for (std::size_t index = 0; index < count; ++index) {
+        if (payload.size() - offset < block_size) return std::nullopt;
+        ObjectExtraParamsUpdate update;
+        update.local_id = read_le_u32(payload, offset);
+        update.type = read_le_u16(payload, offset + 4);
+        update.in_use = payload[offset + 6] != std::byte{};
+        // The size is sent twice; the one that frames the data is believed.
+        const auto size = std::to_integer<std::size_t>(payload[offset + 11]);
+        offset += block_size;
+        if (payload.size() - offset < size) return std::nullopt;
+        const auto data = payload.subspan(offset, size);
+        update.data.assign(data.begin(), data.end());
+        offset += size;
+        result.objects.push_back(std::move(update));
+    }
+    if (offset != payload.size()) return std::nullopt;
+    return result;
+}
+
 std::optional<ObjectImage> decode_object_image(std::span<const std::byte> payload) {
     constexpr std::size_t header_size = 37;
     if (payload.size() < header_size ||
@@ -3722,7 +3755,9 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
     append_le_u16(output, 65535); // full time dilation
     output.push_back(std::byte{1}); // one ObjectData block
     append_le_u32(output, object.local_id);
-    output.push_back(static_cast<std::byte>(object.state));
+    // A viewer reads the species of grass from here, and of a tree from Data.
+    const bool plant = object.pcode == 95 || object.pcode == 111 || object.pcode == 255;
+    output.push_back(static_cast<std::byte>(plant ? object.species : object.state));
     append_uuid(output, object.id);
     append_le_u32(output, 0); // CRC
     output.push_back(static_cast<std::byte>(object.pcode));
@@ -3774,8 +3809,8 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
     if (!append_binary(output, object.texture_entry, 2) ||
         !append_binary(output, object.texture_animation, 1) ||
         !append_binary(output, name_values, 2)) return {}; // texture, animation, name/value
-    const std::array<std::byte, 1> prim_count{std::byte{1}};
-    if (!append_binary(output, prim_count, 2)) return {}; // data
+    const std::array<std::byte, 1> data{plant ? static_cast<std::byte>(object.species) : std::byte{1}};
+    if (!append_binary(output, data, 2)) return {}; // data: the species, or a count of prims
     // Text: at most 254 bytes and the zero that ends it, cut between
     // characters.
     std::vector<std::byte> text;
@@ -3814,7 +3849,19 @@ std::vector<std::byte> encode_static_object_update(std::uint64_t region_handle, 
         std::uint8_t parameters = 0;
         if (object.sculpt_id != Uuid{}) ++parameters;
         if (!object.face_materials.empty()) ++parameters;
+        const std::array blocks{std::pair{std::uint8_t{0x10}, &object.flexible},
+                                std::pair{std::uint8_t{0x20}, &object.light}};
+        for (const auto& [type, block] : blocks)
+            if (!block->empty()) ++parameters;
         extra.push_back(static_cast<std::byte>(parameters));
+        for (const auto& [type, block] : blocks) {
+            if (block->empty()) continue;
+            extra.push_back(static_cast<std::byte>(type)); // u16, little-endian
+            extra.push_back(std::byte{0});
+            extra.push_back(static_cast<std::byte>(block->size())); // u32, little-endian
+            extra.insert(extra.end(), 3, std::byte{});
+            extra.insert(extra.end(), block->begin(), block->end());
+        }
         if (object.sculpt_id != Uuid{}) {
             const std::uint8_t parameter =
                 object.sculpt_type == 5 ? std::uint8_t{0x60} : std::uint8_t{0x30};
