@@ -3872,12 +3872,8 @@ int main(int argc, char* argv[]) {
         // The rotation is stored the way every other rotation on an entity is,
         // as the imaginary part; w is recovered from it.
         prim->sit_target_rotation = {seat.rotation[0], seat.rotation[1], seat.rotation[2]};
-        try {
-            storage->save_snapshot(scene);
-        } catch (const std::exception& error) {
-            std::cerr << "{\"level\":\"error\",\"message\":\"sit target not persisted\",\"error\":"
-                      << homeworldz::api::json_string(error.what()) << "}" << std::endl;
-        }
+        // Kept by the next periodic save. A save of its own stopped a region of
+        // 43,000 prims for most of a second for every chair in it.
         std::cout << "{\"level\":\"info\",\"message\":\"sit target set\",\"objectId\":"
                   << homeworldz::api::json_string(seat.identity.object_id) << ",\"seated\":"
                   << (homeworldz::scene::has_sit_target(*prim) ? "true" : "false") << "}"
@@ -6184,16 +6180,6 @@ int main(int argc, char* argv[]) {
         std::cout << "{\"level\":\"info\",\"message\":\"avatar sat on the ground\",\"agent\":"
                   << homeworldz::api::json_string(live.user_id) << "}" << std::endl;
     };
-    // A prim's sit settings changed: kept, and shown to viewers where they show.
-    const auto persist_sit_settings = [&](const homeworldz::scene::Entity& prim, bool resend) {
-        try {
-            storage->save_snapshot(scene);
-        } catch (const std::exception& error) {
-            std::cerr << "{\"level\":\"error\",\"message\":\"sit settings not persisted\",\"error\":"
-                      << homeworldz::api::json_string(error.what()) << "}" << std::endl;
-        }
-        if (resend) send_entity_update(prim, std::chrono::steady_clock::now());
-    };
     // Notecards scripts have read, by asset: each line of their text.
     std::unordered_map<std::string, std::vector<std::string>> script_notecards;
     // The number each script-rezzed prim was rezzed with (llGetStartParameter),
@@ -6900,7 +6886,6 @@ int main(int argc, char* argv[]) {
                     target->sit_target_position = as_vector(args[1]);
                     target->sit_target_rotation = as_rotation(args[2]);
                 }
-            persist_sit_settings(*prim, false);
             return std::nullopt;
         }
         if (name == "llUnSit" && args.size() == 1) {
@@ -6916,7 +6901,6 @@ int main(int argc, char* argv[]) {
         if (name == "llSetSitText" && args.size() == 1) {
             if (prim->sit_text != args[0].str) {
                 prim->sit_text = args[0].str;
-                persist_sit_settings(*prim, false);
             }
             return std::nullopt;
         }
@@ -7018,7 +7002,7 @@ int main(int argc, char* argv[]) {
             const auto action = static_cast<std::uint8_t>(args[0].integer);
             if (prim->click_action != action) {
                 prim->click_action = action;
-                persist_sit_settings(*prim, true);
+                send_entity_update(*prim, std::chrono::steady_clock::now());
             }
             return std::nullopt;
         }
@@ -7028,7 +7012,6 @@ int main(int argc, char* argv[]) {
             const auto wanted = as_vector(args[0]);
             if (offset.x != wanted.x || offset.y != wanted.y || offset.z != wanted.z) {
                 offset = wanted;
-                persist_sit_settings(*prim, false);
             }
             return std::nullopt;
         }
@@ -24684,16 +24667,17 @@ int main(int argc, char* argv[]) {
                       << root_id << ",\"parts\":" << part_ids.size() << "}" << std::endl;
         }
         previous_tick = now;
-        if (now >= next_snapshot) {
-            try {
-                storage->save_snapshot(scene);
+        try {
+            static_cast<void>(storage->finish_snapshot());
+            if (now >= next_snapshot) {
+                storage->begin_snapshot(scene);
                 next_snapshot = now + std::chrono::seconds(30);
-            } catch (const std::exception& error) {
-                std::cerr << "{\"level\":\"error\",\"message\":\"save scene snapshot failed\",\"error\":"
-                          << homeworldz::api::json_string(error.what()) << "}" << std::endl;
-                exit_code = 1;
-                running = false;
             }
+        } catch (const std::exception& error) {
+            std::cerr << "{\"level\":\"error\",\"message\":\"save scene snapshot failed\",\"error\":"
+                      << homeworldz::api::json_string(error.what()) << "}" << std::endl;
+            exit_code = 1;
+            running = false;
         }
         if (parcels && now >= next_parcel_sweep) {
             next_parcel_sweep = now + std::chrono::seconds(30);

@@ -11,6 +11,8 @@
 #include <charconv>
 #include <cctype>
 #include <chrono>
+#include <cmath>
+#include <concepts>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
@@ -673,6 +675,19 @@ private:
     std::size_t position_{};
 };
 
+// As std::to_string writes it, digit for digit, but several times faster: a
+// snapshot is mostly numbers, and a full region's holds millions of them.
+std::string text(double value) {
+    if (!std::isfinite(value)) return std::to_string(value);
+    std::array<char, 352> digits;
+    const auto end = std::to_chars(digits.data(), digits.data() + digits.size(), value,
+                                   std::chars_format::fixed, 6).ptr;
+    return {digits.data(), end};
+}
+std::string text(float value) { return text(static_cast<double>(value)); }
+template <std::integral Number>
+std::string text(Number value) { return std::to_string(value); }
+
 std::string snapshot_json(const scene::Scene& scene) {
     std::vector<const scene::Entity*> entities;
     entities.reserve(scene.entities().size());
@@ -693,67 +708,69 @@ std::string snapshot_json(const scene::Scene& scene) {
     std::sort(entities.begin(), entities.end(), [](const auto* left, const auto* right) {
         return left->id < right->id;
     });
-    std::string json = "{\"revision\":" + std::to_string(scene.revision()) + ",\"entities\":[";
+    std::string json;
+    json.reserve(entities.size() * 1600);
+    json += "{\"revision\":" + text(scene.revision()) + ",\"entities\":[";
     bool first = true;
     for (const auto* entity : entities) {
         if (!first) json += ',';
         first = false;
-        json += "{\"id\":" + std::to_string(entity->id) + ",\"name\":" + api::json_string(entity->name) +
-                ",\"position\":[" + std::to_string(entity->position.x) + ',' +
-                std::to_string(entity->position.y) + ',' + std::to_string(entity->position.z) +
-                "],\"velocity\":[" + std::to_string(entity->velocity.x) + ',' +
-                std::to_string(entity->velocity.y) + ',' + std::to_string(entity->velocity.z) +
+        json += "{\"id\":" + text(entity->id) + ",\"name\":" + api::json_string(entity->name) +
+                ",\"position\":[" + text(entity->position.x) + ',' +
+                text(entity->position.y) + ',' + text(entity->position.z) +
+                "],\"velocity\":[" + text(entity->velocity.x) + ',' +
+                text(entity->velocity.y) + ',' + text(entity->velocity.z) +
                 "],\"objectId\":" + api::json_string(entity->object_id) +
                 ",\"ownerId\":" + api::json_string(entity->owner_id) +
-                ",\"scale\":[" + std::to_string(entity->scale.x) + ',' +
-                std::to_string(entity->scale.y) + ',' + std::to_string(entity->scale.z) +
-                "],\"material\":" + std::to_string(entity->material) +
+                ",\"scale\":[" + text(entity->scale.x) + ',' +
+                text(entity->scale.y) + ',' + text(entity->scale.z) +
+                "],\"material\":" + text(entity->material) +
                 ",\"creatorId\":" + api::json_string(entity->creator_id) +
-                ",\"basePermissions\":" + std::to_string(entity->base_permissions) +
-                ",\"ownerPermissions\":" + std::to_string(entity->owner_permissions) +
-                ",\"groupPermissions\":" + std::to_string(entity->group_permissions) +
-                ",\"everyonePermissions\":" + std::to_string(entity->everyone_permissions) +
-                ",\"nextOwnerPermissions\":" + std::to_string(entity->next_owner_permissions) +
-                ",\"creationDate\":" + std::to_string(entity->creation_date) +
-                ",\"rotation\":[" + std::to_string(entity->rotation.x) + ',' +
-                std::to_string(entity->rotation.y) + ',' + std::to_string(entity->rotation.z) +
+                ",\"basePermissions\":" + text(entity->base_permissions) +
+                ",\"ownerPermissions\":" + text(entity->owner_permissions) +
+                ",\"groupPermissions\":" + text(entity->group_permissions) +
+                ",\"everyonePermissions\":" + text(entity->everyone_permissions) +
+                ",\"nextOwnerPermissions\":" + text(entity->next_owner_permissions) +
+                ",\"creationDate\":" + text(entity->creation_date) +
+                ",\"rotation\":[" + text(entity->rotation.x) + ',' +
+                text(entity->rotation.y) + ',' + text(entity->rotation.z) +
                 "],\"description\":" + api::json_string(entity->description) +
                 ",\"avatarFlying\":" + (entity->avatar_flying ? "true" : "false") +
                 ",\"physical\":" + (entity->physical ? "true" : "false") +
                 ",\"phantom\":" + (entity->phantom ? "true" : "false") +
-                ",\"physicsShapeType\":" + std::to_string(entity->physics_shape_type) +
-                ",\"physicsDensity\":" + std::to_string(entity->physics_density) +
-                ",\"physicsFriction\":" + std::to_string(entity->physics_friction) +
-                ",\"physicsRestitution\":" + std::to_string(entity->physics_restitution) +
+                ",\"physicsShapeType\":" + text(entity->physics_shape_type) +
+                ",\"physicsDensity\":" + text(entity->physics_density) +
+                ",\"physicsFriction\":" + text(entity->physics_friction) +
+                ",\"physicsRestitution\":" + text(entity->physics_restitution) +
                 ",\"physicsGravityMultiplier\":" +
-                    std::to_string(entity->physics_gravity_multiplier) +
+                    text(entity->physics_gravity_multiplier) +
                 ",\"textureEntry\":" + api::json_string(bytes_to_hex(entity->texture_entry)) +
-                ",\"pathCurve\":" + std::to_string(entity->path_curve) +
-                ",\"profileCurve\":" + std::to_string(entity->profile_curve) +
-                ",\"pathBegin\":" + std::to_string(entity->path_begin) +
-                ",\"pathEnd\":" + std::to_string(entity->path_end) +
-                ",\"pathScaleX\":" + std::to_string(entity->path_scale_x) +
-                ",\"pathScaleY\":" + std::to_string(entity->path_scale_y) +
-                ",\"pathShearX\":" + std::to_string(entity->path_shear_x) +
-                ",\"pathShearY\":" + std::to_string(entity->path_shear_y) +
-                ",\"pathTwist\":" + std::to_string(entity->path_twist) +
-                ",\"pathTwistBegin\":" + std::to_string(entity->path_twist_begin) +
-                ",\"pathRadiusOffset\":" + std::to_string(entity->path_radius_offset) +
-                ",\"pathTaperX\":" + std::to_string(entity->path_taper_x) +
-                ",\"pathTaperY\":" + std::to_string(entity->path_taper_y) +
-                ",\"pathRevolutions\":" + std::to_string(entity->path_revolutions) +
-                ",\"pathSkew\":" + std::to_string(entity->path_skew) +
-                ",\"profileBegin\":" + std::to_string(entity->profile_begin) +
-                ",\"profileEnd\":" + std::to_string(entity->profile_end) +
-                ",\"profileHollow\":" + std::to_string(entity->profile_hollow) +
-                ",\"parentId\":" + std::to_string(entity->parent_id) +
-                ",\"localPosition\":[" + std::to_string(entity->local_position.x) + ',' +
-                std::to_string(entity->local_position.y) + ',' +
-                std::to_string(entity->local_position.z) +
-                "],\"localRotation\":[" + std::to_string(entity->local_rotation.x) + ',' +
-                std::to_string(entity->local_rotation.y) + ',' +
-                std::to_string(entity->local_rotation.z) +
-                "],\"taskInventorySerial\":" + std::to_string(entity->task_inventory_serial) +
+                ",\"pathCurve\":" + text(entity->path_curve) +
+                ",\"profileCurve\":" + text(entity->profile_curve) +
+                ",\"pathBegin\":" + text(entity->path_begin) +
+                ",\"pathEnd\":" + text(entity->path_end) +
+                ",\"pathScaleX\":" + text(entity->path_scale_x) +
+                ",\"pathScaleY\":" + text(entity->path_scale_y) +
+                ",\"pathShearX\":" + text(entity->path_shear_x) +
+                ",\"pathShearY\":" + text(entity->path_shear_y) +
+                ",\"pathTwist\":" + text(entity->path_twist) +
+                ",\"pathTwistBegin\":" + text(entity->path_twist_begin) +
+                ",\"pathRadiusOffset\":" + text(entity->path_radius_offset) +
+                ",\"pathTaperX\":" + text(entity->path_taper_x) +
+                ",\"pathTaperY\":" + text(entity->path_taper_y) +
+                ",\"pathRevolutions\":" + text(entity->path_revolutions) +
+                ",\"pathSkew\":" + text(entity->path_skew) +
+                ",\"profileBegin\":" + text(entity->profile_begin) +
+                ",\"profileEnd\":" + text(entity->profile_end) +
+                ",\"profileHollow\":" + text(entity->profile_hollow) +
+                ",\"parentId\":" + text(entity->parent_id) +
+                ",\"localPosition\":[" + text(entity->local_position.x) + ',' +
+                text(entity->local_position.y) + ',' +
+                text(entity->local_position.z) +
+                "],\"localRotation\":[" + text(entity->local_rotation.x) + ',' +
+                text(entity->local_rotation.y) + ',' +
+                text(entity->local_rotation.z) +
+                "],\"taskInventorySerial\":" + text(entity->task_inventory_serial) +
                 ",\"taskInventory\":[";
         bool first_task_item = true;
         for (const auto& item : entity->task_inventory) {
@@ -767,17 +784,17 @@ std::string snapshot_json(const scene::Scene& scene) {
                 ",\"groupId\":" + api::json_string(item.group_id) +
                 ",\"name\":" + api::json_string(item.name) +
                 ",\"description\":" + api::json_string(item.description) +
-                ",\"assetType\":" + std::to_string(item.asset_type) +
-                ",\"inventoryType\":" + std::to_string(item.inventory_type) +
-                ",\"flags\":" + std::to_string(item.flags) +
-                ",\"basePermissions\":" + std::to_string(item.base_permissions) +
-                ",\"currentPermissions\":" + std::to_string(item.current_permissions) +
-                ",\"groupPermissions\":" + std::to_string(item.group_permissions) +
-                ",\"everyonePermissions\":" + std::to_string(item.everyone_permissions) +
-                ",\"nextPermissions\":" + std::to_string(item.next_permissions) +
-                ",\"saleType\":" + std::to_string(item.sale_type) +
-                ",\"salePrice\":" + std::to_string(item.sale_price) +
-                ",\"creationDate\":" + std::to_string(item.creation_date) + '}';
+                ",\"assetType\":" + text(item.asset_type) +
+                ",\"inventoryType\":" + text(item.inventory_type) +
+                ",\"flags\":" + text(item.flags) +
+                ",\"basePermissions\":" + text(item.base_permissions) +
+                ",\"currentPermissions\":" + text(item.current_permissions) +
+                ",\"groupPermissions\":" + text(item.group_permissions) +
+                ",\"everyonePermissions\":" + text(item.everyone_permissions) +
+                ",\"nextPermissions\":" + text(item.next_permissions) +
+                ",\"saleType\":" + text(item.sale_type) +
+                ",\"salePrice\":" + text(item.sale_price) +
+                ",\"creationDate\":" + text(item.creation_date) + '}';
         }
         json += "]";
         // Written even when empty. The fields after it are optional, and an
@@ -785,12 +802,12 @@ std::string snapshot_json(const scene::Scene& scene) {
         // there — otherwise a prim with a seat and no sculpt puts the seat
         // where the reader is looking for a sculpt id.
         json += ",\"sculptId\":" + api::json_string(entity->sculpt_id) +
-            ",\"sculptType\":" + std::to_string(entity->sculpt_type);
+            ",\"sculptType\":" + text(entity->sculpt_type);
         if (!entity->face_materials.empty()) {
             json += ",\"faceMaterials\":[";
             for (std::size_t at = 0; at < entity->face_materials.size(); ++at)
                 json += (at == 0 ? "[" : ",[") +
-                    std::to_string(static_cast<unsigned>(entity->face_materials[at].first)) + ',' +
+                    text(static_cast<unsigned>(entity->face_materials[at].first)) + ',' +
                     api::json_string(entity->face_materials[at].second) + ']';
             json += ']';
         }
@@ -799,8 +816,8 @@ std::string snapshot_json(const scene::Scene& scene) {
         // the same reason the sculpt fields always are: the reader takes these
         // in order, and only the tail may be left off.
         const auto vector_json = [](const scene::Vector3& value) {
-            return '[' + std::to_string(value.x) + ',' + std::to_string(value.y) + ',' +
-                   std::to_string(value.z) + ']';
+            return '[' + text(value.x) + ',' + text(value.y) + ',' +
+                   text(value.z) + ']';
         };
         // What a script has set going: written together, and the hover text
         // before it whenever it is, since only the tail may be left off.
@@ -821,12 +838,12 @@ std::string snapshot_json(const scene::Scene& scene) {
                 ",\"sitTargetRotation\":" + vector_json(entity->sit_target_rotation);
         if (sit_extras)
             json += ",\"sitText\":" + api::json_string(entity->sit_text) +
-                ",\"clickAction\":" + std::to_string(entity->click_action) +
+                ",\"clickAction\":" + text(entity->click_action) +
                 ",\"cameraEyeOffset\":" + vector_json(entity->camera_eye_offset) +
                 ",\"cameraAtOffset\":" + vector_json(entity->camera_at_offset);
         if (hover)
             json += ",\"hoverText\":" + api::json_string(entity->hover_text) + ",\"hoverColor\":" +
-                std::to_string((static_cast<std::uint32_t>(entity->hover_color[0]) << 24) |
+                text((static_cast<std::uint32_t>(entity->hover_color[0]) << 24) |
                                (static_cast<std::uint32_t>(entity->hover_color[1]) << 16) |
                                (static_cast<std::uint32_t>(entity->hover_color[2]) << 8) |
                                entity->hover_color[3]);
@@ -844,20 +861,20 @@ std::string snapshot_json(const scene::Scene& scene) {
                 hex(entity->particle_system) + "\",\"textureAnim\":\"" +
                 hex(entity->texture_animation) + "\",\"linksetData\":\"" +
                 hex(region::pack_linkset_data(entity->linkset_data)) + "\",\"sound\":" + api::json_string(entity->sound_id) + ",\"soundGain\":" +
-                std::to_string(entity->sound_gain) + ",\"soundFlags\":" +
-                std::to_string(entity->sound_flags) + ",\"soundRadius\":" +
-                std::to_string(entity->sound_radius);
+                text(entity->sound_gain) + ",\"soundFlags\":" +
+                text(entity->sound_flags) + ",\"soundRadius\":" +
+                text(entity->sound_radius);
             if (touch)
                 json += ",\"touchText\":" + api::json_string(entity->touch_text) +
-                    ",\"passTouches\":" + std::to_string(entity->pass_touches);
+                    ",\"passTouches\":" + text(entity->pass_touches);
             if (collisions)
                 json += std::string(",\"volumeDetect\":") + (entity->volume_detect ? "1" : "0") +
                     ",\"passCollisions\":" + (entity->pass_collisions ? "1" : "0");
             if (moving) json += ",\"motion\":" + api::json_string(entity->motion);
             if (shown)
                 json += ",\"flexible\":\"" + hex(entity->flexible) + "\",\"light\":\"" +
-                    hex(entity->light) + "\",\"plant\":" + std::to_string(entity->plant) +
-                    ",\"species\":" + std::to_string(entity->species);
+                    hex(entity->light) + "\",\"plant\":" + text(entity->plant) +
+                    ",\"species\":" + text(entity->species);
         }
         json += "}";
     }
@@ -967,31 +984,73 @@ RegionStorage::RegionStorage(std::filesystem::path data_path) : data_path_(std::
 }
 
 RegionStorage::~RegionStorage() {
+    if (background_.valid()) {
+        background_.wait();
+        std::error_code ignored;
+        std::filesystem::remove(background_file(), ignored);
+    }
     if (database_ != nullptr) sqlite3_close(database_);
 }
 
-void RegionStorage::save_snapshot(const scene::Scene& scene) {
-    const auto relative_path = std::filesystem::path("scene") / "snapshot.json";
-    const auto target = data_path_ / relative_path;
-    const auto temporary = target.string() + ".tmp";
-    {
-        std::ofstream output(temporary, std::ios::binary | std::ios::trunc);
-        output.exceptions(std::ios::failbit | std::ios::badbit);
-        output << snapshot_json(scene);
-        output.flush();
-    }
-    replace_file(temporary, target);
+namespace {
+
+const auto snapshot_path = std::filesystem::path("scene") / "snapshot.json";
+
+void write_snapshot(const scene::Scene& scene, const std::filesystem::path& file) {
+    std::ofstream output(file, std::ios::binary | std::ios::trunc);
+    output.exceptions(std::ios::failbit | std::ios::badbit);
+    output << snapshot_json(scene);
+    output.flush();
+}
+
+}  // namespace
+
+void RegionStorage::commit_snapshot(const std::filesystem::path& written, std::uint64_t revision) {
+    replace_file(written, data_path_ / snapshot_path);
     sqlite3_stmt* statement = nullptr;
     const char* sql = "UPDATE scene_metadata SET revision = ?, snapshot_path = ?, saved_at = CURRENT_TIMESTAMP WHERE id = 1";
     if (sqlite3_prepare_v2(database_, sql, -1, &statement, nullptr) != SQLITE_OK) {
         throw std::runtime_error(sqlite3_errmsg(database_));
     }
-    sqlite3_bind_int64(statement, 1, static_cast<sqlite3_int64>(scene.revision()));
-    const auto path = relative_path.generic_string();
+    sqlite3_bind_int64(statement, 1, static_cast<sqlite3_int64>(revision));
+    const auto path = snapshot_path.generic_string();
     sqlite3_bind_text(statement, 2, path.c_str(), -1, SQLITE_TRANSIENT);
     const auto result = sqlite3_step(statement);
     sqlite3_finalize(statement);
     if (result != SQLITE_DONE) throw std::runtime_error(sqlite3_errmsg(database_));
+}
+
+void RegionStorage::save_snapshot(const scene::Scene& scene) {
+    const auto temporary = (data_path_ / snapshot_path).string() + ".tmp";
+    write_snapshot(scene, temporary);
+    commit_snapshot(temporary, scene.revision());
+    // One still being written in the background is older than this.
+    background_superseded_ = true;
+}
+
+void RegionStorage::begin_snapshot(const scene::Scene& scene) {
+    if (background_.valid()) return;
+    background_superseded_ = false;
+    background_revision_ = scene.revision();
+    background_ = std::async(std::launch::async,
+        [copy = scene, file = background_file()] { write_snapshot(copy, file); });
+}
+
+bool RegionStorage::finish_snapshot() {
+    if (!background_.valid() ||
+        background_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return false;
+    background_.get();
+    if (!background_superseded_) {
+        commit_snapshot(background_file(), background_revision_);
+        return true;
+    }
+    std::error_code ignored;
+    std::filesystem::remove(background_file(), ignored);
+    return false;
+}
+
+std::filesystem::path RegionStorage::background_file() const {
+    return (data_path_ / snapshot_path).string() + ".next";
 }
 
 bool RegionStorage::load_snapshot(scene::Scene& scene) const {

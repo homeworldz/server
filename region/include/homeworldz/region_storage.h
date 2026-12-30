@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <array>
 #include <filesystem>
+#include <future>
 #include <optional>
 #include <span>
 #include <string>
@@ -66,6 +67,13 @@ public:
     RegionStorage& operator=(const RegionStorage&) = delete;
 
     void save_snapshot(const scene::Scene& scene);
+    // The same without holding the caller up: the scene is copied, and written
+    // beside the snapshot by another thread. finish_snapshot, called on the
+    // thread that uses this object, puts it in place once written; it says
+    // whether it did, and throws if the writing failed. Nothing is begun while
+    // one is still under way, and one that save_snapshot has overtaken is dropped.
+    void begin_snapshot(const scene::Scene& scene);
+    bool finish_snapshot();
     bool load_snapshot(scene::Scene& scene) const;
     // What each script was doing when the region stopped, for the next start
     // to go on from. Saving replaces whatever was kept.
@@ -125,8 +133,14 @@ public:
     std::optional<std::vector<parcel::Parcel>> load_parcels() const;
 
 private:
+    void commit_snapshot(const std::filesystem::path& written, std::uint64_t revision);
+    std::filesystem::path background_file() const;
+
     std::filesystem::path data_path_;
     sqlite3* database_{};
+    std::future<void> background_;
+    std::uint64_t background_revision_{};
+    bool background_superseded_{};
 };
 
 } // namespace homeworldz::storage

@@ -158,6 +158,33 @@ int main() {
             storage.save_snapshot(scene);
             metadata = storage.snapshot_metadata();
             if (metadata.revision != scene.revision() || std::filesystem::exists(path / "scene/snapshot.json.tmp")) return 1;
+            {
+                // Written in the background: what is kept is the scene as it
+                // was when it began, and never over a save made since.
+                const auto finish = [&] {
+                    for (int tries = 0; tries < 500; ++tries) {
+                        if (storage.finish_snapshot()) return true;
+                        if (!std::filesystem::exists(path / "scene/snapshot.json.next") && tries > 20) return false;
+                        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                    }
+                    return false;
+                };
+                const auto kept = [&] {
+                    homeworldz::scene::Scene loaded;
+                    return storage.load_snapshot(loaded) ? loaded.find(first)->name : std::string();
+                };
+                const auto name = scene.find(first)->name;
+                if (storage.finish_snapshot()) return 1;
+                scene.find(first)->name = "begun";
+                storage.begin_snapshot(scene);
+                scene.find(first)->name = "after";
+                if (!finish() || kept() != "begun") return 1;
+                storage.begin_snapshot(scene);
+                scene.find(first)->name = name;
+                storage.save_snapshot(scene);
+                if (finish() || kept() != name ||
+                    std::filesystem::exists(path / "scene/snapshot.json.next")) return 1;
+            }
 
             homeworldz::scene::Scene restored;
             if (!storage.load_snapshot(restored) || restored.revision() != scene.revision() || restored.size() != 2) return 1;
