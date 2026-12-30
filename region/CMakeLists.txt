@@ -16,6 +16,7 @@ add_library(homeworldz-region-core
   src/parcel.cpp
   src/physics_scene.cpp
   src/physics_scenarios.cpp
+  src/prim_pieces.cpp
   src/region_config.cpp
   src/region_extensions.cpp
   src/region_transit.cpp
@@ -319,6 +320,12 @@ add_test(NAME region-script-runtime COMMAND homeworldz-script-runtime-tests)
 add_executable(homeworldz-falcon-runtime-tests tests/falcon_runtime_test.cpp)
 target_link_libraries(homeworldz-falcon-runtime-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-falcon-runtime COMMAND homeworldz-falcon-runtime-tests)
+
+if(HOMEWORLDZ_JOLT_AVAILABLE)
+  add_executable(homeworldz-prim-pieces-tests tests/prim_pieces_test.cpp)
+  target_link_libraries(homeworldz-prim-pieces-tests PRIVATE homeworldz-region-core)
+  add_test(NAME region-prim-pieces COMMAND homeworldz-prim-pieces-tests)
+endif()
 
 if(HOMEWORLDZ_JOLT_AVAILABLE AND HOMEWORLDZ_PHYSX_AVAILABLE)
   add_executable(homeworldz-physics-adapter-smoke tests/physics_adapters_test.cpp)

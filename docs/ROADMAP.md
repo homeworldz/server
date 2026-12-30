@@ -181,6 +181,7 @@ Vehicle crossings follow vehicles, in Phase 6.
 - [x] Create, update, sleep, wake, remove, and restore physical bodies from scene changes.
 - [x] Synchronize physical transforms and velocities to viewers with interest-aware throttling.
 - [x] Support phantom objects and temporary-on-rez objects.
+- [x] Collide with the visible shape of hollow, cut, twisted, tapered, and sheared prims.
 - [ ] Complete collision filtering, material behavior, volume detection, and collision events.
 - [x] Represent physical linksets as compound bodies.
 - [ ] Complete Firestorm acceptance for compound collision, falling, rotation, editing, delinking, and restart persistence.

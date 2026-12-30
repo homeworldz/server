@@ -1,9 +1,11 @@
 #include "homeworldz/physics_scene.h"
 
 #include "homeworldz/motion.h"
+#include "homeworldz/prim_pieces.h"
 
 #include <algorithm>
 #include <cmath>
+#include <iterator>
 #include <unordered_set>
 
 namespace homeworldz::physics {
@@ -91,10 +93,50 @@ PrimShape classify_prim_shape(const scene::Entity& entity) {
     return PrimShape::Box;
 }
 
+namespace {
+
+// One of the shapes below exactly, with nothing taken out of it or bent.
+bool is_plain(const scene::Entity& entity, PrimShape kind) {
+    if (entity.profile_hollow != 0 || entity.profile_begin != 0 || entity.profile_end != 0 ||
+        entity.path_begin != 0 || entity.path_end != 0 ||
+        entity.path_twist != 0 || entity.path_twist_begin != 0 ||
+        entity.path_taper_x != 0 || entity.path_taper_y != 0 ||
+        entity.path_revolutions != 0 || entity.path_skew != 0 || entity.path_radius_offset != 0)
+        return false;
+    switch (kind) {
+    case PrimShape::Prism:
+    case PrimShape::Pyramid: return true;
+    case PrimShape::Torus:
+    case PrimShape::Tube:
+    case PrimShape::Ring: return false;
+    default: break;
+    }
+    const auto profile = entity.profile_curve & 0x0f;
+    return entity.path_scale_x == 100 && entity.path_scale_y == 100 &&
+        entity.path_shear_x == 0 && entity.path_shear_y == 0 &&
+        (kind != PrimShape::Box || profile == 0x01);
+}
+
+}  // namespace
+
 Shape prim_collision_shape(const scene::Entity& entity) {
     Shape shape;
     shape.half_extents = {
         entity.scale.x * 0.5, entity.scale.y * 0.5, entity.scale.z * 0.5};
+    // Shape type 2 is the convex hull, which is asked for to be cheap and has
+    // no hole in it.
+    if (entity.physics_shape_type != 0x02 && !is_plain(entity, classify_prim_shape(entity))) {
+        for (auto& piece : prim_pieces(entity)) {
+            CompoundShapePart part;
+            part.type = ShapeType::ConvexHull;
+            part.hull_points = std::move(piece);
+            shape.compound_parts.push_back(std::move(part));
+        }
+        if (!shape.compound_parts.empty()) {
+            shape.type = ShapeType::Compound;
+            return shape;
+        }
+    }
     const auto x = entity.scale.x * 0.5;
     const auto y = entity.scale.y * 0.5;
     const auto z = entity.scale.z * 0.5;
@@ -379,13 +421,21 @@ bool StaticSceneMirror::synchronize_linkset(
         return std::array<double, 4>{rotation.x, rotation.y, rotation.z,
             std::sqrt(std::max(0.0, 1.0 - squared))};
     };
-    const auto part_for = [&](const scene::Entity& entity, scene::Vector3 position,
-                              std::array<double, 4> rotation)
-        -> std::optional<CompoundShapePart> {
+    const auto parts_for = [&](const scene::Entity& entity, scene::Vector3 position,
+                               std::array<double, 4> rotation) {
+        std::vector<CompoundShapePart> parts;
         if (entity.phantom || !scene::has_solid_shape(entity) || entity.object_id.empty())
-            return std::nullopt;
+            return parts;
+        auto shape = prim_collision_shape(entity);
+        if (shape.type == ShapeType::Compound) {
+            parts = std::move(shape.compound_parts);
+            for (auto& piece : parts) {
+                piece.local_position = position;
+                piece.local_rotation = rotation;
+            }
+            return parts;
+        }
         CompoundShapePart part;
-        const auto shape = prim_collision_shape(entity);
         part.type = shape.type;
         part.half_extents = shape.half_extents;
         part.radius = shape.radius;
@@ -393,7 +443,8 @@ bool StaticSceneMirror::synchronize_linkset(
         part.hull_points = shape.hull_points;
         part.local_position = position;
         part.local_rotation = rotation;
-        return part;
+        parts.push_back(std::move(part));
+        return parts;
     };
 
     BodyDefinition definition;
@@ -406,9 +457,9 @@ bool StaticSceneMirror::synchronize_linkset(
     double weighted_gravity{};
     const auto add_part = [&](const scene::Entity& entity, scene::Vector3 position,
                               std::array<double, 4> rotation) {
-        const auto part = part_for(entity, position, rotation);
-        if (!part) return;
-        definition.shape.compound_parts.push_back(*part);
+        auto parts = parts_for(entity, position, rotation);
+        if (parts.empty()) return;
+        std::move(parts.begin(), parts.end(), std::back_inserter(definition.shape.compound_parts));
         const auto mass = entity_mass(entity);
         const auto properties = material_properties(entity.material);
         const auto friction = std::isfinite(entity.physics_friction)

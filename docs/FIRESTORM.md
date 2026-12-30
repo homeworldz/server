@@ -780,11 +780,10 @@ Physical pyramid was placed roughly 80–90% below terrain: deselection raised
 it smoothly above the surface without a solver launch. A repeat from well
 underground resolved equally cleanly.
 
-All seven basic build-tool shapes are now accepted on rez, and the revolved
-shapes — Torus, Tube, and Ring — collide as solid cylinders over their prim
-extents instead of falling through to a box; their mass model matches that
-cylinder approximation. The central hole, like cut, hollow, and twist on every
-shape, remains visual-only. The `ObjectShape` packet is also decoded, so
+All seven basic build-tool shapes are now accepted on rez. Torus, Tube, and
+Ring, and any prim that is hollow, cut, twisted, tapered, or sheared, collide
+as the shape the viewer draws, hole and all; the revolved shapes weigh what a
+cylinder over their extents would. The `ObjectShape` packet is also decoded, so
 reshaping an existing prim in the build tool (including switching its basic
 shape or editing cut, hollow, twist, taper, shear, or revolutions) is
 authorized against owner and modify permission, applied to the authoritative

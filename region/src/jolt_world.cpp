@@ -86,6 +86,13 @@ JPH::Quat quat(const std::array<double, 4>& value) {
     return result.Normalized();
 }
 
+JPH::ShapeSettings::ShapeResult make_hull(const std::vector<scene::Vector3>& corners) {
+    JPH::Array<JPH::Vec3> points;
+    points.reserve(corners.size());
+    for (const auto& point : corners) points.push_back(vec(point));
+    return JPH::ConvexHullShapeSettings(points, 0.0F).Create();
+}
+
 JPH::ShapeRefC make_shape(const Shape& shape) {
     switch (shape.type) {
     case ShapeType::Sphere:
@@ -104,11 +111,7 @@ JPH::ShapeRefC make_shape(const Shape& shape) {
             new JPH::CylinderShape(
                 static_cast<float>(shape.height * 0.5), static_cast<float>(shape.radius)));
     case ShapeType::ConvexHull: {
-        JPH::Array<JPH::Vec3> points;
-        points.reserve(shape.hull_points.size());
-        for (const auto& point : shape.hull_points)
-            points.push_back(vec(point));
-        auto result = JPH::ConvexHullShapeSettings(points, 0.0F).Create();
+        const auto result = make_hull(shape.hull_points);
         if (result.HasError())
             throw std::runtime_error(
                 std::string("Jolt could not create a convex hull: ") + result.GetError().c_str());
@@ -119,15 +122,23 @@ JPH::ShapeRefC make_shape(const Shape& shape) {
             throw std::invalid_argument("compound shape has no parts");
         JPH::StaticCompoundShapeSettings settings;
         for (const auto& part : shape.compound_parts) {
+            if (part.type == ShapeType::ConvexHull) {
+                // A piece of a prim thinner than the solver can tell from
+                // nothing is left out; the rest of the prim still collides.
+                const auto hull = make_hull(part.hull_points);
+                if (!hull.HasError())
+                    settings.AddShape(vec(part.local_position), quat(part.local_rotation), hull.Get());
+                continue;
+            }
             Shape child;
             child.type = part.type;
             child.half_extents = part.half_extents;
             child.radius = part.radius;
             child.height = part.height;
-            child.hull_points = part.hull_points;
             settings.AddShape(
                 vec(part.local_position), quat(part.local_rotation), make_shape(child));
         }
+        if (settings.mSubShapes.empty()) return new JPH::BoxShape(vec(shape.half_extents), 0.0F);
         auto result = settings.Create();
         if (result.HasError())
             throw std::runtime_error(
