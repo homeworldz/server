@@ -1,5 +1,8 @@
 #include <cmath>
 #include "homeworldz/object_asset.h"
+#include "homeworldz/llsd_binary.h"
+#include "homeworldz/render_material.h"
+#include "homeworldz/texture_entry.h"
 #include "homeworldz/viewer_protocol.h"
 
 #include <algorithm>
@@ -10,6 +13,7 @@
 #include <string>
 
 static int mesh_wrapper_chain();
+static int materials_travel();
 
 int main() {
     const std::string json = R"({"format":"homeworldz-object-v1","creatorId":"10000000-0000-4000-8000-000000000001","name":"Prism","scale":[0.500000,0.500000,0.500000],"rotation":[0.000000,0.000000,0.382683],"description":"Round \"prim\"","material":3,"physicsShapeType":2,"physicsDensity":125.000000,"physicsFriction":0.700000,"physicsRestitution":0.250000,"physicsGravityMultiplier":1.500000,"textureEntry":"aabbcc","pathCurve":16,"profileCurve":1,"pathBegin":0,"pathEnd":0,"pathScaleX":200,"pathScaleY":100,"pathShearX":206,"pathShearY":0,"pathTwist":0,"pathTwistBegin":0,"pathRadiusOffset":0,"pathTaperX":0,"pathTaperY":0,"pathRevolutions":0,"pathSkew":0,"profileBegin":0,"profileEnd":0,"profileHollow":0,"physical":true,"phantom":false,"basePermissions":647168})";
@@ -235,6 +239,7 @@ int main() {
         if (!homeworldz::asset::texture_entry_texture_ids(tiny).empty()) return 1;
     }
     if (const auto chain = mesh_wrapper_chain(); chain != 0) return chain;
+    if (const auto materials = materials_travel(); materials != 0) return materials;
     return 0;
 }
 // Appended: the mesh wrapper chain end to end at the wire level — an entity
@@ -283,3 +288,60 @@ static int mesh_wrapper_chain() {
 
 // Chain check runs after the existing assertions via a static initializer
 // shim replaced below by an explicit call — see main.
+
+// What a material id on a face stands for goes along with the object, and an
+// object's assets include its materials, sound and particles.
+static int materials_travel() {
+    using namespace homeworldz;
+    const auto text = [](int n) { return "aaaaaaaa-0000-4000-8000-00000000000" + std::to_string(n); };
+    const auto raw = [](const std::string& id) {
+        const auto uuid = *viewer::parse_uuid(id);
+        return std::vector<std::byte>(uuid.begin(), uuid.end());
+    };
+    material::RenderMaterial shiny;
+    shiny.normal_map = text(1);
+    shiny.specular_map = text(2);
+    shiny.specular_exponent = 51;
+    const auto id = material::identify(shiny);
+    const auto id_text = material::format_id(id);
+    const auto definition = llsd::to_binary(material::to_llsd(shiny));
+    if (material::read_definition(id_text, definition) != shiny ||
+        material::read_definition(text(1), definition) || material::read_definition(id_text, {}))
+        return 120;
+
+    scene::Entity prim;
+    prim.id = 1;
+    prim.name = "Shiny \\\"renderMaterials\\\":{";
+    prim.creator_id = text(9);
+    auto entry = *texture_entry::parse(viewer::default_texture_entry(*viewer::parse_uuid(text(3))));
+    const std::vector<std::byte> face_id(id.begin(), id.end());
+    for (const auto face : {0u, 2u}) texture_entry::set_face(entry, texture_entry::material_id, face, face_id);
+    // One nobody knows is left out.
+    texture_entry::set_face(entry, texture_entry::material_id, 4, raw(text(8)));
+    prim.texture_entry = texture_entry::encode(entry);
+    prim.sculpt_id = text(4);
+    prim.face_materials = {{0, text(5)}};
+    prim.sound_id = text(6);
+    prim.particle_system.assign(86, std::byte{});
+    const auto picture = raw(text(7));
+    std::copy(picture.begin(), picture.end(), prim.particle_system.begin() + 36);
+    auto child = prim;
+    child.id = 2;
+    child.parent_id = 1;
+    const scene::Entity* children[]{&child};
+    const auto written = asset::serialize_linkset_asset(prim, children, {}, [&](const std::string& wanted) {
+        return wanted == id_text ? definition : std::vector<std::byte>{};
+    });
+    const auto read = asset::parse_linkset_asset(std::as_bytes(std::span(written)));
+    if (!read || read->children.size() != 1) return 121;
+    for (const auto* part : {&read->root, &read->children.front()}) {
+        if (part->render_materials.size() != 1 || part->render_materials.front().first != id_text ||
+            part->render_materials.front().second != definition)
+            return 122;
+        const std::vector<std::pair<std::string, int>> expected{
+            {text(3), 0}, {text(4), 49}, {text(5), 57}, {text(6), 1}, {text(7), 0}};
+        if (asset::assets_shown(*part) != expected || asset::assets_shown(prim) != expected) return 123;
+    }
+    if (asset::serialize_linkset_asset(prim).find("\"renderMaterials\":{\"") != std::string::npos) return 124;
+    return 0;
+}

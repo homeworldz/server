@@ -2604,6 +2604,50 @@ int main(int argc, char* argv[]) {
     const auto read_federated_asset = [&](std::string_view asset_id) {
         return federated_assets.read(asset_id);
     };
+    // The normal and specular maps on a face are a definition this region keeps
+    // under the id on the face. An object that leaves takes its definitions
+    // along, and one that comes in brings them.
+    const homeworldz::asset::MaterialSource material_definition = [&](const std::string& id) {
+        const auto found = render_material_cache.find(id);
+        return found == render_material_cache.end() ? std::vector<std::byte>{} : found->second;
+    };
+    const auto read_linkset = [&](std::span<const std::byte> content) {
+        auto linkset = homeworldz::asset::parse_linkset_asset(content);
+        if (!linkset) return linkset;
+        const auto learn = [&](const homeworldz::asset::ObjectAsset& part) {
+            for (const auto& [id, definition] : part.render_materials) {
+                if (render_material_cache.contains(id)) continue;
+                const auto material = homeworldz::material::read_definition(id, definition);
+                if (!material) {
+                    std::cout << "{\"level\":\"warning\",\"message\":\"an object brought a material "
+                                 "that is not what its id says\",\"materialId\":"
+                              << homeworldz::api::json_string(id) << "}" << std::endl;
+                    continue;
+                }
+                auto stored = homeworldz::llsd::to_binary(homeworldz::material::to_llsd(*material));
+                try {
+                    storage->store_render_material(id, stored);
+                } catch (const std::exception& error) {
+                    std::cerr << "{\"level\":\"error\",\"message\":\"material persistence failed\",\"error\":"
+                              << homeworldz::api::json_string(error.what()) << "}" << std::endl;
+                }
+                render_material_cache.emplace(id, std::move(stored));
+            }
+        };
+        learn(linkset->root);
+        for (const auto& child : linkset->children) learn(child);
+        return linkset;
+    };
+    // The textures of a normal and specular definition.
+    const auto material_maps = [](const std::string& id, std::span<const std::byte> definition) {
+        std::vector<std::pair<std::string, int>> maps;
+        if (const auto material = homeworldz::material::read_definition(id, definition))
+            for (const auto& map : {material->normal_map, material->specular_map})
+                if (!map.empty()) maps.emplace_back(map, 0);
+        return maps;
+    };
+    // The textures of glTF materials read before: such an asset never changes.
+    std::unordered_map<std::string, std::vector<std::string>> gltf_textures;
 
     // Region completeness (ADR 0026, "Completeness is transitive"): content
     // standing in the scene is only region-durable when its whole reference
@@ -2637,7 +2681,22 @@ int main(int argc, char* argv[]) {
         for (std::size_t index = 0; index < queue.size() && index < closure_bound; ++index) {
             const auto [id, type] = queue[index];
             last_closure_members.push_back(id);
-            // Only these three name further members. Everything else — every
+            if (type == 57) {
+                auto known = gltf_textures.find(id);
+                if (known == gltf_textures.end()) {
+                    try {
+                        const auto material = read_federated_asset(id);
+                        known = gltf_textures.emplace(id, homeworldz::region::uuids_in(std::string_view(
+                            reinterpret_cast<const char*>(material.data()), material.size()))).first;
+                    } catch (const std::exception&) {
+                        ++unavailable;
+                        continue;
+                    }
+                }
+                for (const auto& texture : known->second) push(texture, 0);
+                continue;
+            }
+            // Of the rest, only these three name further members. Everything else — every
             // texture, every mesh — is a leaf, and a leaf has to be *present*,
             // not read: reading it meant pulling megabytes of j2c and mesh off
             // disk to learn a fact the metadata row already states.
@@ -2678,13 +2737,13 @@ int main(int argc, char* argv[]) {
             if (type == 6) {
                 if (const auto linkset = homeworldz::asset::parse_linkset_asset(content)) {
                     const auto walk_part = [&](const homeworldz::asset::ObjectAsset& part) {
-                        for (auto& texture : homeworldz::asset::texture_entry_texture_ids(
-                                 std::span(part.texture_entry)))
-                            push(texture, 0);
+                        for (const auto& [shown, kind] : homeworldz::asset::assets_shown(part))
+                            push(shown, kind);
+                        for (const auto& [material, definition] : part.render_materials)
+                            for (const auto& [map, kind] : material_maps(material, definition))
+                                push(map, kind);
                         for (const auto& item : part.task_inventory)
                             push(item.asset_id, item.asset_type);
-                        // A mesh or sculpted prim's shaping asset (type 49).
-                        push(part.sculpt_id, 49);
                     };
                     walk_part(linkset->root);
                     for (const auto& child : linkset->children) walk_part(child);
@@ -2781,9 +2840,11 @@ int main(int argc, char* argv[]) {
         std::vector<std::pair<std::string, int>> seeds;
         for (const auto& [entity_id, entity] : scene.entities()) {
             static_cast<void>(entity_id);
-            for (auto& texture : homeworldz::asset::texture_entry_texture_ids(
+            for (auto& shown : homeworldz::asset::assets_shown(entity)) seeds.push_back(std::move(shown));
+            for (const auto& material : homeworldz::asset::texture_entry_material_ids(
                      std::span(entity.texture_entry)))
-                seeds.emplace_back(std::move(texture), 0);
+                for (auto& map : material_maps(material, material_definition(material)))
+                    seeds.push_back(std::move(map));
             for (const auto& item : entity.task_inventory)
                 seeds.emplace_back(item.asset_id, item.asset_type);
         }
@@ -4306,7 +4367,7 @@ int main(int argc, char* argv[]) {
         std::vector<const homeworldz::scene::Entity*> children;
         for (const auto& [candidate_id, candidate] : scene.entities())
             if (candidate.parent_id == root.id) children.push_back(&candidate);
-        return homeworldz::asset::serialize_linkset_asset(root, children, script_state);
+        return homeworldz::asset::serialize_linkset_asset(root, children, script_state, material_definition);
     };
     // A worn object goes back to its inventory item as it is now when it comes
     // off, as a viewer expects: where it sat on its joint, and every edit made
@@ -4778,7 +4839,7 @@ int main(int argc, char* argv[]) {
     const auto materialize_object_transit =
         [&](const homeworldz::region::ObjectTransit& transit,
             std::chrono::steady_clock::time_point when) -> bool {
-        const auto linkset = homeworldz::asset::parse_linkset_asset(
+        const auto linkset = read_linkset(
             std::as_bytes(std::span{transit.linkset.data(), transit.linkset.size()}));
         if (!linkset) return false;
         // From the facet the source aimed at to this region's own corner.
@@ -5017,7 +5078,7 @@ int main(int argc, char* argv[]) {
         if (const auto live = live_motions.find(root_id); live != live_motions.end())
             root->motion = homeworldz::motion::encode(live->second.motion);
         transit.linkset = homeworldz::asset::serialize_linkset_asset(
-            *root, children, running_script_state);
+            *root, children, running_script_state, material_definition);
         transit.sitters = riders;
         // What its riders have let its scripts do goes too, so that the driver
         // of a vehicle goes on driving it.
@@ -5274,7 +5335,7 @@ int main(int argc, char* argv[]) {
                 // worn, and that decides the point before anything is displaced.
                 const auto asset_started = std::chrono::steady_clock::now();
                 auto content = read_federated_asset(item->asset_id);
-                auto linkset = homeworldz::asset::parse_linkset_asset(content);
+                auto linkset = read_linkset(content);
                 outcome.asset_time = std::chrono::steady_clock::now() - asset_started;
                 // A plain Wear sends point 0 and leaves the choice to the
                 // region. indra keeps the point an item was last worn on in the
@@ -5324,7 +5385,7 @@ int main(int argc, char* argv[]) {
                     if (current.item) {
                         lookup = std::move(current);
                         content = read_federated_asset(item->asset_id);
-                        linkset = homeworldz::asset::parse_linkset_asset(content);
+                        linkset = read_linkset(content);
                     }
                     outcome.asset_time += std::chrono::steady_clock::now() - reread_started;
                 }
@@ -8873,7 +8934,7 @@ int main(int argc, char* argv[]) {
                 std::vector<homeworldz::scene::EntityId> made;
                 try {
                     const auto content = read_federated_asset(item.asset_id);
-                    const auto linkset = homeworldz::asset::parse_linkset_asset(content);
+                    const auto linkset = read_linkset(content);
                     const auto* source = scene.find(rezzer);
                     if (!linkset || !source) return;
                     const std::string owner = source->owner_id;
@@ -11746,7 +11807,7 @@ int main(int argc, char* argv[]) {
         const auto asset_id = homeworldz::viewer::random_uuid();
         const auto item_id = homeworldz::viewer::random_uuid();
         const auto content_text = homeworldz::asset::serialize_linkset_asset(
-            *entity, children, running_script_state);
+            *entity, children, running_script_state, material_definition);
         const auto content = std::span(
             reinterpret_cast<const std::byte*>(content_text.data()), content_text.size());
         bool item_created = false;
@@ -11887,7 +11948,7 @@ int main(int argc, char* argv[]) {
         } catch (const std::exception&) {
             return known[key];
         }
-        const auto linkset = homeworldz::asset::parse_linkset_asset(content);
+        const auto linkset = read_linkset(content);
         if (!linkset) return known[key];
         BlankedAsset result{asset_id, {}, {}};
         const auto build = [&](const homeworldz::asset::ObjectAsset& asset, bool child) {
@@ -11920,7 +11981,7 @@ int main(int argc, char* argv[]) {
             std::vector<const homeworldz::scene::Entity*> parts;
             for (const auto& child : children) parts.push_back(&child);
             const auto text = homeworldz::asset::serialize_linkset_asset(root, parts,
-                [](const auto&, const auto& item) { return item.script_state; });
+                [](const auto&, const auto& item) { return item.script_state; }, material_definition);
             const auto bytes = std::span(reinterpret_cast<const std::byte*>(text.data()), text.size());
             const auto metadata = storage->store_asset(
                 homeworldz::viewer::random_uuid(), root.creator_id, bytes);
@@ -12055,7 +12116,7 @@ int main(int argc, char* argv[]) {
                 copy.everyone_permissions &= child->everyone_permissions;
             }
             const auto text = homeworldz::asset::serialize_linkset_asset(
-                *entity, children, running_script_state);
+                *entity, children, running_script_state, material_definition);
             const auto content = std::span(
                 reinterpret_cast<const std::byte*>(text.data()), text.size());
             const auto metadata = storage->store_asset(copy.asset_id, copy.creator_id, content);
@@ -21782,7 +21843,7 @@ int main(int argc, char* argv[]) {
                                     const auto item_id = homeworldz::viewer::random_uuid();
                                     const auto content_text =
                                         homeworldz::asset::serialize_linkset_asset(
-                                            *entity, children, running_script_state);
+                                            *entity, children, running_script_state, material_definition);
                                     const auto content = std::span(
                                         reinterpret_cast<const std::byte*>(content_text.data()), content_text.size());
                                     auto base_permissions = entity->base_permissions;
@@ -21918,7 +21979,7 @@ int main(int argc, char* argv[]) {
                                     ? viewer_grid->find_inventory_item(user_id, item_id) : std::nullopt;
                                 if (item && item->asset_type == 6 && item->inventory_type == 6) {
                                     const auto content = read_federated_asset(item->asset_id);
-                                    const auto linkset = homeworldz::asset::parse_linkset_asset(content);
+                                    const auto linkset = read_linkset(content);
                                     const auto* asset = linkset ? &linkset->root : nullptr;
                                     std::optional<homeworldz::scene::Vector3> placement;
                                     if (asset && rez->bypass_raycast) {

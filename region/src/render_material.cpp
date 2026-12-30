@@ -1,5 +1,6 @@
 #include "homeworldz/render_material.h"
 
+#include "homeworldz/llsd_binary.h"
 #include "homeworldz/sha256.h"
 
 #include <algorithm>
@@ -213,6 +214,15 @@ llsd::Value to_llsd(const RenderMaterial& material) {
     return out;
 }
 
+
+std::optional<RenderMaterial> read_definition(std::string_view id, std::span<const std::byte> definition) {
+    const auto value = llsd::parse_binary(definition);
+    if (!value) return std::nullopt;
+    const auto parsed = from_llsd(*value);
+    if (!parsed.ok || !parsed.unknown_keys.empty() || format_id(identify(parsed.material)) != id)
+        return std::nullopt;
+    return parsed.material;
+}
 
 bool looks_like_material(const llsd::Value& value) {
     if (value.type != llsd::Value::Type::map) return false;

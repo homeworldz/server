@@ -122,6 +122,8 @@ int main() {
             entity->avatar_flying = true;
             // A seat has to outlive a restart, or every scripted chair in the
             // region comes back standing-room only.
+            entity->face_materials = {{0, "aaaaaaaa-0000-4000-8000-000000000001"},
+                                      {13, "aaaaaaaa-0000-4000-8000-000000000002"}};
             entity->sit_target_position = {0.0, 0.25, 0.5};
             entity->sit_target_rotation = {0.0, 0.0, 0.7071};
             entity->sit_text = "Relax \"here\"";
@@ -159,6 +161,8 @@ int main() {
             const auto* restored_second = restored.find(second);
             if (restored_first == nullptr || restored_first->position.x != 2.0 ||
                 restored_first->velocity.x != 1.0 || !restored_first->avatar_flying ||
+                restored_first->face_materials != scene.find(first)->face_materials ||
+                restored_first->face_materials.size() != 2 ||
                 !homeworldz::scene::has_sit_target(*restored_first) ||
                 restored_first->sit_target_position.y != 0.25 ||
                 restored_first->sit_target_position.z != 0.5 ||

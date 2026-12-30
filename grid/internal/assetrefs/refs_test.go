@@ -3,6 +3,7 @@ package assetrefs
 import (
 	"encoding/hex"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -132,5 +133,39 @@ func TestNonBearingTypesYieldNothing(t *testing.T) {
 		if !Bearing(assetType) {
 			t.Fatalf("type %d not reported bearing", assetType)
 		}
+	}
+}
+
+func TestObjectMaterialsSoundAndParticles(t *testing.T) {
+	const (
+		gltf     = "aaaaaaaa-0000-4000-8000-000000000001"
+		normal   = "aaaaaaaa-0000-4000-8000-000000000002"
+		specular = "aaaaaaaa-0000-4000-8000-000000000003"
+		sound    = "aaaaaaaa-0000-4000-8000-000000000004"
+		picture  = "aaaaaaaa-0000-4000-8000-000000000005"
+	)
+	raw := func(id string) string { return strings.ReplaceAll(id, "-", "") }
+	key := func(name string) string { return hex.EncodeToString([]byte("k\x00\x00\x00\x07" + name + "u")) }
+	object := func(particles string) string {
+		return `{"format":"homeworldz-object-v1","faceMaterials":[{"face":0,"id":"` + gltf + `"}],` +
+			`"renderMaterials":{"` + gltf + `":"` + key("NormMap") + raw(normal) + key("SpecMap") + raw(specular) + `"},` +
+			`"sound":"` + sound + `","particles":"` + particles + `"}`
+	}
+	want := []Reference{{gltf, TypeMaterial}, {normal, TypeTexture}, {specular, TypeTexture},
+		{sound, TypeSound}, {picture, TypeTexture}}
+	for form, particles := range map[string]string{
+		"86 bytes": strings.Repeat("00", 36) + raw(picture) + strings.Repeat("00", 34),
+		"sized":    "44000000" + strings.Repeat("00", 36) + raw(picture) + strings.Repeat("00", 40),
+	} {
+		if got := Gather(TypeObject, []byte(object(particles))); !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %#v", form, got)
+		}
+	}
+	if !Bearing(TypeMaterial) {
+		t.Error("a material names textures")
+	}
+	document := `<llsd><map><key>data</key><string>{"images":[{"uri":"` + normal + `"},{"uri":"` + normal + `"}]}</string></map></llsd>`
+	if got := Gather(TypeMaterial, []byte(document)); !reflect.DeepEqual(got, []Reference{{normal, TypeTexture}}) {
+		t.Errorf("material = %#v", got)
 	}
 }

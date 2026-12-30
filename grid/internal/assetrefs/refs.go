@@ -20,6 +20,9 @@ package assetrefs
 import (
 	"encoding/hex"
 	"encoding/json"
+	"maps"
+	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -28,6 +31,7 @@ const (
 	TypeUnknown   = -1
 	TypeTexture   = 0
 	TypeMesh      = 49
+	TypeMaterial  = 57
 	TypeSound     = 1
 	TypeClothing  = 5
 	TypeObject    = 6
@@ -50,7 +54,7 @@ const zeroUUID = "00000000-0000-0000-0000-000000000000"
 // its bytes are worth parsing at all.
 func Bearing(assetType int) bool {
 	switch assetType {
-	case TypeObject, TypeClothing, TypeBodypart, TypeGesture, TypeNotecard:
+	case TypeObject, TypeClothing, TypeBodypart, TypeGesture, TypeNotecard, TypeMaterial:
 		return true
 	}
 	return false
@@ -68,6 +72,8 @@ func Gather(assetType int, content []byte) []Reference {
 		return gestureReferences(string(content))
 	case TypeNotecard:
 		return notecardReferences(string(content))
+	case TypeMaterial:
+		return materialReferences(content)
 	}
 	return nil
 }
@@ -94,14 +100,20 @@ func (c *collector) add(id string, assetType int) {
 // --- objects ---------------------------------------------------------------
 
 // objectPart mirrors the fields of homeworldz-object-v1 that carry
-// references: the texture entry (hex-encoded viewer TextureEntry bytes) and
-// the task inventory. Everything else in the serialization is shape and
-// physics, reference-free.
+// references. TextureEntry and Particles are a viewer's own bytes, in hex, and
+// RenderMaterials holds normal and specular maps by id, as LLSD binary in hex.
+// Everything else in the serialization is shape and physics, reference-free.
 type objectPart struct {
 	Format        string `json:"format"`
 	TextureEntry  string `json:"textureEntry"`
 	SculptID      string `json:"sculptId"`
-	TaskInventory []struct {
+	FaceMaterials []struct {
+		ID string `json:"id"`
+	} `json:"faceMaterials"`
+	RenderMaterials map[string]string `json:"renderMaterials"`
+	Sound           string            `json:"sound"`
+	Particles       string            `json:"particles"`
+	TaskInventory   []struct {
 		AssetID   string `json:"assetId"`
 		AssetType int    `json:"assetType"`
 	} `json:"taskInventory"`
@@ -139,6 +151,58 @@ func objectReferences(content []byte) []Reference {
 		// A mesh or sculpted prim's shaping asset. The mesh canonical is a
 		// self-contained GLB, so it is a leaf of the closure, not a bearer.
 		refs.add(part.SculptID, TypeMesh)
+		for _, material := range part.FaceMaterials {
+			refs.add(material.ID, TypeMaterial)
+		}
+		for _, id := range slices.Sorted(maps.Keys(part.RenderMaterials)) {
+			if definition, err := hex.DecodeString(part.RenderMaterials[id]); err == nil {
+				for _, texture := range materialMaps(definition) {
+					refs.add(texture, TypeTexture)
+				}
+			}
+		}
+		refs.add(part.Sound, TypeSound)
+		if particles, err := hex.DecodeString(part.Particles); err == nil {
+			refs.add(particleTexture(particles), TypeTexture)
+		}
+	}
+	return refs.references
+}
+
+// materialMaps reads the two textures out of a normal and specular definition.
+// In LLSD binary a UUID is the letter u and its 16 bytes, after the key.
+func materialMaps(definition []byte) []string {
+	var ids []string
+	for _, key := range []string{"NormMapu", "SpecMapu"} {
+		_, value, found := strings.Cut(string(definition), key)
+		if found && len(value) >= 16 {
+			ids = append(ids, uuidFromBytes([]byte(value[:16])))
+		}
+	}
+	return ids
+}
+
+// particleTexture reads the picture on a prim's particles. There are two forms:
+// the original 86 bytes, and one that begins with the length of its first half.
+// The picture is 36 bytes into that half.
+func particleTexture(particles []byte) string {
+	switch {
+	case len(particles) == 86:
+		return uuidFromBytes(particles[36:52])
+	case len(particles) >= 94:
+		return uuidFromBytes(particles[40:56])
+	}
+	return ""
+}
+
+var uuidPattern = regexp.MustCompile(`[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}`)
+
+// materialReferences reads the textures a glTF material names. It is a glTF
+// document inside LLSD, and textures are the only thing it names by UUID.
+func materialReferences(content []byte) []Reference {
+	var refs collector
+	for _, id := range uuidPattern.FindAllString(string(content), -1) {
+		refs.add(id, TypeTexture)
 	}
 	return refs.references
 }

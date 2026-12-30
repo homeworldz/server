@@ -145,6 +145,11 @@ may be run against a live grid as the friends test is.
 Each must see the other dressed by the region, and one then asks for its own
 bake as a viewer does. The region must go on answering all the while.
 
+## Materials test (one bot)
+
+`run-local.sh materials` has a bot give a box a normal and specular map in
+Welcome, take it, and put it down in Sandbox, which must know what the maps are.
+
 ## Login compatibility analysis (static, LMV ↔ Homeworldz)
 
 `grid/internal/httpapi/viewer_login.go` vs LMV `LoginResponseData.cs`:

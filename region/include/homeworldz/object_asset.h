@@ -63,6 +63,11 @@ struct ObjectAsset {
     // immediately afterwards — a field the asset cannot hold is a field that
     // never survives to be sent.
     std::vector<std::pair<std::uint8_t, std::string>> face_materials;
+    // What the material ids in the texture entry stand for: the normal and
+    // specular maps, by id, as the LLSD binary render_material.h defines. A
+    // region keeps these for itself, so an object takes along what it needs.
+    // An id is the hash of its definition; whoever reads one checks it.
+    std::vector<std::pair<std::string, std::vector<std::byte>>> render_materials;
     // The seat a script put on the prim. Carried by the asset so that a take,
     // a rez, and a border crossing all preserve it — a seat that survived
     // being taken but not being crossed would be a strange thing to explain.
@@ -111,6 +116,16 @@ struct LinksetAsset {
 // references. Used to walk an object's reference closure (ADR 0026).
 std::vector<std::string> texture_entry_texture_ids(std::span<const std::byte> texture_entry);
 
+// The normal and specular material ids a TextureEntry names, deduplicated.
+std::vector<std::string> texture_entry_material_ids(std::span<const std::byte> texture_entry);
+
+// Every asset a prim needs in order to look and sound as it does, with its
+// type, but for the maps of its render materials: textures, its mesh or sculpt,
+// glTF materials, its sound and the picture on its particles. What is in its
+// contents is not included.
+std::vector<std::pair<std::string, int>> assets_shown(const scene::Entity& prim);
+std::vector<std::pair<std::string, int>> assets_shown(const ObjectAsset& prim);
+
 std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content);
 std::optional<LinksetAsset> parse_linkset_asset(std::span<const std::byte> content);
 // What a script in an object's contents is doing right now, as the bytes the
@@ -121,8 +136,11 @@ std::optional<LinksetAsset> parse_linkset_asset(std::span<const std::byte> conte
 using ScriptStateSource =
     std::function<std::string(const scene::Entity&, const scene::TaskInventoryItem&)>;
 
+// The definition behind a material id in a texture entry; empty if unknown.
+using MaterialSource = std::function<std::vector<std::byte>(const std::string&)>;
+
 std::string serialize_linkset_asset(
     const scene::Entity& root, std::span<const scene::Entity* const> children = {},
-    const ScriptStateSource& script_state = {});
+    const ScriptStateSource& script_state = {}, const MaterialSource& materials = {});
 
 } // namespace homeworldz::asset

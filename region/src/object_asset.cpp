@@ -1,6 +1,7 @@
 #include "homeworldz/object_asset.h"
 
 #include "homeworldz/linkset_data.h"
+#include "homeworldz/texture_entry.h"
 
 #include <algorithm>
 #include <array>
@@ -283,7 +284,8 @@ std::string task_inventory_json(const scene::Entity& entity, const ScriptStateSo
     return result + ']';
 }
 
-std::string object_json(const scene::Entity& entity, bool child, const ScriptStateSource& script_state) {
+std::string object_json(const scene::Entity& entity, bool child, const ScriptStateSource& script_state,
+                        const MaterialSource& materials) {
     constexpr char hex[] = "0123456789abcdef";
     std::string texture_entry(entity.texture_entry.size() * 2, '0');
     for (std::size_t index = 0; index < entity.texture_entry.size(); ++index) {
@@ -350,6 +352,20 @@ std::string object_json(const scene::Entity& entity, bool child, const ScriptSta
                 ",\"id\":" + json_string(material) + '}';
         }
         result += ']';
+    }
+    if (materials) {
+        std::string known;
+        for (const auto& id : texture_entry_material_ids(std::span(entity.texture_entry))) {
+            const auto definition = materials(id);
+            if (definition.empty()) continue;
+            known += (known.empty() ? "" : ",") + json_string(id) + ":\"";
+            for (const auto byte : definition) {
+                known += hex[std::to_integer<unsigned>(byte) >> 4];
+                known += hex[std::to_integer<unsigned>(byte) & 0x0f];
+            }
+            known += '"';
+        }
+        if (!known.empty()) result += ",\"renderMaterials\":{" + known + '}';
     }
     if (scene::has_sit_target(entity))
         result += ",\"sitTarget\":[" + std::to_string(entity.sit_target_position.x) + ',' +
@@ -476,6 +492,45 @@ std::vector<std::string> texture_entry_texture_ids(std::span<const std::byte> te
     }
     return ids;
 }
+
+std::vector<std::string> texture_entry_material_ids(std::span<const std::byte> texture_entry) {
+    std::vector<std::string> ids;
+    const auto entry = texture_entry::parse(texture_entry);
+    if (!entry) return ids;
+    const auto add = [&](const std::vector<std::byte>& value) {
+        if (value.size() != 16) return;
+        for (auto& id : texture_entry_texture_ids(value))
+            if (std::find(ids.begin(), ids.end(), id) == ids.end()) ids.push_back(std::move(id));
+    };
+    add((*entry)[texture_entry::material_id].fallback);
+    for (const auto& [faces, value] : (*entry)[texture_entry::material_id].exceptions) add(value);
+    return ids;
+}
+
+namespace {
+
+template <typename Prim>
+std::vector<std::pair<std::string, int>> shown_by(const Prim& prim) {
+    std::vector<std::pair<std::string, int>> shown;
+    const auto add_textures = [&](std::span<const std::byte> entry) {
+        for (auto& id : texture_entry_texture_ids(entry)) shown.emplace_back(std::move(id), 0);
+    };
+    add_textures(std::span(prim.texture_entry));
+    if (!prim.sculpt_id.empty()) shown.emplace_back(prim.sculpt_id, 49);
+    for (const auto& [face, material] : prim.face_materials) shown.emplace_back(material, 57);
+    if (!prim.sound_id.empty()) shown.emplace_back(prim.sound_id, 1);
+    // The original 86 bytes of a particle system, or a form that begins with
+    // the length of its first half. The picture is 36 bytes into that half.
+    const auto& particles = prim.particle_system;
+    if (particles.size() == 86 || particles.size() >= 94)
+        add_textures(std::span(particles).subspan(particles.size() == 86 ? 36 : 40, 16));
+    return shown;
+}
+
+} // namespace
+
+std::vector<std::pair<std::string, int>> assets_shown(const scene::Entity& prim) { return shown_by(prim); }
+std::vector<std::pair<std::string, int>> assets_shown(const ObjectAsset& prim) { return shown_by(prim); }
 
 std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content) {
     const std::string_view text(reinterpret_cast<const char*>(content.data()), content.size());
@@ -709,6 +764,29 @@ std::optional<ObjectAsset> parse_object_asset(std::span<const std::byte> content
             rest = rest.substr(next + 1);
         }
     }
+    constexpr std::string_view materials = R"("renderMaterials":{)";
+    if (const auto list = text.find(materials); list != std::string_view::npos) {
+        auto rest = text.substr(list + materials.size());
+        const auto end = rest.find('}');
+        if (end == std::string_view::npos) return std::nullopt;
+        rest = rest.substr(0, end);
+        while (!rest.empty()) {
+            // "<36 characters>":"<hexadecimal>"
+            if (rest.size() < 41 || rest[0] != '"' || rest.substr(37, 3) != R"(":")") return std::nullopt;
+            const auto close = rest.find('"', 40);
+            if (close == std::string_view::npos || close > 40 + 8192 ||
+                result.render_materials.size() >= texture_entry::max_faces)
+                return std::nullopt;
+            auto definition = bytes_from_hex(rest.substr(40, close - 40));
+            if (!definition) return std::nullopt;
+            result.render_materials.emplace_back(std::string(rest.substr(1, 36)), std::move(*definition));
+            rest = rest.substr(close + 1);
+            if (!rest.empty()) {
+                if (rest[0] != ',') return std::nullopt;
+                rest = rest.substr(1);
+            }
+        }
+    }
     return result;
 }
 
@@ -762,14 +840,14 @@ std::optional<LinksetAsset> parse_linkset_asset(std::span<const std::byte> conte
 
 std::string serialize_linkset_asset(
     const scene::Entity& root, std::span<const scene::Entity* const> children,
-    const ScriptStateSource& script_state) {
-    if (children.empty()) return object_json(root, false, script_state);
+    const ScriptStateSource& script_state, const MaterialSource& materials) {
+    if (children.empty()) return object_json(root, false, script_state, materials);
     std::string result{"{\"format\":\"homeworldz-linkset-v1\",\"parts\":["};
-    result += object_json(root, false, script_state);
+    result += object_json(root, false, script_state, materials);
     for (const auto* child : children) {
         if (!child || child->parent_id != root.id) continue;
         result += ',';
-        result += object_json(*child, true, script_state);
+        result += object_json(*child, true, script_state, materials);
     }
     return result + "]}";
 }

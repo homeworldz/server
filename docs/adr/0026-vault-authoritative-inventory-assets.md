@@ -34,8 +34,9 @@ arrived.)
 "Stored centrally" means the full chain — the inventory item row, the asset
 record, and the blob — and *asset* means the item's whole reference closure,
 not just the UUID on the row. Inventory-to-asset is 1:N. An object asset names
-the textures on its faces and the assets in its task inventory, a nested
-object is itself an asset with a closure of its own, wearables name textures,
+the textures on its faces, its mesh, its materials, its sound, the picture on its
+particles and the assets in its task inventory, a glTF material names textures, a
+nested object is itself an asset with a closure of its own, wearables name textures,
 gestures name animations and sounds, and notecards can embed items. An
 inventory item is only durable when every asset in that closure is vault-held,
 so the commit invariant gathers: ingest the direct asset, parse it by type,
@@ -48,6 +49,11 @@ would block every object wearing a stock texture, and the grid cannot fetch
 what was never registered with it. The adoption backfill must walk the same
 closure, since object assets vaulted before this section existed cover only
 their own bytes.
+
+Normal and specular maps are not assets. A face names a definition by its hash,
+and a viewer gives the definition to the region it is in, so an object leaving a
+region carries the definitions of its faces with it, and a region that takes one in
+checks each against its hash and keeps it.
 
 The mirror requirement holds region-side, for content rezzed into the world: a
 rezzed object is only region-durable when the region *locally* holds its

@@ -511,7 +511,25 @@ private:
         result.sculpt_type = static_cast<std::uint8_t>(sculpt_type);
         if (consume("}")) return result;
         expect(",");
-        expect_string("sitTarget");
+        auto next = string();
+        if (next == "faceMaterials") {
+            expect(":");
+            expect("[");
+            do {
+                expect("[");
+                const auto face = unsigned_integer();
+                if (face > 255 || result.face_materials.size() >= 14)
+                    fail("face materials are outside the supported range");
+                expect(",");
+                result.face_materials.emplace_back(static_cast<std::uint8_t>(face), string());
+                expect("]");
+            } while (consume(","));
+            expect("]");
+            if (consume("}")) return result;
+            expect(",");
+            next = string();
+        }
+        if (next != "sitTarget") fail("expected a sit target");
         expect(":");
         result.sit_target_position = vector();
         expect(",");
@@ -746,6 +764,14 @@ std::string snapshot_json(const scene::Scene& scene) {
         // where the reader is looking for a sculpt id.
         json += ",\"sculptId\":" + api::json_string(entity->sculpt_id) +
             ",\"sculptType\":" + std::to_string(entity->sculpt_type);
+        if (!entity->face_materials.empty()) {
+            json += ",\"faceMaterials\":[";
+            for (std::size_t at = 0; at < entity->face_materials.size(); ++at)
+                json += (at == 0 ? "[" : ",[") +
+                    std::to_string(static_cast<unsigned>(entity->face_materials[at].first)) + ',' +
+                    api::json_string(entity->face_materials[at].second) + ']';
+            json += ']';
+        }
         // The rest of what a sit script sets (ADR 0040) follows the seat, and
         // the seat is written whenever it does — zero meaning "no seat" — for
         // the same reason the sculpt fields always are: the reader takes these

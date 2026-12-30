@@ -33,7 +33,9 @@
 #include <array>
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace homeworldz::material {
@@ -95,6 +97,10 @@ llsd::Value to_llsd(const RenderMaterial& material);
 // the envelope *as* a material and register an all-default one while reporting
 // success. So definitions are found by what they contain rather than by where
 // they sit, which is correct for any wrapper without knowing it.
+// A definition as it is stored and sent, if it is one and its id is the one
+// given. An object brings its own along, and could claim anything.
+std::optional<RenderMaterial> read_definition(std::string_view id, std::span<const std::byte> definition);
+
 bool looks_like_material(const llsd::Value& value);
 
 // Where a definition was found, and what the document said to do with it. A
