@@ -4127,8 +4127,34 @@ Circuit::Circuit(Clock::time_point now, double bytes_per_second, std::chrono::se
     : last_activity_(now), token_time_(now), rate_(std::max(1.0, bytes_per_second)),
       capacity_(std::max(1200.0, bytes_per_second)), tokens_(capacity_), idle_timeout_(idle_timeout) {}
 
+namespace {
+// Kept back from the queue, so a region that takes seconds to describe does not
+// silence movement and pings while it does.
+constexpr double waiting_reserve = 0.25;
+constexpr std::size_t acknowledgement_room = 255 * 4 + 1;
+}  // namespace
+
 std::optional<std::vector<std::byte>> Circuit::send(std::vector<std::byte> payload, bool reliable,
                                                     Clock::time_point now, bool zero_coded) {
+    if (!reliable) return try_send(std::move(payload), false, now, zero_coded);
+    // Behind anything already waiting, so messages keep their order.
+    if (waiting_.empty())
+        if (auto datagram = try_send(payload, true, now, zero_coded)) return datagram;
+    if (payload.empty()) return std::nullopt;
+    Packet packet;
+    packet.flags = flag_reliable | (zero_coded ? flag_zero_coded : 0);
+    packet.payload = std::move(payload);
+    const auto encoded = encode_packet(packet).size();
+    const auto size = encoded + acknowledgement_room;
+    // Larger than the queue is ever allowed to spend: it would block the rest.
+    if (encoded == 0 || static_cast<double>(size) > capacity_ * (1.0 - waiting_reserve))
+        return std::nullopt;
+    waiting_.push_back({std::move(packet.payload), zero_coded, size});
+    return std::vector<std::byte>{};
+}
+
+std::optional<std::vector<std::byte>> Circuit::try_send(std::vector<std::byte> payload, bool reliable,
+                                                        Clock::time_point now, bool zero_coded) {
     // An empty payload is never a message. On the wire it is a bare header,
     // which Firestorm reports as "mangled network data" and stops trusting
     // the circuit over — and sent reliably it can never be acknowledged, so
@@ -4187,6 +4213,14 @@ std::vector<std::vector<std::byte>> Circuit::poll(Clock::time_point now) {
         ++pending.attempts;
         output.push_back(std::move(datagram));
     }
+    refill(now);
+    while (!waiting_.empty() &&
+           tokens_ >= capacity_ * waiting_reserve + static_cast<double>(waiting_.front().size)) {
+        auto next = std::move(waiting_.front());
+        waiting_.pop_front();
+        if (auto datagram = try_send(std::move(next.payload), true, now, next.zero_coded))
+            output.push_back(std::move(*datagram));
+    }
     if (output.empty() && !queued_acks_.empty()) {
         Packet ack;
         ack.sequence = next_sequence_++;
@@ -4201,10 +4235,14 @@ std::vector<std::vector<std::byte>> Circuit::poll(Clock::time_point now) {
 
 bool Circuit::expired(Clock::time_point now) const { return now - last_activity_ > idle_timeout_; }
 
-bool Circuit::consume(std::size_t bytes, Clock::time_point now) {
+void Circuit::refill(Clock::time_point now) {
     const auto elapsed = std::chrono::duration<double>(now - token_time_).count();
     tokens_ = std::min(capacity_, tokens_ + std::max(0.0, elapsed) * rate_);
     token_time_ = now;
+}
+
+bool Circuit::consume(std::size_t bytes, Clock::time_point now) {
+    refill(now);
     if (tokens_ < static_cast<double>(bytes)) return false;
     tokens_ -= static_cast<double>(bytes);
     return true;
@@ -4287,6 +4325,19 @@ std::optional<std::vector<std::byte>> CircuitRegistry::send(std::string_view end
     const auto found = circuits_.find(std::string(endpoint));
     if (found == circuits_.end()) return std::nullopt;
     return found->second.circuit.send(std::move(payload), reliable, now, zero_coded);
+}
+
+std::optional<std::vector<std::byte>> CircuitRegistry::try_send(std::string_view endpoint,
+                                                                std::vector<std::byte> payload, bool reliable,
+                                                                Clock::time_point now, bool zero_coded) {
+    const auto found = circuits_.find(std::string(endpoint));
+    if (found == circuits_.end()) return std::nullopt;
+    return found->second.circuit.try_send(std::move(payload), reliable, now, zero_coded);
+}
+
+std::size_t CircuitRegistry::queued_reliable(std::string_view endpoint) const {
+    const auto found = circuits_.find(std::string(endpoint));
+    return found == circuits_.end() ? 0 : found->second.circuit.queued_reliable();
 }
 
 std::vector<OutboundDatagram> CircuitRegistry::poll(Clock::time_point now) {

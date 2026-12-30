@@ -890,6 +890,46 @@ bool resend_throttle_and_timeout() {
     return !circuit.expired(start + 2s) && circuit.expired(start + 3s);
 }
 
+// A region's arrival backfill is many times what the rate allows at once. All
+// of it has to arrive, in order, without silencing unreliable traffic.
+bool reliable_burst_is_queued() {
+    const auto start = Circuit::Clock::time_point{};
+    Circuit sender(start, 10000, 60s);
+    Circuit receiver(start, 1000000, 60s);
+    constexpr std::size_t count = 1000;
+    std::vector<std::uint16_t> arrived;
+    const auto deliver = [&](const std::vector<std::byte>& datagram, Circuit::Clock::time_point when) {
+        const auto packet = receiver.receive(datagram, when);
+        if (packet && packet->payload.size() == 100)
+            arrived.push_back(static_cast<std::uint16_t>(
+                std::to_integer<unsigned>(packet->payload[0]) * 256 +
+                std::to_integer<unsigned>(packet->payload[1])));
+    };
+    for (std::size_t index = 0; index < count; ++index) {
+        std::vector<std::byte> payload(100, std::byte{7});
+        payload[0] = static_cast<std::byte>(index >> 8);
+        payload[1] = static_cast<std::byte>(index);
+        const auto sent = sender.send(payload, true, start);
+        if (!sent) return false;
+        if (!sent->empty()) deliver(*sent, start);
+    }
+    if (arrived.size() >= count || sender.queued_reliable() != count - arrived.size()) return false;
+    // A caller with its own queue is still told no.
+    if (sender.try_send(std::vector<std::byte>(100, std::byte{1}), true, start)) return false;
+    auto now = start;
+    for (int step = 0; step < 600 && arrived.size() < count; ++step) {
+        now += 50ms;
+        for (const auto& datagram : sender.poll(now)) deliver(datagram, now);
+        for (const auto& acknowledgement : receiver.poll(now)) sender.receive(acknowledgement, now);
+        if (step > 20 && !sender.send(std::vector<std::byte>(50, std::byte{1}), false, now)) return false;
+    }
+    if (arrived.size() != count || sender.queued_reliable() != 0) return false;
+    for (std::size_t index = 0; index < count; ++index)
+        if (arrived[index] != index) return false;
+    // One that could never be sent is refused, not left to block the queue.
+    return !sender.send(std::vector<std::byte>(20000, std::byte{1}), true, now);
+}
+
 bool circuit_registry() {
     const auto start = Circuit::Clock::time_point{};
     const auto session = parse_uuid("11111111-2222-4333-8444-555555555555");
@@ -2188,6 +2228,7 @@ int main() {
     if (!reliability()) return 3;
     if (!empty_payload_refused()) return 56;
     if (!resend_throttle_and_timeout()) return 4;
+    if (!reliable_burst_is_queued()) return 57;
     if (!circuit_registry()) return 5;
     if (!circuit_registry_facet_children()) return 55;
     if (!agent_update_codec()) return 6;

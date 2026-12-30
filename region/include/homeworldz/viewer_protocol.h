@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <functional>
 #include <optional>
 #include <span>
@@ -1514,12 +1515,20 @@ public:
     explicit Circuit(Clock::time_point now, double bytes_per_second = 128000,
                      std::chrono::seconds idle_timeout = std::chrono::seconds(30));
 
+    // The datagram to put on the wire now, or an empty one when a reliable
+    // message is over the rate: it has been accepted, and poll() returns it in
+    // turn. An unreliable message over the rate is refused, since its successor
+    // is already on the way.
     std::optional<std::vector<std::byte>> send(std::vector<std::byte> payload, bool reliable,
                                                Clock::time_point now, bool zero_coded = false);
+    // Refuses rather than queues, for a caller that keeps its own queue.
+    std::optional<std::vector<std::byte>> try_send(std::vector<std::byte> payload, bool reliable,
+                                                   Clock::time_point now, bool zero_coded = false);
     std::optional<Packet> receive(std::span<const std::byte> datagram, Clock::time_point now);
     std::vector<std::vector<std::byte>> poll(Clock::time_point now);
     bool expired(Clock::time_point now) const;
     std::size_t pending_reliable() const { return pending_.size(); }
+    std::size_t queued_reliable() const { return waiting_.size(); }
 
 private:
     struct Pending {
@@ -1527,12 +1536,19 @@ private:
         Clock::time_point sent_at;
         unsigned attempts{1};
     };
+    struct Waiting {
+        std::vector<std::byte> payload;
+        bool zero_coded{};
+        std::size_t size{};  // Encoded, with the most acknowledgements it can carry.
+    };
 
+    void refill(Clock::time_point now);
     bool consume(std::size_t bytes, Clock::time_point now);
     std::vector<std::uint32_t> take_acks();
 
     std::uint32_t next_sequence_{1};
     std::unordered_map<std::uint32_t, Pending> pending_;
+    std::deque<Waiting> waiting_;
     std::unordered_set<std::uint32_t> received_reliable_;
     std::vector<std::uint32_t> queued_acks_;
     Clock::time_point last_activity_;
@@ -1576,6 +1592,10 @@ public:
                                   Clock::time_point now);
     std::optional<std::vector<std::byte>> send(std::string_view endpoint, std::vector<std::byte> payload,
                                                bool reliable, Clock::time_point now, bool zero_coded = false);
+    std::optional<std::vector<std::byte>> try_send(std::string_view endpoint, std::vector<std::byte> payload,
+                                                   bool reliable, Clock::time_point now,
+                                                   bool zero_coded = false);
+    std::size_t queued_reliable(std::string_view endpoint) const;
     std::vector<OutboundDatagram> poll(Clock::time_point now);
     std::vector<ReplacedCircuit> take_replaced();
     const UseCircuitCode* identity(std::string_view endpoint) const;

@@ -685,6 +685,8 @@ using homeworldz::viewer::endpoint_transport;
 std::vector<socket_handle> viewer_facet_sockets;
 
 bool send_udp(socket_handle socket, std::string_view endpoint, std::span<const std::byte> bytes) {
+    // The circuit is holding this one and hands it to its poll in turn.
+    if (bytes.empty()) return true;
     const auto facet = endpoint_facet(endpoint);
     if (facet > 0 && static_cast<std::size_t>(facet) < viewer_facet_sockets.size())
         socket = viewer_facet_sockets[static_cast<std::size_t>(facet)];
@@ -11475,6 +11477,7 @@ int main(int argc, char* argv[]) {
         }
         std::cout << "{\"level\":\"info\",\"message\":\"arrival backfilled\",\"facet\":"
                   << facet << ",\"objects\":" << backfilled_objects
+                  << ",\"waiting\":" << circuits.queued_reliable(viewer_endpoint)
                   << ",\"attachments\":" << backfilled_attachments
                   << ",\"skippedOtherFacet\":" << skipped_other_facet
                   << ",\"skippedNotAnObject\":" << skipped_not_an_object
@@ -22978,7 +22981,7 @@ int main(int argc, char* argv[]) {
         for (auto iterator = texture_packets.begin(); iterator != texture_packets.end();) {
             auto& queue = iterator->second;
             while (!queue.empty()) {
-                const auto outgoing = circuits.send(iterator->first, queue.front().payload, true, now);
+                const auto outgoing = circuits.try_send(iterator->first, queue.front().payload, true, now);
                 if (!outgoing) break;
                 static_cast<void>(send_udp(viewer_server, iterator->first, *outgoing));
                 const auto completed_asset = queue.front().last ? queue.front().asset_id : std::string{};
