@@ -785,7 +785,8 @@ int main() {
         const std::string region = "22222222-2222-4222-8222-222222222222";
         auto flaky = std::make_shared<SwitchableTransport>();
         homeworldz::grid::Client flaky_client(flaky);
-        // 60-second lease: renewal due at 30, the lease itself gone at 60.
+        // 60-second lease: renewal due at 30. The one it registered with is
+        // longer, to cover a slow start.
         homeworldz::grid::RegionSettings lease_settings{
             {}, 0, 0, "http://localhost:42011", 42012, 60};
         homeworldz::grid::RegistrationLifecycle lease(flaky_client, lease_settings, region);
@@ -811,6 +812,22 @@ int main() {
         flaky->status = 500;
         if (lease.renew(t0 + std::chrono::seconds(70)) != LeaseState::Retrying) return 1;
         if (lease.renew(t0 + std::chrono::seconds(101)) != LeaseState::Lost) return 1;
+
+        // A region that took longer to load than its lease runs is still
+        // registered, and its first renewal puts it on the 60-second clock.
+        flaky->status = 200;
+        homeworldz::grid::RegistrationLifecycle slow(flaky_client, lease_settings, region);
+        if (!slow.start(t0)) return 1;
+        flaky->status = 503;
+        if (slow.renew(t0 + std::chrono::seconds(200)) != LeaseState::Retrying) return 1;
+        flaky->status = 200;
+        if (slow.renew(t0 + std::chrono::seconds(210)) != LeaseState::Held) return 1;
+        if (flaky->requests.back().body.find("\"leaseSeconds\":60") == std::string::npos) return 1;
+        static_cast<void>(flaky_client.register_provisioned_region(region, lease_settings));
+        if (flaky->requests.back().body.find("\"leaseSeconds\":300") == std::string::npos) return 1;
+        flaky->status = 503;
+        if (slow.renew(t0 + std::chrono::seconds(240)) != LeaseState::Retrying ||
+            slow.renew(t0 + std::chrono::seconds(271)) != LeaseState::Lost) return 1;
 
         // A refusal is different in kind: the grid looked and said no, and no
         // amount of lease left makes that worth retrying.

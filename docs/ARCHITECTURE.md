@@ -106,8 +106,8 @@ Grid services should own:
 
 Region registration uses renewable leases. A registration claims one grid
 coordinate pair, returns a grid-generated UUID, and remains discoverable only
-until its lease expires. Initial leases default to 60 seconds and accept values
-from 10 through 300 seconds; expired rows no longer block a new registration at
+until its lease expires. A region registers for 300 seconds, which covers a slow
+start, and renews for 60 by default (10 through 300); expired rows no longer block a new registration at
 the same coordinates.
 
 When grid credentials are configured, the region registers during startup,

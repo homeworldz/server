@@ -43,12 +43,18 @@ std::shared_ptr<Transport> socket_transport(std::string grid_url, std::string se
 // upgraded, and the grid refuses registration on any mismatch.
 constexpr int region_protocol = 1;
 
+// The lease a region registers with, the longest the grid gives. Nothing renews
+// it until the region has loaded, and a full region can take longer to load than
+// the lease it runs on: it then stopped as soon as it was ready.
+constexpr int startup_lease_seconds = 300;
+
 struct RegionSettings {
     std::string name;
     int grid_x{};
     int grid_y{};
     std::string public_endpoint;
     int viewer_port{42002};
+    // What each renewal asks for; registering asks for startup_lease_seconds.
     int lease_seconds{60};
     // session_endpoint is the public ws:// or wss:// URL of this region's
     // session transport, reported at registration when it serves one

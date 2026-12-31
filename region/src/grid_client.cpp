@@ -630,7 +630,7 @@ std::string Client::register_region(const RegionSettings& settings) {
                       ",\"gridY\":" + std::to_string(settings.grid_y) +
                       ",\"publicEndpoint\":" + api::json_string(settings.public_endpoint) +
                       ",\"viewerPort\":" + std::to_string(settings.viewer_port) +
-                      ",\"leaseSeconds\":" + std::to_string(settings.lease_seconds) + '}';
+                      ",\"leaseSeconds\":" + std::to_string(startup_lease_seconds) + '}';
     const auto response = transport_->send("POST", "/api/v1/regions", body);
     if (response.status_code != 201) return {};
     return json_field(response.body, "id");
@@ -640,7 +640,7 @@ std::optional<RegisteredRegion> Client::register_provisioned_region(
     std::string_view region_id, const RegionSettings& settings, std::string* refusal) {
     auto body = "{\"publicEndpoint\":" + api::json_string(settings.public_endpoint) +
                 ",\"viewerPort\":" + std::to_string(settings.viewer_port) +
-                ",\"leaseSeconds\":" + std::to_string(settings.lease_seconds) +
+                ",\"leaseSeconds\":" + std::to_string(startup_lease_seconds) +
                 ",\"regionProtocol\":" + std::to_string(region_protocol);
     if (!settings.session_endpoint.empty())
         body += ",\"sessionEndpoint\":" + api::json_string(settings.session_endpoint);
@@ -1623,7 +1623,7 @@ bool RegistrationLifecycle::start(std::chrono::steady_clock::time_point now) {
     if (!already_registered_) region_id_ = client_.register_region(settings_);
     if (region_id_.empty()) return false;
     renew_at_ = now + std::chrono::seconds(settings_.lease_seconds / 2);
-    lease_expires_at_ = now + std::chrono::seconds(settings_.lease_seconds);
+    lease_expires_at_ = now + std::chrono::seconds(startup_lease_seconds);
     return true;
 }
 
