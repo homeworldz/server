@@ -137,11 +137,8 @@ inline constexpr double avatar_fast_speed = 8.0;   // m/s, running
 // run speed, so a preference about walking silently halved how fast someone
 // flew (operator, 2026-09-11).
 //
-// Its own constant although it currently equals the run speed, because it is
-// its own thing: writing `flying ? avatar_fast_speed : ...` would say flight
-// runs, which is the conflation being removed, and would move flight the next
-// time running is tuned.
-inline constexpr double avatar_fly_speed = 8.0;    // m/s, flying, gait-independent
+// Four times walking, as in Halcyon.
+inline constexpr double avatar_fly_speed = 16.0;   // m/s, flying, gait-independent
 inline constexpr double avatar_jump_velocity = 5.0;  // m/s straight up
 inline constexpr double avatar_gravity = 9.81;     // m/s², airborne non-flying
 // The avatar capsule and its ground contract, published like the movement
@@ -192,6 +189,8 @@ public:
     };
     void set_open_borders(OpenBorders open) { open_borders_ = open; }
     void contain_horizontal();
+    // Where a position would be held, for whichever sides are not open.
+    scene::Vector3 contained(scene::Vector3 position) const;
     void restore_motion(scene::Vector3 velocity, std::array<float, 3> rotation, bool flying);
     void teleport(scene::Vector3 position, bool flying);
     // Seated (ADR 0040): the seat decides where the avatar is, so it is put

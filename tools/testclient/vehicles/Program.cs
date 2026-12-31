@@ -179,7 +179,8 @@ const string mover = """
         }
         timer() {
             llSetTimerEvent(0.0);
-            llOwnerSay("fell " + (string)(llAbs(llRound(llGetVel() * <0.0, 0.0, 1.0>))) + " mass " + (string)llGetMass());
+            // It drifts on at up to 0.6 m/s from its arrival; falling, it would be at 29.
+            llOwnerSay("fell " + (string)(llFabs(llGetVel() * <0.0, 0.0, 1.0>) > 2.0) + " mass " + (string)llGetMass());
             llDie();
         }
     }

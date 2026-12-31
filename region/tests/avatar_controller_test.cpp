@@ -86,7 +86,7 @@ int main() {
                            homeworldz::viewer::control_fast_up;
     avatar.apply(update);
     avatar.step(0.25);
-    if (!avatar.state().flying || avatar.state().velocity.z != 10.0 || avatar.state().position.z != 29.5)
+    if (!avatar.state().flying || avatar.state().velocity.z != 18.0 || avatar.state().position.z != 31.5)
         return 7;
     if (avatar.movement_animation() != homeworldz::viewer::MovementAnimation::hover_up) return 13;
 
@@ -176,14 +176,14 @@ int main() {
     glider.apply(update);
     glider.step(0.25);
     // Flight speed, not walk speed: the gait does not reach flight.
-    if (!glider.state().flying || std::abs(glider.state().velocity.x - 8.0) > 1e-9) return 25;
+    if (!glider.state().flying || std::abs(glider.state().velocity.x - homeworldz::viewer::avatar_fly_speed) > 1e-9) return 25;
     update.control_flags = 0; // flight and keys released together
     glider.apply(update);
     glider.step(0.25);
     if (glider.state().flying || glider.state().grounded) return 26;
     // Horizontal momentum carried through at the speed it was flying at;
     // gravity owns the vertical.
-    if (std::abs(glider.state().velocity.x - 8.0) > 1e-9 || glider.state().velocity.y != 0.0 ||
+    if (std::abs(glider.state().velocity.x - homeworldz::viewer::avatar_fly_speed) > 1e-9 || glider.state().velocity.y != 0.0 ||
         glider.state().velocity.z >= 0.0)
         return 27;
     const auto glide_x = glider.state().position.x;
@@ -516,7 +516,7 @@ int main() {
     // does nothing while airborne, and this used to halve how fast someone flew
     // because a preference about walking was read as a preference about speed.
     //
-    // Asserted as an equality between the two gaits rather than against 8.0, so
+    // Asserted as an equality between the two gaits rather than against a number, so
     // it keeps meaning what it means if the flight speed is ever retuned.
     {
         homeworldz::viewer::AgentUpdate gait;
@@ -570,6 +570,16 @@ int main() {
         pushed.carry({1.0, 2.0, 3.0});
         pushed.step(0.02);
         if (pushed.state().velocity.y != 2.0 || pushed.state().velocity.z != 3.0) return 55;
+    }
+    // Where a position is held: only at the closed sides, wherever it stands.
+    {
+        homeworldz::viewer::AvatarController held;
+        held.set_open_borders({false, true, false, false}); // east only
+        const auto inside = held.contained({100.0, 90.0, 30.0});
+        if (inside.x != 100.0 || inside.y != 90.0 || inside.z != 30.0) return 56;
+        const auto out = held.contained({300.0, -5.0, 30.0});
+        if (out.x != 300.0 || out.y != homeworldz::viewer::avatar_capsule_radius) return 57;
+        if (held.contained({-1.0, 5.0, 30.0}).x != homeworldz::viewer::avatar_capsule_radius) return 58;
     }
     return 0;
 }

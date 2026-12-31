@@ -61,6 +61,7 @@
 #include "homeworldz/image.h"
 #include "homeworldz/inventory_asset.h"
 #include "homeworldz/object_asset.h"
+#include "homeworldz/inventory_gifts.h"
 #include "homeworldz/object_messages.h"
 #include "homeworldz/outfit_baker.h"
 #include "homeworldz/parcel.h"
@@ -218,6 +219,12 @@ struct LiveAvatar {
     std::chrono::steady_clock::time_point last_pong{};  // last CompletePingCheck reply from this viewer
     homeworldz::scene::Vector3 last_sent_position{};
     homeworldz::scene::Vector3 last_sent_velocity{};
+    // Where it was, and asked to go, a tenth of a second of physics ago, and
+    // the velocity it made since if that falls well short.
+    homeworldz::scene::Vector3 pace_position{};
+    homeworldz::scene::Vector3 pace_velocity{};
+    double pace_seconds{};
+    std::optional<homeworldz::scene::Vector3> held_back;
     std::array<float, 3> last_sent_rotation{};
     std::uint8_t ping_id{};
     std::chrono::steady_clock::time_point last_agent_update{};
@@ -3430,6 +3437,10 @@ int main(int argc, char* argv[]) {
     // and each is a full decode — without this, every repeat re-sent the whole
     // facet backfill. Erased when the circuit is replaced or torn down.
     std::unordered_set<std::string> child_backfilled;
+    // Circuits sent everything on their facet and kept up to date since. A
+    // visitor from a neighbour is in the set above but not in this one: it has
+    // only what its camera reaches.
+    std::unordered_set<std::string> facet_worlds_held;
     // The seed each of a session's facets was established with (ADR 0036),
     // session id -> facet -> seed URL. A CrossedRegion into a facet the
     // viewer already holds must carry the seed that facet already has: the
@@ -3913,6 +3924,25 @@ int main(int argc, char* argv[]) {
             region_access_key, std::chrono::system_clock::now());
         falcon.set_grid([&grid_calls](homeworldz::script::FalconGridCall call) {
             grid_calls->call(std::move(call));
+        });
+    }
+    // What scripts give people, and what is needed when it has been given.
+    struct ScriptGift {
+        std::string object_id;
+        std::string object_name;
+        std::string owner_id;
+        homeworldz::scene::Vector3 at;
+        std::string folder_name;
+        // Not copied but handed over: back to the object if it is not given.
+        std::optional<homeworldz::scene::TaskInventoryItem> handed_over;
+    };
+    std::unique_ptr<homeworldz::region::InventoryGiver> script_giver;
+    std::unordered_map<std::uint64_t, ScriptGift> script_gifts;
+    std::uint64_t last_script_gift = 0;
+    if (viewer_grid) {
+        const auto grid_url = configured_value("grid.url", "http://localhost:42000");
+        script_giver = std::make_unique<homeworldz::region::InventoryGiver>([grid_url, service_token] {
+            return homeworldz::grid::socket_transport(grid_url, service_token);
         });
     }
     // When the grid is next told every name held here.
@@ -5863,9 +5893,20 @@ int main(int argc, char* argv[]) {
     // without asking.
     constexpr std::int32_t permissions_unasked = permission_trigger_animation | permission_take_controls |
         permission_track_camera | permission_control_camera;
-    const auto entity_id_by_object_id = [&](std::string_view object_id) {
+    // Every script call asks this, so where each was found is remembered, and
+    // believed only while the entity there still has that id.
+    std::unordered_map<std::string, homeworldz::scene::EntityId> entity_ids_by_object;
+    const auto entity_id_by_object_id = [&](const std::string& object_id) {
+        if (const auto known = entity_ids_by_object.find(object_id); known != entity_ids_by_object.end()) {
+            if (const auto* entity = scene.find(known->second); entity && entity->object_id == object_id)
+                return known->second;
+            entity_ids_by_object.erase(known);
+        }
         for (const auto& [entity_id, candidate] : scene.entities())
-            if (candidate.object_id == object_id) return entity_id;
+            if (candidate.object_id == object_id) {
+                entity_ids_by_object.emplace(object_id, entity_id);
+                return entity_id;
+            }
         return homeworldz::scene::EntityId{};
     };
     const auto root_of = [&](homeworldz::scene::EntityId prim_id) {
@@ -5873,11 +5914,24 @@ int main(int argc, char* argv[]) {
         return !prim ? homeworldz::scene::EntityId{} : prim->parent_id == 0 ? prim->id : prim->parent_id;
     };
     // A linkset in link order: the root, then its children by id.
+    // Scripts ask for their own many times over, and what they do to links is
+    // done after them, so while they run each is looked for once.
+    std::unordered_map<homeworldz::scene::EntityId, std::vector<homeworldz::scene::EntityId>> tick_linksets;
+    std::uint64_t tick_linksets_revision = 0;
+    bool in_script_tick = false;
     const auto linkset_of = [&](homeworldz::scene::EntityId root_id) {
+        if (in_script_tick) {
+            if (tick_linksets_revision != scene.revision()) tick_linksets.clear();
+            tick_linksets_revision = scene.revision();
+            if (const auto known = tick_linksets.find(root_id); known != tick_linksets.end())
+                return known->second;
+        }
         std::vector<std::uint64_t> children;
         for (const auto& [candidate_id, candidate] : scene.entities())
             if (candidate.parent_id == root_id) children.push_back(candidate_id);
-        return homeworldz::region::link_order(root_id, std::move(children));
+        auto order = homeworldz::region::link_order(root_id, std::move(children));
+        if (in_script_tick) tick_linksets.emplace(root_id, order);
+        return order;
     };
     const auto occupant_key_of = [&](homeworldz::scene::EntityId prim_id) -> std::string {
         for (const auto& [key, live] : avatars)
@@ -6765,6 +6819,120 @@ int main(int argc, char* argv[]) {
                         return script_hears(listener, origin, message.range, message.target);
                     });
     };
+    // To one person, from an object: heard only while they are in this region.
+    const auto message_from_object = [&](const ScriptGift& from, const std::string& agent,
+                                         std::string message, std::chrono::steady_clock::time_point when) {
+        const auto owner_uuid = homeworldz::viewer::parse_uuid(from.owner_id);
+        const auto object_uuid = homeworldz::viewer::parse_uuid(from.object_id);
+        const auto to_uuid = homeworldz::viewer::parse_uuid(agent);
+        if (!owner_uuid || !object_uuid || !to_uuid || message.empty()) return;
+        const auto shown_name = from.object_name.empty() ? std::string("Object") : from.object_name;
+        std::size_t limit = 1023;
+        if (message.size() > limit) {
+            while (limit > 0 && (static_cast<unsigned char>(message[limit]) & 0xC0) == 0x80) --limit;
+            message.resize(limit);
+        }
+        tell_session_user(agent, homeworldz::session::encode_envelope("chat", {},
+            "{\"from\":" + homeworldz::session::json_string(shown_name) +
+            ",\"fromId\":" + homeworldz::session::json_string(from.object_id) +
+            ",\"ownerId\":" + homeworldz::session::json_string(from.owner_id) +
+            ",\"kind\":\"im\",\"position\":" + session_vec3(from.at.x, from.at.y, from.at.z) +
+            ",\"message\":" + homeworldz::session::json_string(message) + "}"));
+        const auto payload = homeworldz::viewer::encode_object_instant_message(
+            *owner_uuid, *to_uuid, *object_uuid,
+            homeworldz::viewer::parse_uuid(provisioned_region_id).value_or(homeworldz::viewer::Uuid{}),
+            {static_cast<float>(from.at.x), static_cast<float>(from.at.y), static_cast<float>(from.at.z)},
+            static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(
+                std::chrono::system_clock::now().time_since_epoch()).count()),
+            shown_name, message,
+            region_name + '/' + std::to_string(std::lround(from.at.x)) + '/' +
+                std::to_string(std::lround(from.at.y)) + '/' + std::to_string(std::lround(from.at.z)));
+        if (payload.empty()) return;
+        for (const auto& [recipient_endpoint, recipient] : avatars) {
+            if (recipient.user_id != agent) continue;
+            if (const auto outgoing = circuits.send(recipient_endpoint, payload, true, when))
+                static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
+        }
+    };
+    // What came of what scripts gave. Their viewer is shown it if they are
+    // here, and told where it came from.
+    const auto finish_script_gifts = [&](std::chrono::steady_clock::time_point when) {
+        if (!script_giver) return;
+        for (auto& outcome : script_giver->take()) {
+            const auto found = script_gifts.find(outcome.id);
+            if (found == script_gifts.end()) continue;
+            const auto gift = std::move(found->second);
+            script_gifts.erase(found);
+            if (!outcome.refused.empty()) {
+                std::string names;
+                for (const auto& refused : outcome.refused)
+                    names += (names.empty() ? "" : ",") + homeworldz::api::json_string(refused);
+                std::cout << "{\"level\":\"error\",\"message\":\"script inventory give failed\",\"objectId\":"
+                          << homeworldz::api::json_string(gift.object_id) << ",\"recipient\":"
+                          << homeworldz::api::json_string(outcome.recipient) << ",\"given\":"
+                          << outcome.given.size() << ",\"refused\":[" << names << "],\"error\":"
+                          << homeworldz::api::json_string(outcome.error) << "}" << std::endl;
+            }
+            if (outcome.given.empty()) {
+                if (gift.handed_over) {
+                    if (auto* object = scene.find(entity_id_by_object_id(gift.object_id))) {
+                        object->task_inventory.push_back(*gift.handed_over);
+                        ++object->task_inventory_serial;
+                    } else {
+                        std::cout << "{\"level\":\"error\",\"message\":\"an item handed over was not given and "
+                                     "its object is gone\",\"assetId\":"
+                                  << homeworldz::api::json_string(gift.handed_over->asset_id) << ",\"ownerId\":"
+                                  << homeworldz::api::json_string(gift.owner_id) << "}" << std::endl;
+                    }
+                }
+                continue;
+            }
+            std::vector<homeworldz::viewer::InventoryItem> shown;
+            const auto uuid = [](const std::string& text) {
+                return homeworldz::viewer::parse_uuid(text).value_or(homeworldz::viewer::Uuid{});
+            };
+            for (const auto& item : outcome.given) {
+                auto& one = shown.emplace_back();
+                one.item_id = uuid(item.item_id);
+                one.creator_id = uuid(item.creator_id);
+                one.owner_id = uuid(item.owner_id);
+                one.folder_id = uuid(item.folder_id);
+                one.asset_id = uuid(item.asset_id);
+                one.asset_type = item.asset_type;
+                one.inventory_type = item.inventory_type;
+                one.name = item.name;
+                one.description = item.description;
+                one.flags = item.flags;
+                one.base_permissions = item.base_permissions;
+                one.current_permissions = item.current_permissions;
+                one.everyone_permissions = item.everyone_permissions;
+                one.next_permissions = item.next_permissions;
+                one.sale_type = item.sale_type;
+                one.sale_price = item.sale_price;
+                one.creation_date = static_cast<std::int32_t>(
+                    std::chrono::duration_cast<std::chrono::seconds>(
+                        std::chrono::system_clock::now().time_since_epoch()).count());
+            }
+            for (const auto& [recipient_endpoint, recipient] : avatars) {
+                if (recipient.user_id != outcome.recipient) continue;
+                const auto identity = circuits.identity(recipient_endpoint);
+                if (!identity) continue;
+                const auto payload = gift.folder_name.empty()
+                    ? homeworldz::viewer::encode_update_create_inventory_item(
+                          homeworldz::viewer::AgentMessage{identity->agent_id, identity->session_id},
+                          0, shown.front())
+                    : homeworldz::viewer::encode_bulk_update_inventory(
+                          uuid(outcome.recipient), uuid(outcome.folder_id), uuid(outcome.parent_id),
+                          gift.folder_name, shown);
+                if (const auto outgoing = circuits.send(recipient_endpoint, payload, true, when, true))
+                    static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
+            }
+            const auto giver = gift.object_name.empty() ? std::string("Object") : gift.object_name;
+            message_from_object(gift, outcome.recipient, giver + (gift.folder_name.empty()
+                ? " gave you '" + outcome.given.front().name + "'."
+                : " gave you the folder '" + gift.folder_name + "'."), when);
+        }
+    };
     script_region_call = [&](const homeworldz::script::Identity& caller, const std::string& name,
                              const std::vector<homeworldz::script::Value>& args)
         -> std::optional<homeworldz::script::Value> {
@@ -7171,11 +7339,7 @@ int main(int argc, char* argv[]) {
             return scene.find(order[static_cast<std::size_t>(link) - 1]);
         };
         const auto entity_keyed = [&](const std::string& id) -> const homeworldz::scene::Entity* {
-            for (const auto& [entity_id, candidate] : scene.entities()) {
-                static_cast<void>(entity_id);
-                if (candidate.object_id == id) return &candidate;
-            }
-            return nullptr;
+            return scene.find(entity_id_by_object_id(id));
         };
         const auto avatar_keyed = [&](const std::string& id) -> const homeworldz::scene::Entity* {
             for (const auto& [key, live] : avatars) {
@@ -8699,30 +8863,8 @@ int main(int argc, char* argv[]) {
         };
         const std::string shown_name = prim->name.empty() ? std::string("Object") : prim->name;
         const auto instant_message = [&](const std::string& agent, std::string message) {
-            const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
-            const auto object_uuid = homeworldz::viewer::parse_uuid(prim->object_id);
-            const auto to_uuid = homeworldz::viewer::parse_uuid(agent);
-            if (!owner_uuid || !object_uuid || !to_uuid || message.empty()) return;
-            std::size_t limit = 1023;
-            if (message.size() > limit) {
-                while (limit > 0 && (static_cast<unsigned char>(message[limit]) & 0xC0) == 0x80) --limit;
-                message.resize(limit);
-            }
-            tell_session_user(agent, homeworldz::session::encode_envelope("chat", {},
-                "{\"from\":" + homeworldz::session::json_string(shown_name) +
-                ",\"fromId\":" + homeworldz::session::json_string(prim->object_id) +
-                ",\"ownerId\":" + homeworldz::session::json_string(prim->owner_id) +
-                ",\"kind\":\"im\",\"position\":" + session_vec3(here.x, here.y, here.z) +
-                ",\"message\":" + homeworldz::session::json_string(message) + "}"));
-            send_to_agent(agent, homeworldz::viewer::encode_object_instant_message(
-                *owner_uuid, *to_uuid, *object_uuid,
-                homeworldz::viewer::parse_uuid(provisioned_region_id).value_or(homeworldz::viewer::Uuid{}),
-                {static_cast<float>(here.x), static_cast<float>(here.y), static_cast<float>(here.z)},
-                static_cast<std::uint32_t>(std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count()),
-                shown_name, message,
-                region_name + '/' + std::to_string(std::lround(here.x)) + '/' +
-                    std::to_string(std::lround(here.y)) + '/' + std::to_string(std::lround(here.z))));
+            message_from_object({prim->object_id, prim->name, prim->owner_id, here, {}, {}}, agent,
+                                std::move(message), now_point);
         };
         if (name == "llInstantMessage" && args.size() == 2) {
             instant_message(args[0].str, args[1].str);
@@ -8785,43 +8927,19 @@ int main(int argc, char* argv[]) {
             }
             return copy;
         };
-        // Into a person's inventory, and as their viewer would be shown it.
-        const auto to_person = [&](const homeworldz::scene::TaskInventoryItem& copy,
-                                   const std::string& destination, const std::string& folder)
-            -> std::optional<homeworldz::viewer::InventoryItem> {
-            const homeworldz::grid::InventoryItem personal{
-                copy.item_id, copy.creator_id, destination, folder, copy.asset_id, copy.asset_type,
-                copy.inventory_type, copy.name, copy.description, copy.flags, copy.base_permissions,
-                copy.current_permissions, copy.everyone_permissions, copy.next_permissions,
-                copy.sale_type, copy.sale_price};
-            const auto item_id = homeworldz::viewer::parse_uuid(copy.item_id);
-            const auto owner_id = homeworldz::viewer::parse_uuid(destination);
-            const auto folder_id = homeworldz::viewer::parse_uuid(folder);
-            const auto asset_id = homeworldz::viewer::parse_uuid(copy.asset_id);
-            if (!item_id || !owner_id || !folder_id || !asset_id) return std::nullopt;
-            if (!viewer_grid->create_inventory_item(destination, personal)) return std::nullopt;
-            homeworldz::viewer::InventoryItem shown;
-            shown.item_id = *item_id;
-            shown.creator_id = homeworldz::viewer::parse_uuid(copy.creator_id)
-                                   .value_or(homeworldz::viewer::Uuid{});
-            shown.owner_id = *owner_id;
-            shown.folder_id = *folder_id;
-            shown.asset_id = *asset_id;
-            shown.asset_type = copy.asset_type;
-            shown.inventory_type = copy.inventory_type;
-            shown.name = copy.name;
-            shown.description = copy.description;
-            shown.flags = copy.flags;
-            shown.base_permissions = copy.base_permissions;
-            shown.current_permissions = copy.current_permissions;
-            shown.everyone_permissions = copy.everyone_permissions;
-            shown.next_permissions = copy.next_permissions;
-            shown.sale_type = copy.sale_type;
-            shown.sale_price = copy.sale_price;
-            shown.creation_date = static_cast<std::int32_t>(
-                std::chrono::duration_cast<std::chrono::seconds>(
-                    std::chrono::system_clock::now().time_since_epoch()).count());
-            return shown;
+        // To a person's inventory, which finish_script_gifts() tells them of.
+        const auto to_person = [&](const std::vector<homeworldz::scene::TaskInventoryItem>& copies,
+                                   const std::string& destination, const std::string& folder_name,
+                                   std::optional<homeworldz::scene::TaskInventoryItem> handed_over) {
+            homeworldz::region::InventoryGiver::Gift gift{++last_script_gift, destination, folder_name, {}};
+            for (const auto& copy : copies)
+                gift.items.push_back({copy.item_id, copy.creator_id, destination, {}, copy.asset_id,
+                    copy.asset_type, copy.inventory_type, copy.name, copy.description, copy.flags,
+                    copy.base_permissions, copy.current_permissions, copy.everyone_permissions,
+                    copy.next_permissions, copy.sale_type, copy.sale_price});
+            script_gifts.emplace(gift.id, ScriptGift{prim->object_id, prim->name, prim->owner_id, here,
+                                                     folder_name, std::move(handed_over)});
+            script_giver->give(std::move(gift));
         };
         // Into another of the owner's objects here.
         const auto to_object = [&](std::vector<homeworldz::scene::TaskInventoryItem> copies,
@@ -8847,36 +8965,15 @@ int main(int argc, char* argv[]) {
             if (!copy) return std::nullopt;
             const bool handed_over =
                 (given->current_permissions & homeworldz::scene::permission_copy) == 0;
-            const auto asset_type = given->asset_type;
             if (!avatar_keyed(destination) && entity_keyed(destination)) {
                 if (to_object({*copy}, destination) && handed_over) drop_content(args[1].str);
                 return std::nullopt;
             }
-            if (!homeworldz::viewer::parse_uuid(destination) || !viewer_grid) return std::nullopt;
-            try {
-                const auto folder = viewer_grid->find_system_inventory_folder(destination, asset_type);
-                if (!folder) return std::nullopt;
-                const auto shown = to_person(*copy, destination, *folder);
-                if (!shown) return std::nullopt;
-                // Their viewer is shown the item if they are here, and told
-                // where it came from.
-                for (const auto& [recipient_endpoint, recipient] : avatars) {
-                    if (recipient.user_id != destination) continue;
-                    const auto identity = circuits.identity(recipient_endpoint);
-                    if (!identity) continue;
-                    const homeworldz::viewer::AgentMessage reply{identity->agent_id, identity->session_id};
-                    if (const auto outgoing = circuits.send(
-                            recipient_endpoint,
-                            homeworldz::viewer::encode_update_create_inventory_item(reply, 0, *shown),
-                            true, now_point, true))
-                        static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
-                }
-                instant_message(destination, shown_name + " gave you '" + copy->name + "'.");
-                if (handed_over) drop_content(args[1].str);
-            } catch (const std::exception& error) {
-                std::cout << "{\"level\":\"error\",\"message\":\"script inventory give failed\",\"error\":"
-                          << homeworldz::api::json_string(error.what()) << "}" << std::endl;
-            }
+            if (!homeworldz::viewer::parse_uuid(destination) || !script_giver) return std::nullopt;
+            // Out of the object now, or it could be given again meanwhile.
+            auto original = handed_over ? std::optional(*given) : std::nullopt;
+            if (handed_over) drop_content(args[1].str);
+            to_person({*copy}, destination, {}, std::move(original));
             return std::nullopt;
         }
         if (name == "llGiveInventoryList" && args.size() == 3) {
@@ -8894,37 +8991,12 @@ int main(int argc, char* argv[]) {
                 static_cast<void>(to_object(std::move(copies), destination));
                 return std::nullopt;
             }
-            const auto owner_id = homeworldz::viewer::parse_uuid(destination);
-            if (!owner_id || !viewer_grid) return std::nullopt;
+            const auto folder_name = args[1].str.substr(0, 63);
+            if (!homeworldz::viewer::parse_uuid(destination) || folder_name.empty() || !script_giver)
+                return std::nullopt;
             script_forced_delay = 3.0;
-            try {
-                // A new folder at the top of their inventory.
-                const auto top = viewer_grid->find_system_inventory_folder(destination, 8);
-                const auto folder = homeworldz::viewer::random_uuid();
-                const auto folder_name = args[1].str.substr(0, 63);
-                if (!top || folder_name.empty() ||
-                    !viewer_grid->create_inventory_folder(destination, folder, *top, folder_name, -1))
-                    return std::nullopt;
-                std::vector<homeworldz::viewer::InventoryItem> shown;
-                for (const auto& copy : copies)
-                    if (auto item = to_person(copy, destination, folder)) shown.push_back(std::move(*item));
-                const auto folder_id = homeworldz::viewer::parse_uuid(folder);
-                const auto top_id = homeworldz::viewer::parse_uuid(*top);
-                if (folder_id && top_id)
-                    for (const auto& [recipient_endpoint, recipient] : avatars) {
-                        if (recipient.user_id != destination) continue;
-                        if (const auto outgoing = circuits.send(
-                                recipient_endpoint,
-                                homeworldz::viewer::encode_bulk_update_inventory(
-                                    *owner_id, *folder_id, *top_id, folder_name, shown),
-                                true, now_point, true))
-                            static_cast<void>(send_udp(viewer_server, recipient_endpoint, *outgoing));
-                    }
-                instant_message(destination, shown_name + " gave you the folder '" + folder_name + "'.");
-            } catch (const std::exception& error) {
-                std::cout << "{\"level\":\"error\",\"message\":\"script inventory give failed\",\"error\":"
-                          << homeworldz::api::json_string(error.what()) << "}" << std::endl;
-            }
+            // A new folder at the top of their inventory.
+            to_person(copies, destination, folder_name, {});
             return std::nullopt;
         }
         // llRezObject and llRezAtRoot: an object from the prim's contents,
@@ -9975,6 +10047,14 @@ int main(int argc, char* argv[]) {
         // A demoted session keeps its facet children too. Disabling them would
         // take the region off the viewer's minimap and out of its world, which
         // is the whole thing a demotion exists to prevent.
+        // It sees only what its camera reaches from then on.
+        facet_worlds_held.erase(endpoint);
+        if (demoting) {
+            if (const auto session_uuid = homeworldz::viewer::parse_uuid(session_id))
+                for (int facet = 0; facet < facet_count; ++facet)
+                    if (const auto key = circuits.session_endpoint_for_facet(*session_uuid, facet))
+                        facet_worlds_held.erase(*key);
+        }
         if (facet_count > 1 && !demoting) {
             child_backfilled.erase(endpoint);
             if (const auto session_uuid = homeworldz::viewer::parse_uuid(session_id)) {
@@ -9982,6 +10062,7 @@ int main(int argc, char* argv[]) {
                     const auto key = circuits.session_endpoint_for_facet(*session_uuid, facet);
                     if (!key) continue;
                     child_backfilled.erase(*key);
+                    facet_worlds_held.erase(*key);
                     if (*key == endpoint) continue;
                     homeworldz::viewer::Packet disable_packet;
                     disable_packet.payload = homeworldz::viewer::encode_disable_simulator();
@@ -11467,8 +11548,16 @@ int main(int argc, char* argv[]) {
         std::size_t skipped_not_an_object = 0;
         std::size_t skipped_unencodable = 0;
         const auto arrived = avatars.find(viewer_endpoint);
-        const auto here = facet_objects_from(facet, arrived == avatars.end()
+        auto here = facet_objects_from(facet, arrived == avatars.end()
             ? homeworldz::scene::Vector3{} : arrived->second.controller.state().position);
+        // Walked here from another facet, a viewer has all of this but what it
+        // brings with it. Sent again, a full facet took the viewer and the
+        // circuit many seconds, at each line crossed.
+        const bool held = !facet_worlds_held.insert(viewer_endpoint).second;
+        if (held && arrived != avatars.end())
+            std::erase_if(here, [&](const auto& place) {
+                return place.top != arrived->second.entity_id;
+            });
         const auto skipped_other_facet = scene.size() - here.size();
         const auto permissions = homeworldz::scene::linkset_permissions(scene);
         for (const auto& place : here) {
@@ -11502,7 +11591,7 @@ int main(int argc, char* argv[]) {
             }
         }
         std::cout << "{\"level\":\"info\",\"message\":\"arrival backfilled\",\"facet\":"
-                  << facet << ",\"objects\":" << backfilled_objects
+                  << facet << ",\"worldHeld\":" << (held ? "true" : "false") << ",\"objects\":" << backfilled_objects
                   << ",\"waiting\":" << circuits.queued_reliable(viewer_endpoint)
                   << ",\"attachments\":" << backfilled_attachments
                   << ",\"skippedOtherFacet\":" << skipped_other_facet
@@ -11539,6 +11628,7 @@ int main(int argc, char* argv[]) {
         send_parcel_overlay(child_endpoint,
             homeworldz::viewer::format_uuid(identity.agent_id), when);
         if (!include_world) return;
+        facet_worlds_held.insert(child_endpoint);
         std::size_t objects_sent = 0;
         const auto viewer = std::find_if(avatars.begin(), avatars.end(),
             [&](const auto& entry) { return entry.second.session_id == session_id; });
@@ -11837,6 +11927,7 @@ int main(int argc, char* argv[]) {
             static_cast<void>(send_udp(viewer_server, *key,
                 homeworldz::viewer::encode_packet(disable_packet)));
             child_backfilled.erase(*key);
+            facet_worlds_held.erase(*key);
             static_cast<void>(circuits.remove(*key));
             ++closed;
         }
@@ -16015,6 +16106,7 @@ int main(int argc, char* argv[]) {
                     // record dies with it: a successor circuit on the same
                     // key starts empty and needs the world again.
                     child_backfilled.erase(replaced.endpoint);
+                    facet_worlds_held.erase(replaced.endpoint);
                     // The same session on the same transport, arriving on a
                     // different facet socket, is an internal line crossing
                     // (ADR 0036): re-key the avatar's state to the new facet
@@ -23054,7 +23146,12 @@ int main(int argc, char* argv[]) {
                 grid_calls->sync(falcon.grid_names());
             }
         }
+        std::erase_if(facet_worlds_held, [&](const auto& held) { return !circuits.identity(held); });
+        finish_script_gifts(now);
+        in_script_tick = true;
         const auto script_tick = falcon.run_tick();
+        in_script_tick = false;
+        tick_linksets.clear();
         {
             const auto deferred = std::move(script_after_tick);
             script_after_tick.clear();
@@ -23588,9 +23685,13 @@ int main(int argc, char* argv[]) {
             // the edge" an operator sees, and it is why teleporting frees it
             // (2026-09-26).
             if (physics_world && avatar.physics_character != 0) {
-                const auto& corrected = avatar.controller.state().position;
-                if (auto placed = physics_world->character_state(avatar.physics_character);
-                    placed && (placed->position.x != corrected.x ||
+                // Only what containment changes: physics is what moves the
+                // avatar, and handing it the controller's own step as well
+                // moved everyone at twice the velocity viewers were told.
+                auto placed = physics_world->character_state(avatar.physics_character);
+                const auto corrected = placed ? avatar.controller.contained(placed->position)
+                                              : homeworldz::scene::Vector3{};
+                if (placed && (placed->position.x != corrected.x ||
                                placed->position.y != corrected.y)) {
                     // How far past the region's own edge physics had carried
                     // it — zero for a clamp that happened inside.
@@ -23996,13 +24097,48 @@ int main(int argc, char* argv[]) {
                 entity->avatar_flying = avatar.controller.state().flying;
             }
             const auto& state = avatar.controller.state();
-            const auto viewer_position = avatar.controller.viewer_position();
+            auto viewer_position = avatar.controller.viewer_position();
+            // Where physics has it, before this pass's steps: the controller
+            // is already where it would be after them with nothing in the way.
+            auto reached = viewer_position;
+            if (physics_world && avatar.physics_character != 0)
+                if (const auto placed = physics_world->character_state(avatar.physics_character))
+                    reached = {viewer_position.x + placed->position.x - state.position.x,
+                               viewer_position.y + placed->position.y - state.position.y,
+                               viewer_position.z + placed->position.z - state.position.z};
+            // The controller's velocity is what is asked for. Against a wall
+            // the avatar gets nowhere, and a viewer told otherwise draws it
+            // running into the wall and back.
+            const auto steady = [&] {
+                return std::hypot(state.velocity.x - avatar.pace_velocity.x,
+                                  state.velocity.y - avatar.pace_velocity.y,
+                                  state.velocity.z - avatar.pace_velocity.z) < 0.5;
+            };
+            if (const auto pace = avatar.pace_seconds; pace >= 0.1) {
+                const homeworldz::scene::Vector3 made{
+                    (reached.x - avatar.pace_position.x) / pace,
+                    (reached.y - avatar.pace_position.y) / pace,
+                    (reached.z - avatar.pace_position.z) / pace};
+                const double asked = state.velocity.x * state.velocity.x +
+                    state.velocity.y * state.velocity.y + state.velocity.z * state.velocity.z;
+                avatar.held_back.reset();
+                if (steady() && asked > 0.25 && made.x * state.velocity.x + made.y * state.velocity.y +
+                                                    made.z * state.velocity.z < 0.5 * asked)
+                    avatar.held_back = made;
+                avatar.pace_seconds = 0.0;
+                avatar.pace_position = reached;
+                avatar.pace_velocity = state.velocity;
+            }
+            avatar.pace_seconds += static_cast<double>(fixed_steps) * simulation.step_seconds();
+            const bool blocked = avatar.held_back && steady();
+            const auto told_velocity = blocked ? *avatar.held_back : state.velocity;
+            if (blocked) viewer_position = reached;
             const auto dx = viewer_position.x - avatar.last_sent_position.x;
             const auto dy = viewer_position.y - avatar.last_sent_position.y;
             const auto dz = viewer_position.z - avatar.last_sent_position.z;
-            const auto dvx = state.velocity.x - avatar.last_sent_velocity.x;
-            const auto dvy = state.velocity.y - avatar.last_sent_velocity.y;
-            const auto dvz = state.velocity.z - avatar.last_sent_velocity.z;
+            const auto dvx = told_velocity.x - avatar.last_sent_velocity.x;
+            const auto dvy = told_velocity.y - avatar.last_sent_velocity.y;
+            const auto dvz = told_velocity.z - avatar.last_sent_velocity.z;
             const auto drx = state.rotation[0] - avatar.last_sent_rotation[0];
             const auto dry = state.rotation[1] - avatar.last_sent_rotation[1];
             const auto drz = state.rotation[2] - avatar.last_sent_rotation[2];
@@ -24022,8 +24158,8 @@ int main(int argc, char* argv[]) {
                         static_cast<float>(viewer_position.x), static_cast<float>(viewer_position.y),
                         static_cast<float>(viewer_position.z)};
                     const std::array<float, 3> velocity{
-                        static_cast<float>(state.velocity.x), static_cast<float>(state.velocity.y),
-                        static_cast<float>(state.velocity.z)};
+                        static_cast<float>(told_velocity.x), static_cast<float>(told_velocity.y),
+                        static_cast<float>(told_velocity.z)};
                     // On each recipient's circuit for the facet this avatar
                     // stands on (ADR 0036) — a watcher one facet over sees the
                     // move through its child circuit.
@@ -24086,7 +24222,7 @@ int main(int argc, char* argv[]) {
                         }
                     }
                     avatar.last_sent_position = viewer_position;
-                    avatar.last_sent_velocity = state.velocity;
+                    avatar.last_sent_velocity = told_velocity;
                     avatar.last_sent_rotation = state.rotation;
                     avatar.next_transform = now + std::chrono::milliseconds(100);
                 }
@@ -25095,6 +25231,11 @@ int main(int argc, char* argv[]) {
         for (const auto& [entity_id, entity] : scene.entities())
             if (entity.attachment_point != 0) worn_roots.push_back(entity_id);
         for (const auto root_id : worn_roots) save_worn_object(root_id, true);
+    }
+    // Before the last save: what was not given goes back where it came from.
+    if (script_giver) {
+        script_giver->stop();
+        finish_script_gifts(std::chrono::steady_clock::now());
     }
     try {
         storage->save_snapshot(scene);

@@ -50,7 +50,7 @@ target_sources(homeworldz-region-core PRIVATE src/linkset_data.cpp)
 # llHTTPRequest and the RSA functions. libcurl carries the requests; OpenSSL is
 # already here beneath libwebsockets.
 target_sources(homeworldz-region-core PRIVATE src/script_http.cpp src/script_crypto.cpp
-    src/object_messages.cpp)
+    src/object_messages.cpp src/inventory_gifts.cpp)
 target_sources(homeworldz-region-core PRIVATE src/script_collisions.cpp)
 target_sources(homeworldz-region-core PRIVATE src/script_urls.cpp)
 target_sources(homeworldz-region-core PRIVATE src/instant_messages.cpp)
@@ -239,6 +239,9 @@ add_test(NAME region-script-crypto COMMAND homeworldz-script-crypto-tests)
 add_executable(homeworldz-object-messages-tests tests/object_messages_test.cpp)
 target_link_libraries(homeworldz-object-messages-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-object-messages COMMAND homeworldz-object-messages-tests)
+add_executable(homeworldz-inventory-gifts-tests tests/inventory_gifts_test.cpp)
+target_link_libraries(homeworldz-inventory-gifts-tests PRIVATE homeworldz-region-core)
+add_test(NAME region-inventory-gifts COMMAND homeworldz-inventory-gifts-tests)
 add_executable(homeworldz-render-material-tests tests/render_material_test.cpp)
 target_link_libraries(homeworldz-render-material-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-render-material COMMAND homeworldz-render-material-tests)

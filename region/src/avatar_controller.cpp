@@ -190,7 +190,7 @@ void AvatarController::set_ground_height(double height) {
     if (std::isfinite(height)) ground_height_ = height;
 }
 
-void AvatarController::contain_horizontal() {
+scene::Vector3 AvatarController::contained(scene::Vector3 position) const {
     // Each side is held only when nothing lies beyond it. A side with an online
     // neighbour is left open for the crossing to carry the avatar over; a side
     // without one is a wall, which is what stops an avatar walking into empty
@@ -203,12 +203,14 @@ void AvatarController::contain_horizontal() {
                                            : avatar_capsule_radius;
     const auto high_y = open_borders_.north ? std::numeric_limits<double>::infinity()
                                             : region_height_ - avatar_capsule_radius;
-    const auto bounded_x = std::clamp(state_.position.x, low_x, high_x);
-    const auto bounded_y = std::clamp(state_.position.y, low_y, high_y);
-    if (bounded_x != state_.position.x) state_.velocity.x = 0.0;
-    if (bounded_y != state_.position.y) state_.velocity.y = 0.0;
-    state_.position.x = bounded_x;
-    state_.position.y = bounded_y;
+    return {std::clamp(position.x, low_x, high_x), std::clamp(position.y, low_y, high_y), position.z};
+}
+
+void AvatarController::contain_horizontal() {
+    const auto bounded = contained(state_.position);
+    if (bounded.x != state_.position.x) state_.velocity.x = 0.0;
+    if (bounded.y != state_.position.y) state_.velocity.y = 0.0;
+    state_.position = bounded;
 }
 
 void AvatarController::restore_motion(

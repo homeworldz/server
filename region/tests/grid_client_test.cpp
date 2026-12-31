@@ -135,6 +135,25 @@ public:
     std::vector<Request> requests;
 };
 
+// A grid on which the region's lease has run out: renewing finds nothing, and
+// registering works unless its place is taken.
+class LapsedTransport final : public homeworldz::grid::Transport {
+public:
+    homeworldz::grid::HttpResponse send(std::string_view method, std::string_view,
+                                        std::string_view) override {
+        if (method == "PUT")
+            return {404, R"({"code":"region_not_found","message":"region was not found or its lease expired"})"};
+        if (taken)
+            return {409, R"({"code":"region_coordinates_in_use","message":"region coordinates are already leased"})"};
+        ++registrations;
+        return {200, provisioned_reply};
+    }
+
+    std::string provisioned_reply{R"({"id":"22222222-2222-4222-8222-222222222222","name":"Sandbox Region","gridX":1001,"gridY":1000,"sizeX":256,"sizeY":256,"maturity":0,"publicEndpoint":"https://sandbox.example/region","viewerPort":43002,"gridName":"Homeworldz Test","gridPublicUrl":"https://grid.example","regionProtocol":1})"};
+    bool taken{};
+    int registrations{};
+};
+
 // Answers every request the way the grid refuses a protocol mismatch, so the
 // refusal message's path to the log can be proven.
 class RefusingTransport final : public homeworldz::grid::Transport {
@@ -828,6 +847,21 @@ int main() {
         flaky->status = 503;
         if (slow.renew(t0 + std::chrono::seconds(240)) != LeaseState::Retrying ||
             slow.renew(t0 + std::chrono::seconds(271)) != LeaseState::Lost) return 1;
+
+        // A region held up for longer than its lease finds the grid has let it
+        // go. It takes its place again instead of stopping; one that cannot
+        // stops.
+        const auto lapsed = std::make_shared<LapsedTransport>();
+        homeworldz::grid::RegistrationLifecycle back(
+            homeworldz::grid::Client(lapsed), lease_settings, region);
+        if (!back.start(t0)) return 1;
+        if (back.renew(t0 + std::chrono::seconds(400)) != LeaseState::Held ||
+            !back.last_error().empty() || lapsed->registrations != 1) return 1;
+        if (back.renew(t0 + std::chrono::seconds(429)) != LeaseState::Held ||
+            lapsed->registrations != 1) return 1;
+        lapsed->taken = true;
+        if (back.renew(t0 + std::chrono::seconds(800)) != LeaseState::Lost ||
+            back.last_error() != "region coordinates are already leased") return 1;
 
         // A refusal is different in kind: the grid looked and said no, and no
         // amount of lease left makes that worth retrying.

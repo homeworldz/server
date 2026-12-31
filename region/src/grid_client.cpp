@@ -1652,6 +1652,16 @@ LeaseState RegistrationLifecycle::renew(std::chrono::steady_clock::time_point no
     // 5xx, a database restarting behind it — is a reason to try again while
     // the lease already held is still valid.
     if (status == 401 || status == 403) return LeaseState::Lost;
+    // Run out, not taken away: a region held up for longer than its lease has
+    // done nothing wrong, and stopping would log out everyone in it. It
+    // registers again, as it would after the restart, and the grid still
+    // refuses a region that is switched off or whose place is taken.
+    if (status == 404 && client_.register_provisioned_region(region_id_, settings_, &last_error_)) {
+        renew_at_ = now + std::chrono::seconds(settings_.lease_seconds / 2);
+        lease_expires_at_ = now + std::chrono::seconds(startup_lease_seconds);
+        last_error_.clear();
+        return LeaseState::Held;
+    }
     if (now < lease_expires_at_) {
         renew_at_ = now + lease_retry_interval;
         return LeaseState::Retrying;
