@@ -8,6 +8,7 @@
 #include <csignal>
 #include <chrono>
 #include <thread>
+#include <tuple>
 #include <cmath>
 #include <condition_variable>
 #include <deque>
@@ -1412,7 +1413,10 @@ bool entity_is_editable_object(const homeworldz::scene::Entity& entity) {
 
 std::optional<homeworldz::viewer::StaticObject> static_object_from_entity(
     const homeworldz::scene::Scene& scene, const homeworldz::scene::Entity& entity,
-    std::string_view recipient_id, const homeworldz::script::FalconRuntime& falcon) {
+    std::string_view recipient_id, const homeworldz::script::FalconRuntime& falcon,
+    // From linkset_permissions, for whoever is sending many.
+    const std::unordered_map<homeworldz::scene::EntityId,
+                             homeworldz::scene::EffectivePermissions>* permissions_by_root = nullptr) {
     constexpr std::uint32_t object_scripted = 0x00000040;
     constexpr std::uint32_t object_handle_touch = 0x00000080;
     constexpr std::uint32_t object_modify = 0x00000004;
@@ -1452,7 +1456,9 @@ std::optional<homeworldz::viewer::StaticObject> static_object_from_entity(
     object.id = *object_id;
     object.owner_id = *owner_id;
     const bool is_owner = entity.owner_id == recipient_id;
-    const auto folded = homeworldz::scene::effective_permissions(scene, entity);
+    const auto folded = permissions_by_root
+        ? permissions_by_root->at(entity.parent_id != 0 ? entity.parent_id : entity.id)
+        : homeworldz::scene::effective_permissions(scene, entity);
     const auto permissions = is_owner ? folded.owner : entity.everyone_permissions & folded.owner;
     object.update_flags = object_any_owner;
     if (entity.physical) object.update_flags |= object_physics;
@@ -11395,6 +11401,43 @@ int main(int argc, char* argv[]) {
                     static_cast<void>(send_udp(viewer_server, viewer_endpoint, *terrain));
             }
     };
+    // What stands in a facet, the nearest to a point first and each linkset
+    // whole, its root leading. A full region takes a viewer a minute to be
+    // sent, and what is around the avatar is what it needs first. Nearness is
+    // to an object's extent, so the ground and the building it is inside come
+    // before the ornaments across the room.
+    const auto facet_objects_from = [&](int facet, homeworldz::scene::Vector3 point) {
+        struct Placed {
+            double distance;
+            homeworldz::scene::EntityId top;
+            int depth;
+            const homeworldz::scene::Entity* entity;
+        };
+        const auto radii = homeworldz::physics::linkset_bounding_radii(scene);
+        std::vector<Placed> placed;
+        for (const auto& [entity_id, entity] : scene.entities()) {
+            static_cast<void>(entity_id);
+            if (entity_facet(entity) != facet) continue;
+            int depth = 0;
+            const auto* top = &entity;
+            while (top->parent_id != 0) {
+                const auto* parent = scene.find(top->parent_id);
+                if (!parent) break;
+                top = parent;
+                ++depth;
+            }
+            const auto radius = radii.find(top->id);
+            const auto away = std::hypot(top->position.x - point.x, top->position.y - point.y,
+                                         top->position.z - point.z);
+            placed.push_back({(std::max)(0.0, away - (radius == radii.end() ? 0.0 : radius->second)),
+                              top->id, depth, &entity});
+        }
+        std::sort(placed.begin(), placed.end(), [](const auto& left, const auto& right) {
+            return std::tie(left.distance, left.top, left.depth, left.entity->id) <
+                   std::tie(right.distance, right.top, right.depth, right.entity->id);
+        });
+        return placed;
+    };
     // The arriving viewer's own facet: its terrain window and its objects.
     //
     // This must not run until AgentMovementComplete has actually gone out. A
@@ -11421,15 +11464,15 @@ int main(int argc, char* argv[]) {
         // like an arrival that sent everything.
         std::size_t backfilled_objects = 0;
         std::size_t backfilled_attachments = 0;
-        std::size_t skipped_other_facet = 0;
         std::size_t skipped_not_an_object = 0;
         std::size_t skipped_unencodable = 0;
-        for (const auto& [entity_id, entity] : scene.entities()) {
-            static_cast<void>(entity_id);
-            if (entity_facet(entity) != facet) {
-                ++skipped_other_facet;
-                continue;
-            }
+        const auto arrived = avatars.find(viewer_endpoint);
+        const auto here = facet_objects_from(facet, arrived == avatars.end()
+            ? homeworldz::scene::Vector3{} : arrived->second.controller.state().position);
+        const auto skipped_other_facet = scene.size() - here.size();
+        const auto permissions = homeworldz::scene::linkset_permissions(scene);
+        for (const auto& place : here) {
+            const auto& entity = *place.entity;
             // An entity with no object id is not a rezzed object at all — an
             // avatar's own scene entity is the ordinary case, and it persists
             // after its owner leaves. Counted apart from a genuine encoding
@@ -11441,7 +11484,7 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             const auto restored_object =
-                static_object_from_entity(scene, entity, viewer_user_id, falcon);
+                static_object_from_entity(scene, entity, viewer_user_id, falcon, &permissions);
             if (!restored_object) {
                 ++skipped_unencodable;
                 continue;
@@ -11497,10 +11540,13 @@ int main(int argc, char* argv[]) {
             homeworldz::viewer::format_uuid(identity.agent_id), when);
         if (!include_world) return;
         std::size_t objects_sent = 0;
-        for (const auto& [entity_id, entity] : scene.entities()) {
-            static_cast<void>(entity_id);
-            if (entity_facet(entity) != facet) continue;
-            const auto object = static_object_from_entity(scene, entity, viewer_user_id, falcon);
+        const auto viewer = std::find_if(avatars.begin(), avatars.end(),
+            [&](const auto& entry) { return entry.second.session_id == session_id; });
+        const auto permissions = homeworldz::scene::linkset_permissions(scene);
+        for (const auto& place : facet_objects_from(facet, viewer == avatars.end()
+                 ? homeworldz::scene::Vector3{} : viewer->second.controller.state().position)) {
+            const auto object = static_object_from_entity(
+                scene, *place.entity, viewer_user_id, falcon, &permissions);
             if (!object) continue;
             if (const auto sent = circuits.send(child_endpoint,
                     object_update_for(child_endpoint, *object), true, when, true)) {
@@ -11655,15 +11701,19 @@ int main(int argc, char* argv[]) {
         std::unordered_set<std::uint32_t> departing;
         for (const auto& pending : pending_departure_kills)
             departing.insert(pending.local_ids.begin(), pending.local_ids.end());
+        // Nothing is added to the scene or taken from it while this runs.
+        const auto children_of = homeworldz::scene::children_by_parent(scene);
+        const auto permissions = homeworldz::scene::linkset_permissions(scene);
         // Every entity under a subject, children before grandchildren, so an
         // avatar's attachments and their linked prims go with it.
         const auto descendants_of = [&](std::uint32_t top) {
             std::vector<homeworldz::scene::EntityId> below;
-            for (const auto& [candidate_id, candidate] : scene.entities())
-                if (candidate.parent_id == top) below.push_back(candidate_id);
-            for (std::size_t index = 0; index < below.size(); ++index)
-                for (const auto& [candidate_id, candidate] : scene.entities())
-                    if (candidate.parent_id == below[index]) below.push_back(candidate_id);
+            const auto add = [&](homeworldz::scene::EntityId parent_id) {
+                if (const auto found = children_of.find(parent_id); found != children_of.end())
+                    for (const auto* child : found->second) below.push_back(child->id);
+            };
+            add(top);
+            for (std::size_t index = 0; index < below.size(); ++index) add(below[index]);
             return below;
         };
         const auto deliver = [&](const std::string& route, const auto& payload, bool reliable) {
@@ -11712,11 +11762,15 @@ int main(int argc, char* argv[]) {
                     const auto* prim = scene.find(prim_id);
                     if (!prim) return;
                     if (const auto object =
-                            static_object_from_entity(scene, *prim, child.agent_id, falcon))
+                            static_object_from_entity(
+                                scene, *prim, child.agent_id, falcon, &permissions))
                         deliver(*route, object_update_for(*route, *object), true);
                 };
                 if (subject->avatar_key.empty()) {
-                    for (const auto prim_id : linkset_of(id)) send_prim(prim_id);
+                    const auto below = descendants_of(id);
+                    for (const auto prim_id : homeworldz::region::link_order(
+                             id, {below.begin(), below.end()}))
+                        send_prim(prim_id);
                     known.insert(id);
                     continue;
                 }

@@ -307,6 +307,12 @@ private:
 };
 
 EffectivePermissions effective_permissions(const Scene& scene, const Entity& selected);
+// The same for every object at once, keyed by root id, in one pass over the
+// scene. The one above searches the scene each time: for sending many objects,
+// that held a region of 43,000 prims up for most of a minute.
+std::unordered_map<EntityId, EffectivePermissions> linkset_permissions(const Scene& scene);
+// What each entity has directly beneath it, in one pass.
+std::unordered_map<EntityId, std::vector<const Entity*>> children_by_parent(const Scene& scene);
 
 // Where a region starts numbering its entities, taken from its UUID: the first
 // and last four hex digits as one 32-bit value, mapped into the middle half of

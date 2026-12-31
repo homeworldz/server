@@ -152,6 +152,14 @@ EffectivePermissions effective_permissions(const Entity& entity) {
     return result;
 }
 
+static void limit_export(EffectivePermissions& permissions) {
+    constexpr auto restricted = permission_modify | permission_copy | permission_transfer;
+    if ((permissions.owner & restricted) != restricted)
+        permissions.owner &= ~permission_export;
+    if ((permissions.next_owner & restricted) != restricted)
+        permissions.next_owner &= ~permission_export;
+}
+
 EffectivePermissions effective_permissions(const Scene& scene, const Entity& selected) {
     const auto root_id = selected.parent_id != 0 ? selected.parent_id : selected.id;
     EffectivePermissions result{permission_creator, permission_creator};
@@ -161,11 +169,37 @@ EffectivePermissions effective_permissions(const Scene& scene, const Entity& sel
         result.owner &= part.owner;
         result.next_owner &= part.next_owner;
     }
-    constexpr auto restricted = permission_modify | permission_copy | permission_transfer;
-    if ((result.owner & restricted) != restricted)
-        result.owner &= ~permission_export;
-    if ((result.next_owner & restricted) != restricted)
-        result.next_owner &= ~permission_export;
+    limit_export(result);
+    return result;
+}
+
+std::unordered_map<EntityId, EffectivePermissions> linkset_permissions(const Scene& scene) {
+    std::unordered_map<EntityId, EffectivePermissions> result;
+    result.reserve(scene.size());
+    for (const auto& [entity_id, entity] : scene.entities()) {
+        const auto part = effective_permissions(entity);
+        const auto add = [&](EntityId root_id) {
+            auto& whole = result.try_emplace(
+                root_id, EffectivePermissions{permission_creator, permission_creator}).first->second;
+            whole.owner &= part.owner;
+            whole.next_owner &= part.next_owner;
+        };
+        add(entity_id);
+        if (entity.parent_id != 0) add(entity.parent_id);
+    }
+    for (auto& [root_id, permissions] : result) {
+        static_cast<void>(root_id);
+        limit_export(permissions);
+    }
+    return result;
+}
+
+std::unordered_map<EntityId, std::vector<const Entity*>> children_by_parent(const Scene& scene) {
+    std::unordered_map<EntityId, std::vector<const Entity*>> result;
+    for (const auto& [entity_id, entity] : scene.entities()) {
+        static_cast<void>(entity_id);
+        if (entity.parent_id != 0) result[entity.parent_id].push_back(&entity);
+    }
     return result;
 }
 

@@ -207,6 +207,17 @@ int main() {
     if ((linkset_effective.owner & homeworldz::scene::permission_copy) != 0 ||
         (linkset_effective.next_owner & homeworldz::scene::permission_copy) != 0)
         return 1;
+    // Worked out for every object at once, the answer is the same, whichever
+    // prim of the object is asked about.
+    const auto every = homeworldz::scene::linkset_permissions(permission_scene);
+    for (const auto& [entity_id, entity] : permission_scene.entities()) {
+        const auto alone = homeworldz::scene::effective_permissions(permission_scene, entity);
+        const auto& together = every.at(entity.parent_id != 0 ? entity.parent_id : entity_id);
+        if (alone.owner != together.owner || alone.next_owner != together.next_owner) return 1;
+    }
+    const auto beneath = homeworldz::scene::children_by_parent(permission_scene);
+    if (beneath.size() != 1 || beneath.at(permission_root.id).size() != 1 ||
+        beneath.at(permission_root.id)[0]->id != permission_child.id) return 1;
 
     // A region's ids start from its UUID: first and last four hex digits,
     // folded into the middle half of the 32-bit range.

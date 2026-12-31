@@ -507,11 +507,7 @@ bool StaticSceneMirror::synchronize_linkset(
 void StaticSceneMirror::synchronize(const scene::Scene& scene) {
     // Children by parent, found in one pass: a search of the whole scene for
     // each object's children takes over half a minute at 43,000 prims.
-    std::unordered_map<scene::EntityId, std::vector<const scene::Entity*>> children_of;
-    for (const auto& [entity_id, entity] : scene.entities()) {
-        static_cast<void>(entity_id);
-        if (entity.parent_id != 0) children_of[entity.parent_id].push_back(&entity);
-    }
+    const auto children_of = scene::children_by_parent(scene);
     const std::vector<const scene::Entity*> none;
     std::unordered_set<scene::EntityId> present;
     for (const auto& [entity_id, entity] : scene.entities()) {
