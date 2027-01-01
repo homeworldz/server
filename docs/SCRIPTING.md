@@ -4,7 +4,9 @@ Homeworldz will implement Linden Scripting Language compatibility with a
 purpose-built, single-threaded C++ bytecode interpreter — the **Falcon VM**. The
 supported language surface is Second Life LSL plus Halcyon/InWorldz extensions.
 OpenSimulator-only extensions, including OSSL functions, are intentionally
-excluded. See [VM.md](VM.md) for the Falcon p-code format and VM internals.
+excluded, but for the few that are another name for a function Homeworldz has:
+`osNpcCreate`, `osNpcSit`, `osNpcStand` and `osNpcRemove`, for the `bot*` ones. See
+[VM.md](VM.md) for the Falcon p-code format and VM internals.
 
 A sandboxed **Lua** is a planned second language behind the same script-runtime
 boundary, with **SLua** — Second Life's MIT-licensed Luau fork — as the
@@ -55,8 +57,8 @@ runtime dependencies.
 
 Halcyon/InWorldz additions will be inventoried explicitly and covered by
 compatibility tests. OpenSimulator extensions will not be admitted accidentally
-through shared historical code or names. Homeworldz-specific additions, if any,
-must use a separately documented namespace and compatibility decision.
+through shared historical code or names: each one admitted is declared in
+`falcon/tools/homeworldz.json`. Homeworldz-specific additions, if any, must use a separately documented namespace and compatibility decision.
 
 Vehicle compatibility includes the SL/Halcyon `llSetVehicleType` model. As a
 stretch goal, a script containing only a call such as

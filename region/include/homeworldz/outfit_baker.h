@@ -38,6 +38,8 @@ public:
 
     // None when neither the wearer's outfit nor the default one can be baked.
     std::optional<WornAppearance> bake(std::string_view user_id);
+    // The same for wearables named outright, as a bot's are.
+    std::optional<WornAppearance> bake_wearables(const std::vector<std::string>& wearable_asset_ids);
 
 private:
     const WornAppearance* outfit(const std::vector<std::string>& wearable_asset_ids,
@@ -61,7 +63,9 @@ private:
 // not seen.
 class OutfitBakeQueue {
 public:
-    using Bake = std::function<std::optional<WornAppearance>(const std::string& user_id)>;
+    // `wearables` is empty for what the user has on.
+    using Bake = std::function<std::optional<WornAppearance>(
+        const std::string& user_id, const std::vector<std::string>& wearables)>;
 
     struct Result {
         std::uint64_t id{};
@@ -78,7 +82,7 @@ public:
     OutfitBakeQueue(const OutfitBakeQueue&) = delete;
     OutfitBakeQueue& operator=(const OutfitBakeQueue&) = delete;
 
-    std::uint64_t submit(std::string user_id);
+    std::uint64_t submit(std::string user_id, std::vector<std::string> wearables = {});
     // Every submitted bake comes back here once, in order, failed ones too.
     std::vector<Result> take_completed();
 

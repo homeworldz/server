@@ -16138,7 +16138,7 @@
   "area": "npc",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "botCreateBot"
  },
  {
@@ -16719,7 +16719,7 @@
   "area": "npc",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "botRemoveBot"
  },
  {
@@ -17313,7 +17313,7 @@
   "area": "npc",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "botSitObject"
  },
  {
@@ -17337,7 +17337,7 @@
   "area": "npc",
   "sleep": null,
   "categories": [],
-  "falcon": false,
+  "falcon": true,
   "lua": "botStandUp"
  },
  {
@@ -20286,5 +20286,118 @@
   "categories": [],
   "falcon": true,
   "lua": "iwWind"
+ },
+ {
+  "name": "osNpcCreate",
+  "returns": "key",
+  "params": [
+   {
+    "type": "string",
+    "name": "firstname",
+    "description": "Its first name, without spaces."
+   },
+   {
+    "type": "string",
+    "name": "lastname",
+    "description": "Its last name, which may have spaces."
+   },
+   {
+    "type": "vector",
+    "name": "position",
+    "description": "Where in the region to put it."
+   },
+   {
+    "type": "string",
+    "name": "notecard",
+    "description": "An appearance notecard in this prim, or the owner's key for what the owner has on."
+   }
+  ],
+  "description": "Creates an NPC owned by the script's owner. Returns its key, or NULL_KEY. The same as botCreateBot but for how it is dressed.",
+  "source": "homeworldz",
+  "family": "os",
+  "area": "npc",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "osNpcCreate"
+ },
+ {
+  "name": "osNpcRemove",
+  "returns": "void",
+  "params": [
+   {
+    "type": "key",
+    "name": "npc",
+    "description": "The NPC."
+   }
+  ],
+  "description": "Removes an NPC of the script's owner, as botRemoveBot does.",
+  "source": "homeworldz",
+  "family": "os",
+  "area": "npc",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "osNpcRemove"
+ },
+ {
+  "name": "osNpcSit",
+  "returns": "void",
+  "params": [
+   {
+    "type": "key",
+    "name": "npc",
+    "description": "The NPC."
+   },
+   {
+    "type": "key",
+    "name": "target",
+    "description": "The prim to sit on."
+   },
+   {
+    "type": "integer",
+    "name": "options",
+    "description": "OS_NPC_SIT_NOW."
+   }
+  ],
+  "description": "Seats an NPC of the script's owner, as botSitObject does.",
+  "source": "homeworldz",
+  "family": "os",
+  "area": "npc",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "osNpcSit"
+ },
+ {
+  "name": "osNpcStand",
+  "returns": "void",
+  "params": [
+   {
+    "type": "key",
+    "name": "npc",
+    "description": "The NPC."
+   }
+  ],
+  "description": "Stands an NPC of the script's owner up, as botStandUp does.",
+  "source": "homeworldz",
+  "family": "os",
+  "area": "npc",
+  "halcyon": null,
+  "halcyon_stub": false,
+  "review": [],
+  "sleep": null,
+  "categories": [],
+  "falcon": true,
+  "lua": "osNpcStand"
  }
 ]

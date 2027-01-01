@@ -76,6 +76,7 @@
 #include "homeworldz/mesh_model_upload.h"
 #include "homeworldz/slmesh.h"
 #include "homeworldz/region_transit.h"
+#include "homeworldz/bot_appearance.h"
 #include "homeworldz/builtin_animations.h"
 #include "homeworldz/scene.h"
 #include "homeworldz/seating.h"
@@ -191,8 +192,9 @@ homeworldz::config::RegionSettings configured_values;
 // AvatarTransport names which wire drives a participant: the legacy LLUDP
 // circuit, or the WebSocket region session (docs/CLIENT2-EMBODIMENT.md). The
 // avatars map is keyed by participant — "ip:port" for LLUDP so existing send
-// sites keep working verbatim, "ws:<session_id>" for sessions.
-enum class AvatarTransport { lludp, session };
+// sites keep working verbatim, "ws:<session_id>" for sessions, "bot:<id>" for
+// a bot: an avatar a script made (botCreateBot), with nobody on a wire.
+enum class AvatarTransport { lludp, session, scripted };
 
 struct LiveAvatar {
     LiveAvatar(homeworldz::viewer::AvatarController initial_controller,
@@ -2919,7 +2921,10 @@ int main(int argc, char* argv[]) {
             baking->baker.emplace(baking->storage, baking->grid.get(), region_public_endpoint,
                                   service_token, mask_directory, server_bake_version,
                                   std::move(log));
-            return [baking](const std::string& user_id) { return baking->baker->bake(user_id); };
+            return [baking](const std::string& user_id, const std::vector<std::string>& wearables) {
+                return wearables.empty() ? baking->baker->bake(user_id)
+                                         : baking->baker->bake_wearables(wearables);
+            };
         });
     // The COF version read with each worn-outfit bake, keyed by user. Under
     // server-side baking an avatar's appearance serial IS its COF version
@@ -3536,6 +3541,10 @@ int main(int argc, char* argv[]) {
     std::unordered_set<std::string> script_animated_avatars;
     std::unordered_map<std::string, homeworldz::viewer::MovementAnimation> movement_animations;
     std::unordered_map<std::string, homeworldz::viewer::UuidName> resolved_avatar_names;
+    // The bots scripts have made here, by avatar id, and whose they are. A
+    // bot's session id is its avatar id. None outlives the region's run.
+    std::unordered_map<std::string, std::string> bot_owners;
+    constexpr std::size_t maximum_bots = 40;
     // An avatar's name, asked of the grid the first time; null when it cannot say.
     const auto resolve_avatar_name =
         [&](const std::string& user_id) -> const homeworldz::viewer::UuidName* {
@@ -4455,6 +4464,11 @@ int main(int argc, char* argv[]) {
         if (!root || root->attachment_point == 0 || root->attachment_item_id.empty() ||
             root->owner_id.empty() || !viewer_grid || !storage)
             return;
+        // What a bot wears is a copy, with no inventory item behind it.
+        if (bot_owners.contains(root->owner_id)) {
+            worn_baselines.erase(root_id);
+            return;
+        }
         auto content_text = serialize_worn_object(*root);
         const auto baseline = worn_baselines.find(root_id);
         bool unchanged = baseline != worn_baselines.end() && baseline->second == content_text;
@@ -4683,11 +4697,14 @@ int main(int argc, char* argv[]) {
             });
         if (physics_world && found->second.physics_character != 0)
             physics_world->remove_character(found->second.physics_character);
+        // The grid was never told of a bot.
+        const bool bot = found->second.transport == AvatarTransport::scripted;
         // A session client leaving, whether it said `leave` or just dropped.
-        record_last_location(found->second.user_id, found->second.controller, "session retire");
+        if (!bot)
+            record_last_location(found->second.user_id, found->second.controller, "session retire");
         // Not when crossing: they are still online, in the region they reached,
         // and their friends would be told they had logged out.
-        if (viewer_grid && !found->second.handing_off)
+        if (viewer_grid && !found->second.handing_off && !bot)
             static_cast<void>(viewer_grid->clear_presence(found->second.user_id));
         // The neighbours were told this session existed; they are owed the
         // other half of that — but only when it is actually over.
@@ -4699,7 +4716,7 @@ int main(int argc, char* argv[]) {
         // the release (2026-08-24): the crossing signalled, Nova B answered
         // 204 to a release for the session it was about to promote, and the
         // arrival did not complete.
-        if (!found->second.handing_off)
+        if (!found->second.handing_off && !bot)
             release_child_agents_for(found->second.session_id, {});
         session_draw_distances.erase(found->second.session_id);
         sent_dynamic_transforms.erase(participant_key);
@@ -5640,6 +5657,9 @@ int main(int argc, char* argv[]) {
     // Second Life behaves, and it is the same path a Wear already takes.
     struct PendingAttachmentRestore {
         std::string user_id;
+        // Whose inventory a bot's attachments are copied from; empty for
+        // someone dressed from their own.
+        std::string copied_from;
         homeworldz::scene::EntityId wearer_id{};
         std::vector<homeworldz::grid::WornAttachment> remaining;
         std::size_t restored{};
@@ -5771,6 +5791,17 @@ int main(int argc, char* argv[]) {
         do {
         const auto item = job.remaining.front();
         job.remaining.erase(job.remaining.begin());
+        if (!job.copied_from.empty()) {
+            auto lookup = viewer_grid->lookup_inventory_item(job.copied_from, item.item_id);
+            if (!lookup.item ||
+                (lookup.item->current_permissions & homeworldz::scene::permission_copy) == 0) {
+                --job.total;
+                continue;
+            }
+            lookup.item->owner_id = job.user_id;
+            prefetched_items.insert_or_assign(prefetch_key(job.user_id, item.item_id),
+                PrefetchedItem{std::chrono::steady_clock::now(), std::move(lookup)});
+        }
         {
             const auto& user_id = job.user_id;
             const auto wearer_id = job.wearer_id;
@@ -6188,10 +6219,20 @@ int main(int argc, char* argv[]) {
                   << ",\"pose\":[" << pose.position.x << ',' << pose.position.y << ','
                   << pose.position.z << "]}" << std::endl;
     };
+    // Where someone with these hips sits on a prim, relative to its root.
+    const auto pose_on = [](const homeworldz::scene::Entity& seat_prim,
+                            const homeworldz::scene::Entity& root, double hip_offset) {
+        const bool child = seat_prim.id != root.id;
+        return homeworldz::region::seat_pose(
+            child ? seat_prim.local_position : homeworldz::scene::Vector3{},
+            child ? seat_prim.local_rotation : homeworldz::scene::Vector3{},
+            homeworldz::scene::has_sit_target(seat_prim), seat_prim.sit_target_position,
+            seat_prim.sit_target_rotation, hip_offset);
+    };
     const auto seat_avatar = [&](const std::string& key, homeworldz::scene::EntityId clicked_id,
                                  std::chrono::steady_clock::time_point when) -> std::string {
         const auto found = avatars.find(key);
-        if (found == avatars.end() || found->second.transport != AvatarTransport::lludp)
+        if (found == avatars.end() || found->second.transport == AvatarTransport::session)
             return "not seatable here";
         const auto* clicked = scene.find(clicked_id);
         const auto root_id = root_of(clicked_id);
@@ -6216,13 +6257,8 @@ int main(int argc, char* argv[]) {
         const auto* seat_prim = chosen ? scene.find(*chosen) : nullptr;
         if (!seat_prim) return "no seat free";
         auto& live = found->second;
-        const bool child = seat_prim->id != root_id;
-        const auto pose = homeworldz::region::seat_pose(
-            child ? seat_prim->local_position : homeworldz::scene::Vector3{},
-            child ? seat_prim->local_rotation : homeworldz::scene::Vector3{},
-            homeworldz::scene::has_sit_target(*seat_prim), seat_prim->sit_target_position,
-            seat_prim->sit_target_rotation, live.controller.state().hip_offset);
-        place_on_seat(key, live, *seat_prim, *root, pose, when);
+        place_on_seat(key, live, *seat_prim, *root,
+                      pose_on(*seat_prim, *root, live.controller.state().hip_offset), when);
         return {};
     };
     const auto sit_on_ground = [&](const std::string& key, std::chrono::steady_clock::time_point when) {
@@ -6239,6 +6275,118 @@ int main(int argc, char* argv[]) {
                 publish_avatar_animations(key, when);
         std::cout << "{\"level\":\"info\",\"message\":\"avatar sat on the ground\",\"agent\":"
                   << homeworldz::api::json_string(live.user_id) << "}" << std::endl;
+    };
+    // A bot (botCreateBot, osNpcCreate): an avatar with no viewer and no user
+    // behind it. It is dressed as someone is dressed now, or in assets a card
+    // names, and stands in the default body until that is baked.
+    struct BotLook {
+        std::string as_worn_by;
+        homeworldz::region::AppearanceCard card;
+    };
+    const auto create_bot = [&](const std::string& bot_id, const std::string& first,
+                                const std::string& last, homeworldz::scene::Vector3 position,
+                                const BotLook& look) {
+        const auto agent_id = homeworldz::viewer::parse_uuid(bot_id);
+        if (!agent_id) return;
+        const auto when = std::chrono::steady_clock::now();
+        const auto ground = collision_ground_height(position);
+        if (!(position.z >= ground)) position.z = ground;
+        const auto entity = scene.create(last.empty() ? first : first + ' ' + last, position);
+        // Kept out of the scene's saves, so none is left standing by a crash.
+        scene.find(entity)->temporary = true;
+        resolved_avatar_names.insert_or_assign(
+            bot_id, homeworldz::viewer::UuidName{*agent_id, first, last});
+        pending_outfit_bakes.push_back(
+            {.job = look.as_worn_by.empty() ? outfit_bakes->submit(bot_id, look.card.wearables)
+                                            : outfit_bakes->submit(look.as_worn_by),
+             .purpose = PendingOutfitBake::Purpose::arrival,
+             .user_id = bot_id,
+             .session_id = bot_id});
+        const homeworldz::viewer::AvatarGeometry geometry{};
+        homeworldz::viewer::AvatarController controller{
+            position, ground, geometry.height, geometry.hip_offset,
+            static_cast<double>(region_size_x), static_cast<double>(region_size_y)};
+        const auto viewer_position = controller.viewer_position();
+        auto& live = avatars.emplace("bot:" + bot_id,
+            LiveAvatar{std::move(controller), entity, bot_id, when,
+                       (std::chrono::steady_clock::time_point::max)(), when, viewer_position})
+            .first->second;
+        live.transport = AvatarTransport::scripted;
+        live.session_id = bot_id;
+        if (physics_world) {
+            live.physics_character = physics_world->create_character(character_definition(
+                entity, live.controller.state().position, live.controller.state().height));
+            live.controller.ignore_next_landing();
+        }
+        PendingAttachmentRestore job;
+        job.user_id = bot_id;
+        job.wearer_id = entity;
+        job.started = when;
+        if (!look.as_worn_by.empty() && viewer_grid) {
+            job.copied_from = look.as_worn_by;
+            if (auto worn = viewer_grid->worn_attachments(look.as_worn_by))
+                for (auto& item : *worn)
+                    // Not what is worn on the screen (points 31 to 38).
+                    if (item.attachment_point < 31 || item.attachment_point > 38)
+                        job.remaining.push_back(std::move(item));
+        }
+        for (const auto& worn : look.card.attachments) {
+            std::string refused = "object asset did not parse";
+            try {
+                if (const auto linkset = read_linkset(read_federated_asset(worn.asset_id))) {
+                    const auto& root = linkset->root;
+                    if ((root.owner_permissions & homeworldz::scene::permission_copy) != 0) {
+                        refused.clear();
+                        homeworldz::grid::InventoryItem item;
+                        item.item_id = homeworldz::viewer::random_uuid();
+                        item.creator_id = root.creator_id;
+                        item.owner_id = bot_id;
+                        item.asset_id = worn.asset_id;
+                        item.asset_type = 6;
+                        item.inventory_type = 6;
+                        item.name = root.name;
+                        item.base_permissions = root.base_permissions;
+                        item.current_permissions = root.owner_permissions;
+                        item.everyone_permissions = root.everyone_permissions;
+                        item.next_permissions = root.next_owner_permissions;
+                        job.remaining.push_back({item.item_id, worn.point, std::nullopt});
+                        const auto prefetched = prefetch_key(bot_id, item.item_id);
+                        prefetched_items.insert_or_assign(prefetched,
+                            PrefetchedItem{when, {homeworldz::grid::InventoryLookup::found,
+                                                  std::move(item)}});
+                    } else refused = "it may not be copied";
+                }
+            } catch (const std::exception& error) {
+                refused = error.what();
+            }
+            if (!refused.empty())
+                std::cout << "{\"level\":\"warning\",\"message\":\"bot attachment left off\",\"assetId\":"
+                          << homeworldz::api::json_string(worn.asset_id) << ",\"reason\":"
+                          << homeworldz::api::json_string(refused) << "}" << std::endl;
+        }
+        job.total = job.remaining.size();
+        if (!job.remaining.empty()) pending_attachment_restores.push_back(std::move(job));
+        announce_avatar(live, when);
+        std::cout << "{\"level\":\"info\",\"message\":\"bot created\",\"agent\":"
+                  << homeworldz::api::json_string(bot_id) << ",\"owner\":"
+                  << homeworldz::api::json_string(bot_owners.at(bot_id)) << ",\"localId\":"
+                  << entity << "}" << std::endl;
+    };
+    const auto remove_bot = [&](const std::string& bot_id) {
+        const auto key = "bot:" + bot_id;
+        if (const auto found = avatars.find(key); found != avatars.end()) {
+            const auto entity = found->second.entity_id;
+            static_cast<void>(release_seat(key, std::chrono::steady_clock::now(), true));
+            std::erase_if(pending_attachment_restores,
+                          [&](const auto& job) { return job.user_id == bot_id; });
+            retire_session_avatar(key);
+            scene.remove(entity);
+        }
+        std::erase_if(prefetched_items, [&](const auto& entry) {
+            return entry.first.starts_with(bot_id + '|');
+        });
+        resolved_avatar_names.erase(bot_id);
+        bot_owners.erase(bot_id);
     };
     // Notecards scripts have read, by asset: each line of their text.
     std::unordered_map<std::string, std::vector<std::string>> script_notecards;
@@ -7060,6 +7208,92 @@ int main(int argc, char* argv[]) {
                     target->sit_target_position = as_vector(args[1]);
                     target->sit_target_rotation = as_rotation(args[2]);
                 }
+            return std::nullopt;
+        }
+        // Bots: InWorldz's functions, and OpenSimulator's of the same use.
+        // Made, seated and removed when the tick's scripts have run, in the
+        // order asked, so a script may seat a bot it has only just made.
+        if ((name == "botCreateBot" && args.size() == 5) || (name == "osNpcCreate" && args.size() == 4)) {
+            const bool npc = name == "osNpcCreate";
+            if (!npc) script_forced_delay = 2.0;
+            const auto refuse = [&](const std::string& why) {
+                falcon.complain(caller, name + ": " + why);
+                return null_key;
+            };
+            const auto& first = args[0].str;
+            const auto& last = args[1].str;
+            if (!homeworldz::region::bot_name_allowed(first, last) ||
+                (!npc && (last.empty() || last.find(' ') != std::string::npos)))
+                return refuse("that name cannot be used.");
+            const auto lowered = [](std::string text) {
+                for (auto& character : text)
+                    character = static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+                return text;
+            };
+            for (const auto& [id, known] : resolved_avatar_names)
+                if ((!npc || !bot_owners.contains(id)) && lowered(known.first_name) == lowered(first) &&
+                    lowered(known.last_name) == lowered(last))
+                    return refuse("that name is taken.");
+            if (bot_owners.size() >= maximum_bots) return refuse("this region has as many bots as it may.");
+            const auto at = as_vector(args[npc ? 2 : 3]);
+            if (!(at.x >= 0.0 && at.x < region_size_x && at.y >= 0.0 && at.y < region_size_y &&
+                  at.z <= 4096.0))
+                return refuse("that position is not in this region.");
+            const auto* parcel = parcels ? parcels->parcel_at(static_cast<float>(at.x),
+                                                              static_cast<float>(at.y)) : nullptr;
+            if (parcel && !homeworldz::parcel::can_build(*parcel, prim->owner_id, region_owner_id))
+                return refuse("the owner may not make a bot on that land.");
+            BotLook look;
+            if (!npc) {
+                if (!args[2].str.empty()) return refuse("No such outfit could be found.");
+                look.as_worn_by = prim->owner_id;
+            } else if (args[3].str == prim->owner_id) {
+                look.as_worn_by = prim->owner_id;
+            } else {
+                std::string asset_id;
+                for (const auto& item : prim->task_inventory)
+                    if (item.asset_type == 7 && item.name == args[3].str) asset_id = item.asset_id;
+                if (asset_id.empty()) return refuse("there is no notecard \"" + args[3].str + "\".");
+                std::optional<homeworldz::region::AppearanceCard> card;
+                try {
+                    const auto bytes = read_federated_asset(asset_id);
+                    card = homeworldz::region::parse_appearance_card(std::string_view(
+                        reinterpret_cast<const char*>(bytes.data()), bytes.size()));
+                } catch (const std::exception&) {
+                }
+                if (!card) return refuse("the notecard \"" + args[3].str + "\" holds no appearance.");
+                look.card = std::move(*card);
+            }
+            const auto bot_id = homeworldz::viewer::random_uuid();
+            bot_owners.emplace(bot_id, prim->owner_id);
+            script_after_tick.push_back([&, bot_id, first, last, at, look = std::move(look)] {
+                create_bot(bot_id, first, last, at, look);
+            });
+            return Value::make_key(bot_id);
+        }
+        if (((name == "botRemoveBot" || name == "osNpcRemove" || name == "botStandUp" ||
+              name == "osNpcStand") && args.size() == 1) ||
+            (name == "botSitObject" && args.size() == 2) || (name == "osNpcSit" && args.size() == 3)) {
+            if (name == "botRemoveBot") script_forced_delay = 1.0;
+            else if (name.starts_with("bot")) script_forced_delay = 0.015;
+            // Only its owner's scripts command a bot.
+            const auto bot = bot_owners.find(args[0].str);
+            if (bot == bot_owners.end() || bot->second != prim->owner_id) return std::nullopt;
+            if (args.size() > 1)
+                script_after_tick.push_back([&, key = "bot:" + bot->first, seat = args[1].str] {
+                    const auto refused = seat_avatar(key, entity_id_by_object_id(seat),
+                                                     std::chrono::steady_clock::now());
+                    if (!refused.empty())
+                        std::cout << "{\"level\":\"info\",\"message\":\"bot not seated\",\"bot\":"
+                                  << homeworldz::api::json_string(key) << ",\"reason\":"
+                                  << homeworldz::api::json_string(refused) << "}" << std::endl;
+                });
+            else if (name == "botRemoveBot" || name == "osNpcRemove")
+                script_after_tick.push_back([&, bot_id = bot->first] { remove_bot(bot_id); });
+            else
+                script_after_tick.push_back([&, key = "bot:" + bot->first] {
+                    static_cast<void>(stand_avatar(key, std::chrono::steady_clock::now()));
+                });
             return std::nullopt;
         }
         if (name == "llUnSit" && args.size() == 1) {
@@ -10136,6 +10370,21 @@ int main(int argc, char* argv[]) {
                 avatar_geometries[key] = *geometry;
                 static_cast<void>(
                     reshape_avatar_capsule(live, geometry->height, geometry->hip_offset));
+                // A bot told to sit as it was made sat down in the default
+                // body; its own may have other hips.
+                if (live.transport == AvatarTransport::scripted && live.seat && live.seat->prim != 0) {
+                    const auto* seat_prim = scene.find(live.seat->prim);
+                    const auto* root = scene.find(live.seat->root);
+                    if (seat_prim && root) {
+                        live.seat->pose = pose_on(*seat_prim, *root, geometry->hip_offset);
+                        const auto world = homeworldz::region::seated_world(
+                            root->position, root->rotation, live.seat->pose);
+                        live.controller.hold_seated(world.position,
+                            {static_cast<float>(world.rotation.x), static_cast<float>(world.rotation.y),
+                             static_cast<float>(world.rotation.z)});
+                        announce_avatar(live, std::chrono::steady_clock::now());
+                    }
+                }
             }
             const auto encoded = homeworldz::viewer::encode_avatar_appearance(
                 {seeded.agent_id, seeded.serial, seeded.texture_entry, seeded.visual_params, {},
@@ -10372,6 +10621,7 @@ int main(int argc, char* argv[]) {
     // handler calls getSender() would fail silently and only sometimes. See
     // encode_disable_simulator, which stays on the circuit for this reason.
     const auto enqueue_viewer_event = [&](const std::string& session_id, std::string event) {
+        if (bot_owners.contains(session_id)) return;  // nobody is there to read it
         queued_viewer_events[session_id].push_back(std::move(event));
         flush_pending_viewer_events(session_id);
     };
@@ -10889,7 +11139,7 @@ int main(int argc, char* argv[]) {
         if (!child_agents_enabled) return false;
         if (service_token.empty() || !registration || region_neighbors.empty()) return false;
         for (const auto& [viewer_endpoint, live] : avatars) {
-            if (live.session_id.empty()) continue;
+            if (live.session_id.empty() || live.transport == AvatarTransport::scripted) continue;
             const auto agent = homeworldz::viewer::parse_uuid(live.user_id);
             if (!agent) continue;
             // Not until this region knows what the avatar looks like. The offer
@@ -23604,11 +23854,13 @@ int main(int argc, char* argv[]) {
             // continue anywhere else. Containment still applies otherwise,
             // which is what keeps an avatar from walking into open space.
             const bool session_avatar = avatar.transport == AvatarTransport::session;
-            const bool may_cross = !session_avatar || std::any_of(
-                region_neighbors.begin(), region_neighbors.end(),
-                [](const auto& neighbor) {
-                    return neighbor.online && !neighbor.session_endpoint.empty();
-                });
+            // A bot belongs to this region, and every side is closed to it.
+            const bool may_cross = avatar.transport == AvatarTransport::lludp ||
+                (session_avatar && std::any_of(
+                    region_neighbors.begin(), region_neighbors.end(),
+                    [](const auto& neighbor) {
+                        return neighbor.online && !neighbor.session_endpoint.empty();
+                    }));
             // Per edge, not per region. This asked only whether *any* neighbour
             // was online and switched containment off on all four sides if one
             // was, so an avatar that reached a side with nothing beyond it was
@@ -23753,7 +24005,7 @@ int main(int argc, char* argv[]) {
             // on arrival, and nothing else moves — there is no transit,
             // because there is no second server. Only the macro border below
             // is a real crossing.
-            if (facet_count > 1 && !session_avatar && avatar.outbound_transit_id.empty() &&
+            if (facet_count > 1 && avatar.transport == AvatarTransport::lludp && avatar.outbound_transit_id.empty() &&
                 !avatar.seat && now >= avatar.next_crossing_attempt) {
                 const auto& macro_position = avatar.controller.state().position;
                 const bool inside_region =
@@ -24938,6 +25190,8 @@ int main(int argc, char* argv[]) {
             // or access-restricts it to the nearest parcel that admits it. Avoids a
             // teleport loop because the destination parcel admits the avatar.
             for (auto& [viewer_endpoint, avatar] : avatars) {
+                // A bot is where its owner may build, which was asked.
+                if (avatar.transport == AvatarTransport::scripted) continue;
                 const auto& position = avatar.controller.state().position;
                 const auto* parcel = parcels->parcel_at(
                     static_cast<float>(position.x), static_cast<float>(position.y));

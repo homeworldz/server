@@ -11,14 +11,15 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 
 | What | Count |
 |---|---|
-| Functions | 671 |
+| Functions | 675 |
 | of which ll* | 529 |
 | of which iw* | 82 |
 | of which bot* | 54 |
 | of which hw* | 6 |
-| Constants | 1265 |
+| of which os* | 4 |
+| Constants | 1266 |
 | Events | 45 |
-| Functions Falcon runs today | 461 |
+| Functions Falcon runs today | 469 |
 | SL functions with no Halcyon body (newer than InWorldz) | 130 |
 | Halcyon stubs | 18 |
 | Signatures needing review (C# string may be key) | 1 |
@@ -40,7 +41,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | money | 4 |
 | motion | 69 |
 | net | 24 |
-| npc | 54 |
+| npc | 58 |
 | pathfinding | 12 |
 | prim | 70 |
 | script | 24 |
@@ -583,7 +584,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void botAddTag(key botID, string tag)` | npc | 18191 |  |
 | `void botChangeOutfit(key botID, string outfitName)` | npc | 17464 |  |
 | `void botChangeOwner(key botID, key newOwnerID)` | npc | 17302 |  |
-| `key botCreateBot(string firstName, string lastName, string outfitName, vector startPosition, integer options)` | npc | 17220 |  |
+| `key botCreateBot(string firstName, string lastName, string outfitName, vector startPosition, integer options)` | npc | 17220 | yes |
 | `void botDeregisterFromCollisionEvents(key botID)` | npc | 17589 |  |
 | `void botDeregisterFromNavigationEvents(key botID)` | npc | 17567 |  |
 | `integer botFollowAvatar(key botID, key avatar, list options)` | npc | 17685 |  |
@@ -605,7 +606,7 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void botPauseMovement(key botID)` | npc | 17604 |  |
 | `void botRegisterForCollisionEvents(key botID)` | npc | 17578 |  |
 | `void botRegisterForNavigationEvents(key botID)` | npc | 17556 |  |
-| `void botRemoveBot(key botID)` | npc | 17246 |  |
+| `void botRemoveBot(key botID)` | npc | 17246 | yes |
 | `void botRemoveBotsWithTag(string tag)` | npc | 18251 |  |
 | `void botRemoveOutfit(string outfitName)` | npc | 17448 |  |
 | `void botRemoveTag(key botID, string tag)` | npc | 18202 |  |
@@ -623,8 +624,8 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `void botSetProfileParams(key botID, list profileInformation)` | npc | 17347 |  |
 | `void botSetRotation(key botID, rotation rot)` | npc | 17661 |  |
 | `void botShout(key botID, integer channel, string message)` | npc | 17894 |  |
-| `void botSitObject(key botID, key objectID)` | npc | 17958 |  |
-| `void botStandUp(key botID)` | npc | 17974 |  |
+| `void botSitObject(key botID, key objectID)` | npc | 17958 | yes |
+| `void botStandUp(key botID)` | npc | 17974 | yes |
 | `void botStartAnimation(key botID, string animation)` | npc | 17835 |  |
 | `void botStartTyping(key botID)` | npc | 17906 |  |
 | `void botStopAnimation(key botID, string animation)` | npc | 17849 |  |
@@ -722,6 +723,10 @@ implemented it); **Falcon** marks what Falcon compiles and the region answers to
 | `integer iwValidateURL(string url)` | net | 13452 | yes |
 | `integer iwVerifyType(string str, integer type)` | lang | 7491 | yes |
 | `vector iwWind(vector offset)` | environment | 1438 | yes |
+| `key osNpcCreate(string firstname, string lastname, vector position, string notecard)` | npc | none | yes |
+| `void osNpcRemove(key npc)` | npc | none | yes |
+| `void osNpcSit(key npc, key target, integer options)` | npc | none | yes |
+| `void osNpcStand(key npc)` | npc | none | yes |
 
 ## Events
 

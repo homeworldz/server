@@ -8,7 +8,8 @@ it routes to, and whether Falcon runs it today.
 
 Written by Ashley of Rookery Isles for the Rookery scripting package
 (2026-11-14) and adapted here: OpenSimulator's os* functions and constants are
-not read, since OpenSimulator-only extensions are excluded (docs/SCRIPTING.md).
+not read, since OpenSimulator-only extensions are excluded but for the few in
+homeworldz.json (docs/SCRIPTING.md).
 
 Reads (nothing is modified):
   third_party/lsl-definitions/lsl_definitions.yaml
@@ -29,7 +30,8 @@ Reads (nothing is modified):
       signatures and for the constants only the compiler defines. Where an SL
       constant has another value in Halcyon, it is kept as "halcyon_value".
   falcon/tools/homeworldz.json
-      Homeworldz's own hw* functions, HW_* constants and events (ADR 0041).
+      Homeworldz's own hw* functions, HW_* constants and events (ADR 0041), and
+      the OpenSimulator os* functions it answers.
   falcon/src/compiler.cpp
       The functions and events Falcon runs (implemented_functions,
       implemented_events).
@@ -479,7 +481,7 @@ def main():
                 raise ValueError("homeworldz.json: %s is already defined" % entry["name"])
             table[entry["name"]] = dict(entry, source="homeworldz")
     for entry in own["functions"]:
-        functions[entry["name"]]["family"] = "hw"
+        functions[entry["name"]]["family"] = entry["name"][:2]
     for entry in own["constants"]:
         constants[entry["name"]].update(type="integer", member_of=[])
     for entry in own["events"]:
@@ -541,7 +543,7 @@ def write_doc(path, functions, constants, events):
         "|---|---|",
         "| Functions | %d |" % len(functions),
     ]
-    for family in ("ll", "iw", "bot", "hw"):
+    for family in ("ll", "iw", "bot", "hw", "os"):
         lines.append("| of which %s* | %d |" % (family, families.get(family, 0)))
     lines += [
         "| Constants | %d |" % len(constants),

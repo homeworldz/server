@@ -59,21 +59,21 @@ void bakes_off_the_calling_thread_and_in_order() {
     std::atomic<bool> elsewhere{true};
     const auto caller = std::this_thread::get_id();
     OutfitBakeQueue queue([&](LogLine log) -> OutfitBakeQueue::Bake {
-        return [&, log](const std::string& user) -> std::optional<WornAppearance> {
+        return [&, log](const std::string& user, const std::vector<std::string>& wearables) -> std::optional<WornAppearance> {
             door.wait();
             if (std::this_thread::get_id() == caller) elsewhere = false;
             log(false, "baking " + user);
             if (user == "broken") throw std::runtime_error("no grid");
             if (user == "nothing") return std::nullopt;
             WornAppearance worn;
-            worn.slots = user.size();
+            worn.slots = user.size() + wearables.size();
             return worn;
         };
     });
     const auto first = queue.submit("abc");
     const auto second = queue.submit("broken");
     const auto third = queue.submit("nothing");
-    const auto fourth = queue.submit("abcde");
+    const auto fourth = queue.submit("abc", {"shape", "skin"});
     // Reached while the first bake is held, so submitting waited for nothing.
     expect(queue.take_completed().empty(), "nothing is finished before a bake is");
     door.release();
@@ -96,7 +96,7 @@ void opening_is_tried_again() {
     int opens = 0;
     OutfitBakeQueue queue([&](LogLine) -> OutfitBakeQueue::Bake {
         if (++opens == 1) throw std::runtime_error("the store is busy");
-        return [](const std::string&) { return std::optional<WornAppearance>(WornAppearance{}); };
+        return [](const std::string&, const std::vector<std::string>&) { return std::optional<WornAppearance>(WornAppearance{}); };
     });
     queue.submit("one");
     queue.submit("two");
@@ -110,7 +110,7 @@ void stopping_forgets_what_is_waiting() {
     Door door;
     {
         OutfitBakeQueue queue([&](LogLine) -> OutfitBakeQueue::Bake {
-            return [&](const std::string&) -> std::optional<WornAppearance> {
+            return [&](const std::string&, const std::vector<std::string>&) -> std::optional<WornAppearance> {
                 ++baked;
                 door.wait();
                 return WornAppearance{};

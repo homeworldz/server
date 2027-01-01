@@ -8,6 +8,7 @@ add_library(homeworldz-region-core
   src/falcon_runtime.cpp
   src/grid_client.cpp
   src/bake.cpp
+  src/bot_appearance.cpp
   src/http_response.cpp
   src/image.cpp
   src/inventory_asset.cpp
@@ -242,6 +243,9 @@ add_test(NAME region-object-messages COMMAND homeworldz-object-messages-tests)
 add_executable(homeworldz-inventory-gifts-tests tests/inventory_gifts_test.cpp)
 target_link_libraries(homeworldz-inventory-gifts-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-inventory-gifts COMMAND homeworldz-inventory-gifts-tests)
+add_executable(homeworldz-bot-appearance-tests tests/bot_appearance_test.cpp)
+target_link_libraries(homeworldz-bot-appearance-tests PRIVATE homeworldz-region-core)
+add_test(NAME region-bot-appearance COMMAND homeworldz-bot-appearance-tests)
 add_executable(homeworldz-render-material-tests tests/render_material_test.cpp)
 target_link_libraries(homeworldz-render-material-tests PRIVATE homeworldz-region-core)
 add_test(NAME region-render-material COMMAND homeworldz-render-material-tests)

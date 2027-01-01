@@ -35,6 +35,17 @@ std::optional<WornAppearance> OutfitBaker::bake(std::string_view user_id) {
     return result;
 }
 
+std::optional<WornAppearance> OutfitBaker::bake_wearables(
+    const std::vector<std::string>& wearable_asset_ids) {
+    const auto* found = outfit(wearable_asset_ids, "named");
+    if (!found) found = default_outfit();
+    if (!found) return std::nullopt;
+    auto result = *found;
+    // No outfit folder is behind it, and the look never changes.
+    result.cof_version = 1;
+    return result;
+}
+
 // A bake belongs to an outfit, not to a wearer: two avatars in the same
 // clothes composite to identical images, and the default outfit is just the
 // outfit most of them are in. Keyed by the worn asset ids, sorted so the
@@ -236,6 +247,7 @@ struct OutfitBakeQueue::State {
     struct Job {
         std::uint64_t id{};
         std::string user_id;
+        std::vector<std::string> wearables;
     };
 
     std::function<Bake(LogLine)> open;
@@ -267,7 +279,7 @@ struct OutfitBakeQueue::State {
             result.id = job.id;
             try {
                 if (!bake) bake = open(note);
-                result.appearance = bake(job.user_id);
+                result.appearance = bake(job.user_id, job.wearables);
             } catch (const std::exception& error) {
                 note(true, "{\"level\":\"error\",\"message\":\"outfit bake failed\",\"userId\":" +
                                api::json_string(job.user_id) + ",\"error\":" +
@@ -295,12 +307,13 @@ OutfitBakeQueue::~OutfitBakeQueue() {
     state_->worker.join();
 }
 
-std::uint64_t OutfitBakeQueue::submit(std::string user_id) {
+std::uint64_t OutfitBakeQueue::submit(std::string user_id,
+                                      std::vector<std::string> wearables) {
     std::uint64_t id = 0;
     {
         std::lock_guard lock(state_->mutex);
         id = state_->next_id++;
-        state_->queue.push_back({id, std::move(user_id)});
+        state_->queue.push_back({id, std::move(user_id), std::move(wearables)});
     }
     state_->wake.notify_one();
     return id;

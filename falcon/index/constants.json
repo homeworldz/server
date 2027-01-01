@@ -6061,6 +6061,14 @@
   ]
  },
  {
+  "name": "OS_NPC_SIT_NOW",
+  "value": "0",
+  "description": "For osNpcSit: sit at once, without walking there.",
+  "source": "homeworldz",
+  "type": "integer",
+  "member_of": []
+ },
+ {
   "name": "OVERRIDE_GLTF_BASE_ALPHA",
   "type": "integer",
   "value": "2",

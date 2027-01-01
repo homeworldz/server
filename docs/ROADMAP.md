@@ -33,7 +33,7 @@ client.
 | 3. Interactive Physical World | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 3 progress: 50%">50%</progress> | 50% |
 | 4. Mesh and Creator Platform | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="50" aria-label="Phase 4 progress: 50%">50%</progress> | 50% |
 | 5. Social Communications | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="14" aria-label="Phase 5 progress: 14%">14%</progress> | 14% |
-| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="61" aria-label="Phase 6 progress: 61%">61%</progress> | 61% |
+| 6. LSL Scripting | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="62" aria-label="Phase 6 progress: 62%">62%</progress> | 62% |
 | 7. Reliable Operations and Distribution | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="27" aria-label="Phase 7 progress: 27%">27%</progress> | 27% |
 | 8. Scale, Compatibility, and Ecosystem | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="4" aria-label="Phase 8 progress: 4%">4%</progress> | 4% |
 | 9. Modernized Communications Transport | <progress class="roadmap-phase-progress" data-color="primary" max="100" value="70" aria-label="Phase 9 progress: 70%">70%</progress> | 70% |
@@ -304,6 +304,7 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 - [x] Ask avatars for script permissions by dialog, and link and unlink objects from scripts.
 - [x] Sign and verify with RSA keys from scripts.
 - [x] Receive web requests in scripts with `llRequestURL` and answer them with `llHTTPResponse`.
+- [x] Make, dress, seat, and remove bots from scripts.
 - [x] Send messages between objects by registered name within a region.
 - [x] Send messages between objects by registered name across the grid.
 - [x] Send messages between objects by registered name in a region and those bordering it.
@@ -391,7 +392,7 @@ glTF (GLB) is the stored format, and each client is served a derived rendition.
 
 - [ ] Maintain conformance tests against the supported Firestorm release.
 - [x] Support thin and headless clients such as LibreMetaverse.
-- [ ] Validate Halcyon/InWorldz LSL extensions without admitting OpenSimulator ones.
+- [ ] Validate Halcyon/InWorldz LSL extensions, admitting only the OpenSimulator ones that name a function Homeworldz has.
 - [ ] Document import and migration tools.
 
 ### Physics and service extensions

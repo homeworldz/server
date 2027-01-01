@@ -704,6 +704,10 @@ constexpr IndexFunction index_functions[] = {
     {"llXorBase64Strings", 's', "ss"},
     {"llXorBase64StringsCorrect", 's', "ss"},
     {"llsRGB2Linear", 'V', "V"},
+    {"osNpcCreate", 'k', "ssVs"},
+    {"osNpcRemove", 'v', "k"},
+    {"osNpcSit", 'v', "kki"},
+    {"osNpcStand", 'v', "k"},
 };
 
 constexpr IndexEvent index_events[] = {
@@ -1379,6 +1383,7 @@ constexpr IndexInteger index_integers[] = {
     {"OPT_OTHER", -1},
     {"OPT_STATIC_OBSTACLE", 4},
     {"OPT_WALKABLE", 3},
+    {"OS_NPC_SIT_NOW", 0},
     {"OVERRIDE_GLTF_BASE_ALPHA", 2},
     {"OVERRIDE_GLTF_BASE_ALPHA_MASK", 4},
     {"OVERRIDE_GLTF_BASE_ALPHA_MODE", 3},

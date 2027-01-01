@@ -404,6 +404,14 @@ const std::unordered_set<std::string_view> implemented_functions = {
     "hwMessageName",
     "hwMessageObject",
     "hwMessageRemoteObject",
+    "botCreateBot",
+    "botRemoveBot",
+    "botSitObject",
+    "botStandUp",
+    "osNpcCreate",
+    "osNpcRemove",
+    "osNpcSit",
+    "osNpcStand",
 };
 
 // The events the region raises today.

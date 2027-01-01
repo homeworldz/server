@@ -18,7 +18,8 @@ capabilities directly.
 The initial and default backend is a purpose-built C++ bytecode interpreter.
 It uses explicit VM stacks and a handwritten LSL compiler without ANTLR or
 another parser-generator dependency. The language target is Second Life LSL
-plus Halcyon/InWorldz extensions; OpenSimulator-only extensions are excluded.
+plus Halcyon/InWorldz extensions; OpenSimulator-only extensions are excluded,
+but for those named in [SCRIPTING.md](../SCRIPTING.md).
 
 Runtime state is serializable after every completed bytecode instruction, not
 only at event boundaries. Compact versioned snapshots transfer with attachments,
