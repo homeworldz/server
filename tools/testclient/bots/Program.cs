@@ -1,6 +1,7 @@
 // Avatars made by scripts: A's script makes one dressed as A is, seats it,
 // stands it up and removes it, by InWorldz's functions and by OpenSimulator's,
-// while B watches. B's script may not command A's bot.
+// while B watches. B's script may not command A's bot. First, what scripts
+// are told the two people are called.
 //
 // bots <login uri> <first.last of A> <first.last of B>
 // HOMEWORLDZ_BOT_PASSWORD holds the password of both. For a local grid
@@ -70,11 +71,21 @@ const string commander = """
         changed(integer what) {
             if (what & CHANGED_LINK) llOwnerSay("seat " + (string)llAvatarOnSitTarget() + " name " + llKey2Name(llAvatarOnSitTarget()));
         }
+        touch_start(integer n) { llOwnerSay("touched " + llDetectedName(0)); }
+        sensor(integer n) { llOwnerSay("sensed " + llDetectedName(0)); }
+        no_sensor() { llOwnerSay("sensed nobody"); }
+        dataserver(key query, string data) { llOwnerSay("data " + data); }
         listen(integer channel, string name, key id, string line) {
             list words = llParseString2List(line, [" "], []);
             string word = llList2String(words, 0);
             key other = llList2Key(words, 1);
             vector at = llGetPos() + <2.0, 0.0, 1.0>;
+            if (word == "names") {
+                llOwnerSay("names " + llDumpList2String([name, llKey2Name(id), llGetDisplayName(id), llGetUsername(id),
+                    llName2Key(name) == id, llList2String(llGetObjectDetails(id, [OBJECT_NAME]), 0)], "|"));
+                llRequestAgentData(id, DATA_NAME);
+                llSensor(llKey2Name(id), "", AGENT, 20.0, PI);
+            }
             if (word == "sitting") llSitTarget(<0.0, 0.0, 0.6>, ZERO_ROTATION);
             if (word == "bot") { bot = botCreateBot("Testy", "Botson", "", at, BOT_CREATE_DEFAULT); llOwnerSay("bot " + (string)bot); }
             if (word == "again") llOwnerSay("again " + (string)botCreateBot("testy", "botson", "", at, 0));
@@ -101,6 +112,15 @@ async Task<string> Ask(GridClient who, string command, string answer) {
 async Task Tell(GridClient who, string command) { said.Clear(); who.Self.Chat(command, 7, ChatType.Normal); await Task.Delay(1500); }
 Avatar Seen(UUID id) => b.Network.CurrentSim.ObjectsAvatars.Values.FirstOrDefault(p => p.ID == id);
 string Say(Avatar p) => p == null ? "nobody" : $"{p.FirstName}/{p.LastName} on {p.ParentID} at {p.Position}";
+
+var full = System.Globalization.CultureInfo.InvariantCulture.TextInfo.ToTitleCase(args[1].Replace('.', ' '));
+var names = await Ask(a, "names", "names ");
+Check("a script is told a person's name, not their key", names == $"{full}|{full}|{full}|{args[1]}|1|{full}", names);
+Check("by the dataserver too", await Until(() => said.Contains("data " + full)), string.Join("|", said));
+Check("and by a sensor that looks for the name", await Until(() => said.Contains("sensed " + full)), string.Join("|", said));
+said.Clear();
+a.Self.Touch(box.LocalID);
+Check("and by a touch", await Until(() => said.Contains("touched " + full)), string.Join("|", said));
 
 await Tell(a, "sitting");
 UUID.TryParse(await Ask(a, "bot", "bot "), out var bot);

@@ -3564,6 +3564,14 @@ int main(int argc, char* argv[]) {
             return nullptr;
         }
     };
+    // The name of an avatar here, for scripts; empty when the grid could not
+    // say. Its entity is named by its user's id, which is not for showing.
+    const auto avatar_name = [&](const std::string& user_id) -> std::string {
+        const auto known = resolved_avatar_names.find(user_id);
+        if (known == resolved_avatar_names.end()) return {};
+        const auto& [id, first, last] = known->second;
+        return last.empty() ? first : first + ' ' + last;
+    };
     std::unordered_map<std::string, std::deque<QueuedTexturePacket>> texture_packets;
     std::unordered_set<std::string> active_texture_transfers;
     std::unordered_map<std::string, PendingInventoryUpload> pending_inventory_uploads;
@@ -6748,7 +6756,7 @@ int main(int argc, char* argv[]) {
             const auto* entity = scene.find(id);
             if (!entity) return std::nullopt;
             if (const auto avatar = avatar_ids.find(id); avatar != avatar_ids.end())
-                return Collider{*avatar->second, entity->name, *avatar->second, entity->position,
+                return Collider{*avatar->second, avatar_name(*avatar->second), *avatar->second, entity->position,
                                 entity->rotation, entity->velocity, 1};
             const auto* root = entity->object_id.empty() ? nullptr : scene.find(root_of(id));
             if (!root) return std::nullopt;
@@ -6900,9 +6908,10 @@ int main(int argc, char* argv[]) {
         struct Seen { double distance; Value detected; };
         std::vector<Seen> seen;
         std::unordered_set<homeworldz::scene::EntityId> bodies;
-        const auto consider = [&](const homeworldz::scene::Entity& other, const std::string& key,
+        const auto consider = [&](const homeworldz::scene::Entity& other, const std::string& other_name,
+                                  const std::string& key,
                                   const std::string& owner, std::int32_t type) {
-            if (!sensor.name.empty() && other.name != sensor.name) return;
+            if (!sensor.name.empty() && other_name != sensor.name) return;
             if (!sensor.key.empty() && sensor.key != "00000000-0000-0000-0000-000000000000" &&
                 key != sensor.key)
                 return;
@@ -6917,7 +6926,7 @@ int main(int argc, char* argv[]) {
             const double w = std::sqrt((std::max)(0.0, 1.0 - (other.rotation.x * other.rotation.x +
                 other.rotation.y * other.rotation.y + other.rotation.z * other.rotation.z)));
             seen.push_back({distance, homeworldz::script::FalconRuntime::detected(
-                key, other.name, owner, {other.position.x, other.position.y, other.position.z},
+                key, other_name, owner, {other.position.x, other.position.y, other.position.z},
                 {other.rotation.x, other.rotation.y, other.rotation.z, w},
                 {other.velocity.x, other.velocity.y, other.velocity.z}, type, 0)});
         };
@@ -6928,7 +6937,7 @@ int main(int argc, char* argv[]) {
             const auto* body = scene.find(live.entity_id);
             // What is worn does not sense its wearer.
             if (!body || body == wearer) continue;
-            consider(*body, live.user_id, live.user_id, 1);
+            consider(*body, avatar_name(live.user_id), live.user_id, live.user_id, 1);
         }
         if ((sensor.type & 0x0E) != 0) {
             for (const auto& [entity_id, other] : scene.entities()) {
@@ -6942,7 +6951,7 @@ int main(int argc, char* argv[]) {
                 if (!(((sensor.type & 2) != 0 && active) || ((sensor.type & 4) != 0 && !active) ||
                       ((sensor.type & 8) != 0 && has_script)))
                     continue;
-                consider(other, other.object_id, other.owner_id,
+                consider(other, other.name, other.object_id, other.owner_id,
                          (active ? 2 : 4) | (has_script ? 8 : 0));
             }
         }
@@ -7369,15 +7378,10 @@ int main(int argc, char* argv[]) {
             const auto owner_uuid = homeworldz::viewer::parse_uuid(prim->owner_id);
             if (message.empty() || !object_uuid || !owner_uuid) return std::nullopt;
             std::string owner_first, owner_last;
-            const homeworldz::scene::Entity* owner = nullptr;
-            for (const auto& [key, live] : avatars) {
-                static_cast<void>(key);
-                if (live.user_id == prim->owner_id) owner = scene.find(live.entity_id);
-            }
-            if (owner) {
-                const auto space = owner->name.find(' ');
-                owner_first = owner->name.substr(0, space);
-                if (space != std::string::npos) owner_last = owner->name.substr(space + 1);
+            if (const auto owner = resolved_avatar_names.find(prim->owner_id);
+                owner != resolved_avatar_names.end()) {
+                owner_first = owner->second.first_name;
+                owner_last = owner->second.last_name;
             }
             {
                 // The Homeworldz client is asked the same thing. Its answer
@@ -7442,12 +7446,7 @@ int main(int argc, char* argv[]) {
             if (asked != 0) {
                 const auto task = homeworldz::viewer::parse_uuid(caller.object_id);
                 const auto item = homeworldz::viewer::parse_uuid(caller.inventory_item_id);
-                std::string owner_name;
-                for (const auto& [key, live] : avatars) {
-                    static_cast<void>(key);
-                    if (live.user_id != prim->owner_id) continue;
-                    if (const auto* owner = scene.find(live.entity_id)) owner_name = owner->name;
-                }
+                const auto owner_name = avatar_name(prim->owner_id);
                 bool put = tell_session_user(args[0].str,
                     homeworldz::session::encode_envelope("permissionRequest", {},
                         "{\"objectId\":" + homeworldz::session::json_string(caller.object_id) +
@@ -7641,7 +7640,7 @@ int main(int argc, char* argv[]) {
             return Value::make_key(other && !other->owner_id.empty() ? other->owner_id : args[0].str);
         }
         if (name == "llKey2Name" && args.size() == 1) {
-            if (const auto* body = avatar_keyed(args[0].str)) return Value::make_string(body->name);
+            if (avatar_keyed(args[0].str)) return Value::make_string(avatar_name(args[0].str));
             const auto* other = entity_keyed(args[0].str);
             return Value::make_string(other ? other->name : std::string{});
         }
@@ -7663,6 +7662,14 @@ int main(int argc, char* argv[]) {
                 }
             return name == "llGetInventoryType" ? Value::make_integer(-1) : null_key;
         }
+        // "Jim Tarber" as "jim.tarber"; who has one name is "jim", not "jim.resident".
+        const auto username_of = [](std::string text) {
+            for (auto& character : text)
+                character = character == ' ' ? '.'
+                    : static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
+            if (text.ends_with(".resident")) text.resize(text.size() - 9);
+            return text;
+        };
         // Who is here. Only avatars in this region are known to it; anyone
         // else answers as nobody.
         if (name == "llGetAgentSize" && args.size() == 1) {
@@ -7670,16 +7677,11 @@ int main(int argc, char* argv[]) {
             return body ? vector_of(body->scale) : Value::make_vector(0, 0, 0);
         }
         if (name == "llGetDisplayName" && args.size() == 1) {
-            const auto* body = avatar_keyed(args[0].str);
-            return Value::make_string(body ? body->name : std::string{});
+            return Value::make_string(avatar_keyed(args[0].str) ? avatar_name(args[0].str) : std::string{});
         }
         if (name == "llGetUsername" && args.size() == 1) {
-            const auto* body = avatar_keyed(args[0].str);
-            std::string username = body ? body->name : std::string{};
-            for (auto& character : username)
-                character = character == ' ' ? '.'
-                    : static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-            return Value::make_string(std::move(username));
+            return Value::make_string(avatar_keyed(args[0].str) ? username_of(avatar_name(args[0].str))
+                                                                : std::string{});
         }
         if (name == "llName2Key" && args.size() == 1) {
             const auto same = [](const std::string& a, const std::string& b) {
@@ -7691,8 +7693,7 @@ int main(int argc, char* argv[]) {
             };
             for (const auto& [key, live] : avatars) {
                 static_cast<void>(key);
-                const auto* body = scene.find(live.entity_id);
-                if (body && same(body->name, args[0].str)) return Value::make_key(live.user_id);
+                if (same(avatar_name(live.user_id), args[0].str)) return Value::make_key(live.user_id);
             }
             return null_key;
         }
@@ -7731,7 +7732,7 @@ int main(int argc, char* argv[]) {
                 !body && other_root->attachment_point != 0 ? scene.find(other_root->parent_id) : nullptr;
             for (const auto& wanted : args[1].items()) {
                 switch (wanted.type == Type::Integer ? wanted.integer : -1) {
-                case 1: details.push_back(Value::make_string(other->name)); break;
+                case 1: details.push_back(Value::make_string(body ? avatar_name(args[0].str) : other->name)); break;
                 case 2: details.push_back(Value::make_string(body ? std::string{} : other->description)); break;
                 case 3: details.push_back(vector_of(other_wearer ? other_wearer->position : other->position)); break;
                 case 4: details.push_back(rotation_of(other_wearer ? other_wearer->rotation : other->rotation)); break;
@@ -8568,33 +8569,21 @@ int main(int argc, char* argv[]) {
             ((name == "llRequestDisplayName" || name == "llRequestUsername" ||
               name == "llRequestUserKey") && args.size() == 1);
         if (about_agent) {
-            const auto dotted = [](std::string text) {
-                for (auto& character : text)
-                    character = character == ' ' ? '.'
-                        : static_cast<char>(std::tolower(static_cast<unsigned char>(character)));
-                return text;
-            };
             std::optional<std::string> answer;
             if (name == "llRequestUserKey") {
                 answer = "00000000-0000-0000-0000-000000000000";
-                const auto wanted = dotted(args[0].str);
+                const auto wanted = username_of(args[0].str);
                 for (const auto& [key, live] : avatars) {
                     static_cast<void>(key);
-                    const auto* body = scene.find(live.entity_id);
-                    if (body && (dotted(body->name) == wanted || dotted(body->name) == wanted + ".resident"))
+                    if (!wanted.empty() && username_of(avatar_name(live.user_id)) == wanted)
                         answer = live.user_id;
                 }
             } else {
                 const auto* body = avatar_keyed(args[0].str);
                 const std::int32_t data = name == "llRequestAgentData" ? args[1].integer : 2;
                 const auto full_name = [&]() -> std::optional<std::string> {
-                    if (body) return body->name;
-                    if (!viewer_grid || !homeworldz::viewer::parse_uuid(args[0].str)) return std::nullopt;
-                    try {
-                        if (const auto user = viewer_grid->find_user(args[0].str)) return user->username;
-                    } catch (const std::exception&) {
-                    }
-                    return std::nullopt;
+                    if (!resolve_avatar_name(args[0].str)) return std::nullopt;
+                    return avatar_name(args[0].str);
                 };
                 if (data == 1 && body && prim->owner_id != args[0].str) {
                     // Someone may hide from the script's owner that they are
@@ -8623,7 +8612,7 @@ int main(int argc, char* argv[]) {
                 if (data == 1) answer = body ? "1" : "0";
                 else if (data == 2) {
                     answer = full_name();
-                    if (answer && name == "llRequestUsername") answer = dotted(*answer);
+                    if (answer && name == "llRequestUsername") answer = username_of(*answer);
                 }
                 // Ratings were retired by Second Life, which answers with
                 // zeroes; there is no payment information on this grid.
@@ -9845,8 +9834,7 @@ int main(int argc, char* argv[]) {
             for (const auto& [key, live] : avatars) {
                 static_cast<void>(key);
                 if (live.user_id != prim->owner_id) continue;
-                if (const auto* owner = scene.find(live.entity_id))
-                    request.headers.push_back("X-SecondLife-Owner-Name: " + plain(owner->name));
+                request.headers.push_back("X-SecondLife-Owner-Name: " + plain(avatar_name(live.user_id)));
                 break;
             }
             request.headers.push_back("X-SecondLife-Local-Position: " +
@@ -9967,15 +9955,8 @@ int main(int argc, char* argv[]) {
             switch (args[1].integer) {
             case 1: return Value::make_string(body ? "1" : "0");
             case 2:
-                if (body) return Value::make_string(body->name);
-                if (viewer_grid) {
-                    try {
-                        if (const auto user = viewer_grid->find_user(args[0].str))
-                            return Value::make_string(user->username);
-                    } catch (const std::exception&) {
-                    }
-                }
-                return Value::make_string({});
+                static_cast<void>(resolve_avatar_name(args[0].str));
+                return Value::make_string(avatar_name(args[0].str));
             case 4: return Value::make_string("0,0,0,0,0,0");
             case 8: return Value::make_string("0");
             default: return Value::make_string({});
@@ -9999,8 +9980,7 @@ int main(int argc, char* argv[]) {
             const auto wanted = lowered(args[0].str + " " + args[1].str);
             for (const auto& [key, live] : avatars) {
                 static_cast<void>(key);
-                const auto* body = scene.find(live.entity_id);
-                if (body && lowered(body->name) == wanted) return Value::make_key(live.user_id);
+                if (lowered(avatar_name(live.user_id)) == wanted) return Value::make_key(live.user_id);
             }
             return null_key;
         }
@@ -20785,7 +20765,7 @@ int main(int argc, char* argv[]) {
                                     if (body) turn = body->rotation, speed = body->velocity;
                                     const auto w2 = 1.0 - (turn.x * turn.x + turn.y * turn.y + turn.z * turn.z);
                                     toucher.push_back(homeworldz::script::FalconRuntime::detected(
-                                        who->second.user_id, body ? body->name : std::string{},
+                                        who->second.user_id, avatar_name(who->second.user_id),
                                         who->second.user_id, {stands.x, stands.y, stands.z},
                                         {turn.x, turn.y, turn.z, w2 > 0.0 ? std::sqrt(w2) : 0.0},
                                         {speed.x, speed.y, speed.z}, 1, link));
@@ -20965,8 +20945,7 @@ int main(int argc, char* argv[]) {
                             const auto who = avatars.find(endpoint);
                             if (const auto* asker = scene.find(asked); asker && who != avatars.end()) {
                                 const auto origin = script_place_of(*asker);
-                                const auto* body = scene.find(who->second.entity_id);
-                                falcon.hear(reply->channel, body ? body->name : std::string{},
+                                falcon.hear(reply->channel, avatar_name(who->second.user_id),
                                             who->second.user_id, reply->label,
                                             [&](const homeworldz::script::Identity& listener) {
                                                 return script_hears(listener, origin, 20.0, {});
@@ -22982,8 +22961,7 @@ int main(int argc, char* argv[]) {
                             // Scripts hear every channel; people only the
                             // public one.
                             {
-                                const auto* body = scene.find(avatar->second.entity_id);
-                                falcon.hear(chat->channel, body ? body->name : std::string{},
+                                falcon.hear(chat->channel, avatar_name(avatar->second.user_id),
                                             avatar->second.user_id, chat->message,
                                             [&](const homeworldz::script::Identity& listener) {
                                                 return script_hears(listener, origin, radius, {});
@@ -23325,8 +23303,7 @@ int main(int argc, char* argv[]) {
                     // Scripts hear every channel, as they do a viewer's
                     // chat; people only the public one.
                     {
-                        const auto* body = scene.find(found->second.entity_id);
-                        falcon.hear(inbound.command.channel, body ? body->name : outgoing.from_name,
+                        falcon.hear(inbound.command.channel, avatar_name(inbound.user_id),
                                     inbound.user_id, inbound.command.message,
                                     [&](const homeworldz::script::Identity& listener) {
                                         return script_hears(listener, origin, radius, {});
