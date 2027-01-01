@@ -930,6 +930,43 @@ bool reliable_burst_is_queued() {
     return !sender.send(std::vector<std::byte>(20000, std::byte{1}), true, now);
 }
 
+// Crossing into a region still sending its scenery: the arrival goes first, in
+// its own order, and the scenery follows whole.
+bool arrival_goes_ahead_of_scenery() {
+    const auto start = Circuit::Clock::time_point{};
+    Circuit circuit(start, 10000, 60s);
+    Circuit receiver(start, 1000000, 60s);
+    std::vector<int> order;
+    const auto note = [&](const std::vector<std::byte>& datagram, Circuit::Clock::time_point when) {
+        if (const auto packet = receiver.receive(datagram, when); packet && packet->payload.size() == 100)
+            order.push_back(std::to_integer<int>(packet->payload[0]));
+    };
+    const auto send = [&](int mark, bool ahead) {
+        const auto sent = circuit.send(std::vector<std::byte>(100, static_cast<std::byte>(mark)),
+                                       true, start, false, ahead);
+        if (sent && !sent->empty()) note(*sent, start);
+        return sent.has_value();
+    };
+    for (int index = 0; index < 200; ++index)
+        if (!send(1, false)) return false;
+    const auto before = order.size();
+    if (before >= 200) return false;
+    // More than can leave at once, so some of these wait as well.
+    for (int index = 0; index < 20; ++index)
+        if (!send(100 + index, true)) return false;
+    if (!send(2, false)) return false;
+    if (circuit.queued_reliable() != 221 - order.size()) return false;
+    for (int step = 1; step < 400; ++step) {
+        const auto now = start + step * 20ms;
+        for (const auto& datagram : circuit.poll(now)) note(datagram, now);
+        for (const auto& acknowledgement : receiver.poll(now)) circuit.receive(acknowledgement, now);
+    }
+    if (order.size() != 221 || order.back() != 2) return false;
+    for (int index = 0; index < 20; ++index)
+        if (order[before + static_cast<std::size_t>(index)] != 100 + index) return false;
+    return true;
+}
+
 bool circuit_registry() {
     const auto start = Circuit::Clock::time_point{};
     const auto session = parse_uuid("11111111-2222-4333-8444-555555555555");
@@ -2229,6 +2266,7 @@ int main() {
     if (!empty_payload_refused()) return 56;
     if (!resend_throttle_and_timeout()) return 4;
     if (!reliable_burst_is_queued()) return 57;
+    if (!arrival_goes_ahead_of_scenery()) return 58;
     if (!circuit_registry()) return 5;
     if (!circuit_registry_facet_children()) return 55;
     if (!agent_update_codec()) return 6;

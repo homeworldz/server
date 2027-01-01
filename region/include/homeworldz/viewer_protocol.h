@@ -1519,8 +1519,12 @@ public:
     // message is over the rate: it has been accepted, and poll() returns it in
     // turn. An unreliable message over the rate is refused, since its successor
     // is already on the way.
+    //
+    // `ahead` is for what an arrival cannot wait for: a reliable message that
+    // goes before the scenery already queued, in order with others like it.
     std::optional<std::vector<std::byte>> send(std::vector<std::byte> payload, bool reliable,
-                                               Clock::time_point now, bool zero_coded = false);
+                                               Clock::time_point now, bool zero_coded = false,
+                                               bool ahead = false);
     // Refuses rather than queues, for a caller that keeps its own queue.
     std::optional<std::vector<std::byte>> try_send(std::vector<std::byte> payload, bool reliable,
                                                    Clock::time_point now, bool zero_coded = false);
@@ -1528,7 +1532,7 @@ public:
     std::vector<std::vector<std::byte>> poll(Clock::time_point now);
     bool expired(Clock::time_point now) const;
     std::size_t pending_reliable() const { return pending_.size(); }
-    std::size_t queued_reliable() const { return waiting_.size(); }
+    std::size_t queued_reliable() const { return ahead_.size() + waiting_.size(); }
 
 private:
     struct Pending {
@@ -1548,6 +1552,7 @@ private:
 
     std::uint32_t next_sequence_{1};
     std::unordered_map<std::uint32_t, Pending> pending_;
+    std::deque<Waiting> ahead_;
     std::deque<Waiting> waiting_;
     std::unordered_set<std::uint32_t> received_reliable_;
     std::vector<std::uint32_t> queued_acks_;
@@ -1591,7 +1596,8 @@ public:
     std::optional<Packet> receive(std::string_view endpoint, std::span<const std::byte> datagram,
                                   Clock::time_point now);
     std::optional<std::vector<std::byte>> send(std::string_view endpoint, std::vector<std::byte> payload,
-                                               bool reliable, Clock::time_point now, bool zero_coded = false);
+                                               bool reliable, Clock::time_point now, bool zero_coded = false,
+                                               bool ahead = false);
     std::optional<std::vector<std::byte>> try_send(std::string_view endpoint, std::vector<std::byte> payload,
                                                    bool reliable, Clock::time_point now,
                                                    bool zero_coded = false);

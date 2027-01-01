@@ -4135,10 +4135,10 @@ constexpr std::size_t acknowledgement_room = 255 * 4 + 1;
 }  // namespace
 
 std::optional<std::vector<std::byte>> Circuit::send(std::vector<std::byte> payload, bool reliable,
-                                                    Clock::time_point now, bool zero_coded) {
+                                                    Clock::time_point now, bool zero_coded, bool ahead) {
     if (!reliable) return try_send(std::move(payload), false, now, zero_coded);
     // Behind anything already waiting, so messages keep their order.
-    if (waiting_.empty())
+    if (ahead_.empty() && (ahead || waiting_.empty()))
         if (auto datagram = try_send(payload, true, now, zero_coded)) return datagram;
     if (payload.empty()) return std::nullopt;
     Packet packet;
@@ -4149,7 +4149,7 @@ std::optional<std::vector<std::byte>> Circuit::send(std::vector<std::byte> paylo
     // Larger than the queue is ever allowed to spend: it would block the rest.
     if (encoded == 0 || static_cast<double>(size) > capacity_ * (1.0 - waiting_reserve))
         return std::nullopt;
-    waiting_.push_back({std::move(packet.payload), zero_coded, size});
+    (ahead ? ahead_ : waiting_).push_back({std::move(packet.payload), zero_coded, size});
     return std::vector<std::byte>{};
 }
 
@@ -4214,10 +4214,11 @@ std::vector<std::vector<std::byte>> Circuit::poll(Clock::time_point now) {
         output.push_back(std::move(datagram));
     }
     refill(now);
-    while (!waiting_.empty() &&
-           tokens_ >= capacity_ * waiting_reserve + static_cast<double>(waiting_.front().size)) {
-        auto next = std::move(waiting_.front());
-        waiting_.pop_front();
+    while (!ahead_.empty() || !waiting_.empty()) {
+        auto& queue = ahead_.empty() ? waiting_ : ahead_;
+        if (tokens_ < capacity_ * waiting_reserve + static_cast<double>(queue.front().size)) break;
+        auto next = std::move(queue.front());
+        queue.pop_front();
         if (auto datagram = try_send(std::move(next.payload), true, now, next.zero_coded))
             output.push_back(std::move(*datagram));
     }
@@ -4321,10 +4322,10 @@ std::optional<Packet> CircuitRegistry::receive(std::string_view endpoint, std::s
 
 std::optional<std::vector<std::byte>> CircuitRegistry::send(std::string_view endpoint,
                                                             std::vector<std::byte> payload, bool reliable,
-                                                            Clock::time_point now, bool zero_coded) {
+                                                            Clock::time_point now, bool zero_coded, bool ahead) {
     const auto found = circuits_.find(std::string(endpoint));
     if (found == circuits_.end()) return std::nullopt;
-    return found->second.circuit.send(std::move(payload), reliable, now, zero_coded);
+    return found->second.circuit.send(std::move(payload), reliable, now, zero_coded, ahead);
 }
 
 std::optional<std::vector<std::byte>> CircuitRegistry::try_send(std::string_view endpoint,

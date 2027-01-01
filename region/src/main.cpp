@@ -4852,16 +4852,18 @@ int main(int argc, char* argv[]) {
     const auto send_entity_update = [&](const homeworldz::scene::Entity& entity,
                                         std::chrono::steady_clock::time_point when) {
         const auto facet = entity_facet(entity);
+        const auto subject = interest_subject_of(entity.id);
         for (const auto& [recipient_endpoint, recipient] : avatars) {
             const auto route = facet_route_for(recipient_endpoint, facet);
             if (route.empty()) continue;
             const auto object =
                 static_object_from_entity(scene, entity, recipient.user_id, falcon);
             if (!object) continue;
+            // What the viewer itself wears does not wait behind the scenery.
             if (const auto sent = circuits.send(
                     route,
                     object_update_for(route, *object),
-                    true, when, true))
+                    true, when, true, subject == static_cast<std::uint32_t>(recipient.entity_id)))
                 static_cast<void>(send_udp(viewer_server, route, *sent));
         }
         // And every child circuit (ADR 0038). This region owns the object, so
@@ -4874,7 +4876,7 @@ int main(int argc, char* argv[]) {
         // A child's session has no avatar here by definition, so this cannot
         // double-send to anyone the loop above already reached. Only to a
         // child that holds it: the interest sweep introduces it to the rest.
-        for_each_child_circuit_holding(interest_subject_of(entity.id), facet, when,
+        for_each_child_circuit_holding(subject, facet, when,
             [&](const std::string& route, const homeworldz::region::ChildAgent& child) {
                 const auto object =
                     static_object_from_entity(scene, entity, child.agent_id, falcon);
@@ -11809,7 +11811,8 @@ int main(int argc, char* argv[]) {
                 continue;
             }
             if (const auto object = circuits.send(viewer_endpoint,
-                    object_update_for(viewer_endpoint, *restored_object), true, when, true)) {
+                    object_update_for(viewer_endpoint, *restored_object), true, when, true,
+                    arrived != avatars.end() && place.top == arrived->second.entity_id)) {
                 static_cast<void>(send_udp(viewer_server, viewer_endpoint, *object));
                 ++backfilled_objects;
                 if (entity.attachment_point != 0 ||
@@ -12159,6 +12162,14 @@ int main(int argc, char* argv[]) {
             child_backfilled.erase(*key);
             facet_worlds_held.erase(*key);
             static_cast<void>(circuits.remove(*key));
+            // The viewer has dropped this facet, so a return has to announce
+            // it again. Left on file, the seed made the offer a no-op and
+            // half of Universal Campus stayed missing (2027-01-01).
+            if (const auto seeds = session_facet_seeds.find(session_id);
+                seeds != session_facet_seeds.end()) {
+                seeds->second.erase(facet);
+                if (seeds->second.empty()) session_facet_seeds.erase(seeds);
+            }
             ++closed;
         }
         return closed;
@@ -12945,7 +12956,7 @@ int main(int argc, char* argv[]) {
                     pending.session_id, pending.visit_id);
                 if (!seed_served && pending.deadline > http_now) return false;
                 if (const auto outgoing = circuits.send(
-                        pending.endpoint, pending.payload, true, http_now))
+                        pending.endpoint, pending.payload, true, http_now, false, true))
                     static_cast<void>(send_udp(viewer_server, pending.endpoint, *outgoing));
                 // Now, and not before: the viewer has just been told it is here.
                 deliver_arrival_world(
@@ -20082,7 +20093,7 @@ int main(int argc, char* argv[]) {
                                                   << ",\"visualParams\":" << seeded->second.visual_params.size()
                                                   << "}" << std::endl;
                                     else if (const auto dressed = circuits.send(
-                                            endpoint, appearance, true, now, true))
+                                            endpoint, appearance, true, now, true, true))
                                         static_cast<void>(send_udp(viewer_server, endpoint, *dressed));
                                 }
                             }
@@ -20140,7 +20151,8 @@ int main(int argc, char* argv[]) {
                                         static_cast<std::uint32_t>(live_avatar.entity_id),
                                         identity->agent_id, avatar_position);
                                     if (const auto avatar = circuits.send(
-                                            announce_route, new_avatar_update, true, now, true))
+                                            announce_route, new_avatar_update, true, now, true,
+                                            recipient_endpoint == endpoint))
                                         static_cast<void>(send_udp(
                                             viewer_server, announce_route, *avatar));
                                 }
@@ -20316,8 +20328,11 @@ int main(int argc, char* argv[]) {
                             const bool arrival_seed_served = !arrival || promoted.has_value() ||
                                 capability_arrival_gate.consume_seed(session_id, arrival->id);
                             if (arrival_seed_served) {
+                                // Ahead of whatever a child circuit is still
+                                // being sent: queued behind it, a crossing into
+                                // Universal Campus took ten seconds (2027-01-01).
                                 if (const auto outgoing = circuits.send(
-                                        endpoint, movement_complete, true, now))
+                                        endpoint, movement_complete, true, now, false, true))
                                     static_cast<void>(send_udp(viewer_server, endpoint, *outgoing));
                             } else {
                                 pending_agent_movement_completes.push_back({
@@ -20422,7 +20437,9 @@ int main(int argc, char* argv[]) {
                             // circuits were filtered the same way, and are
                             // ordinary facet children from now on.
                             std::size_t unheld_objects = 0;
-                            if (promoted)
+                            if (promoted) {
+                                const auto permissions =
+                                    homeworldz::scene::linkset_permissions(scene);
                                 for (const auto& [entity_id, entity] : scene.entities()) {
                                     if (entity.object_id.empty()) continue;
                                     const auto facet = entity_facet(entity);
@@ -20436,7 +20453,7 @@ int main(int argc, char* argv[]) {
                                         subject == static_cast<std::uint32_t>(live_avatar.entity_id))
                                         continue;
                                     const auto object = static_object_from_entity(
-                                        scene, entity, live_avatar.user_id, falcon);
+                                        scene, entity, live_avatar.user_id, falcon, &permissions);
                                     if (!object) continue;
                                     if (const auto sent = circuits.send(route,
                                             object_update_for(route, *object), true, now, true)) {
@@ -20444,6 +20461,7 @@ int main(int argc, char* argv[]) {
                                         ++unheld_objects;
                                     }
                                 }
+                            }
                             if (world_already_sent)
                                 std::cout << "{\"level\":\"info\",\"message\":\"arrival promoted a child, "
                                              "world already present\",\"facet\":" << arrival_facet
