@@ -10,8 +10,14 @@
 // one of these cases must come back as a refusal with a reason rather than a
 // crash, a hang, or an "ok" carrying nothing.
 #include "homeworldz/fbx_import.h"
+#include "homeworldz/mesh_convert.h"
+#include "homeworldz/slmesh.h"
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -97,6 +103,72 @@ int main() {
         // Short inputs must not read past the end to answer.
         if (looks_like_fbx(bytes("Kay"))) return 17;
         if (looks_like_fbx(bytes(";"))) return 18;
+    }
+
+    // A square with a texture coordinate at each corner, the smallest FBX there
+    // is. FBX and a viewer's mesh both count V from the bottom of the picture
+    // and the glTF between them from the top, so it has to come out as it went
+    // in, by way of a glTF that says the opposite.
+    {
+        const auto result = homeworldz::mesh::gltf_from_fbx(bytes(R"(; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+    FBXHeaderVersion: 1003
+    FBXVersion: 7400
+}
+Objects:  {
+    Geometry: 100, "Geometry::Square", "Mesh" {
+        Vertices: *12 {
+            a: 0,0,0,100,0,0,100,100,0,0,100,0
+        }
+        PolygonVertexIndex: *4 {
+            a: 0,1,2,-4
+        }
+        GeometryVersion: 124
+        LayerElementUV: 0 {
+            Version: 101
+            Name: "UVMap"
+            MappingInformationType: "ByPolygonVertex"
+            ReferenceInformationType: "Direct"
+            UV: *8 {
+                a: 0.1,0.3,0.9,0.3,0.9,0.8,0.1,0.8
+            }
+        }
+        Layer: 0 {
+            Version: 100
+            LayerElement:  {
+                Type: "LayerElementUV"
+                TypedIndex: 0
+            }
+        }
+    }
+    Model: 200, "Model::Square", "Mesh" {
+        Version: 232
+    }
+}
+Connections:  {
+    C: "OO",200,0
+    C: "OO",100,200
+}
+)"));
+        if (!result.ok || result.meshes.size() != 1) {
+            std::fprintf(stderr, "square: %s\n", result.error.c_str());
+            return 19;
+        }
+        const auto& made = result.meshes.front().glb;
+        const auto holds = [&](float value) {
+            std::array<std::byte, sizeof value> wanted{};
+            std::memcpy(wanted.data(), &value, sizeof value);
+            return std::search(made.begin(), made.end(), wanted.begin(), wanted.end()) != made.end();
+        };
+        if (!holds(1.0f - 0.3f) || !holds(1.0f - 0.8f) || holds(0.3f) || holds(0.8f)) return 20;
+        const auto mesh = homeworldz::slmesh::parse(homeworldz::mesh::convert_glb(made).sl_mesh);
+        if (!mesh || mesh->high.empty()) return 21;
+        float low = 9.0f, high = -9.0f;
+        for (const auto& texcoord : mesh->high.front().texcoords) {
+            low = (std::min)(low, texcoord[1]);
+            high = (std::max)(high, texcoord[1]);
+        }
+        if (std::fabs(low - 0.3f) > 0.001f || std::fabs(high - 0.8f) > 0.001f) return 22;
     }
 
     return 0;

@@ -118,7 +118,7 @@ GltfConversion gltf_from_sl_mesh(std::span<const std::byte> asset) {
             const auto offset = binary.size();
             for (const auto& texcoord : submesh.texcoords) {
                 append_float(binary, texcoord[0]);
-                append_float(binary, texcoord[1]);
+                append_float(binary, 1.0f - texcoord[1]); // glTF counts V from the top
             }
             const auto view = add_view(offset, binary.size() - offset, 34962);
             accessors += ",{\"bufferView\":" + std::to_string(view) +

@@ -193,7 +193,12 @@ TextureExtraction extract_textures(std::span<const std::byte> glb);
 // mChest on two garments); and a bone folded by ancestry answered for the joint
 // it merely hangs off (an earring asserting mHead 1.43 m low). Every rendition
 // carrying an override table is superseded.
-inline constexpr const char* generator = "meshsmith/0.16";
+// 0.17 turns texture coordinates over between glTF, which counts V from the top
+// of the picture, and a viewer's mesh, which counts it from the bottom. Nothing
+// did, and the FBX import wrote its glTF the viewer's way, so imports looked
+// right while a GLB from any other tool wore its textures upside down. A GLB
+// stamped 0.16 or earlier is still read the way it was written.
+inline constexpr const char* generator = "meshsmith/0.17";
 
 } // namespace homeworldz::mesh
 

@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -125,6 +126,43 @@ int main() {
             std::fabs(face.texcoords[vertex][1] - face.texcoords[0][1]) > 0.01f)
             uv_varies = true;
     if (!uv_varies) return 13;
+
+    // glTF counts V from the top of the picture and a viewer from the bottom,
+    // so it is turned over on the way through. A GLB this project stamped
+    // before 0.17 was written the viewer's way already, and is left alone.
+    {
+        auto textured_bin = bin;
+        for (const float value : {0.1f, 0.2f, 0.9f, 0.2f, 0.9f, 0.7f, 0.1f, 0.7f}) {
+            const auto at = textured_bin.size();
+            textured_bin.resize(at + 4);
+            std::memcpy(textured_bin.data() + at, &value, 4);
+        }
+        const auto vs = [&](const std::string& tool) {
+            auto textured = std::string(json);
+            const auto put = [&](const std::string& from, const std::string& to) {
+                const auto at = textured.find(from);
+                if (at != std::string::npos) textured.replace(at, from.size(), to);
+            };
+            put(R"("version":"2.0")", R"("version":"2.0","generator":")" + tool + "\"");
+            put(R"("byteLength":60)", R"("byteLength":92)");
+            put(R"("byteLength":12})", R"("byteLength":12},{"buffer":0,"byteOffset":60,"byteLength":32})");
+            put(R"("type":"SCALAR"})",
+                R"("type":"SCALAR"},{"bufferView":2,"componentType":5126,"count":4,"type":"VEC2"})");
+            put(R"("POSITION":0)", R"("POSITION":0,"TEXCOORD_0":2)");
+            const auto made = homeworldz::mesh::convert_glb(glb(textured, textured_bin));
+            const auto read = homeworldz::slmesh::parse(made.sl_mesh);
+            std::pair<float, float> range{9.0f, -9.0f};
+            if (read && !read->high.empty())
+                for (const auto& texcoord : read->high.front().texcoords)
+                    range = {(std::min)(range.first, texcoord[1]), (std::max)(range.second, texcoord[1])};
+            return range;
+        };
+        const auto is = [](std::pair<float, float> range, float low, float high) {
+            return std::fabs(range.first - low) < 0.001f && std::fabs(range.second - high) < 0.001f;
+        };
+        if (!is(vs("Blender"), 0.3f, 0.8f) || !is(vs("meshsmith/0.17"), 0.3f, 0.8f)) return 100;
+        if (!is(vs("meshsmith/0.16"), 0.2f, 0.7f) || !is(vs("meshsmith/0.9"), 0.2f, 0.7f)) return 101;
+    }
 
     // Every level is present and non-empty; the physics hull is the unit box.
     if (parsed->medium.empty() || parsed->low.empty() || parsed->lowest.empty()) return 6;

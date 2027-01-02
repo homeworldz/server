@@ -11,8 +11,11 @@
 #include "homeworldz/mesh_convert.h"
 #include "homeworldz/slmesh.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 int main() {
     // Two faces so the per-submesh primitive split is exercised: a quad and a
@@ -91,6 +94,23 @@ int main() {
         return 11;
     }
     if (round_trip.high_triangles != reference_triangles) return 12;
+
+    // V is counted from the top in the glTF and from the bottom in the mesh.
+    {
+        homeworldz::slmesh::Mesh square = source;
+        square.high = square.medium = square.low = square.lowest = {quad};
+        const auto made = homeworldz::mesh::gltf_from_sl_mesh(homeworldz::slmesh::serialize(square));
+        const std::array<float, 8> turned_over{0, 1, 1, 1, 1, 0, 0, 0};
+        std::array<std::byte, sizeof turned_over> wanted{};
+        std::memcpy(wanted.data(), turned_over.data(), sizeof turned_over);
+        if (std::search(made.glb.begin(), made.glb.end(), wanted.begin(), wanted.end()) == made.glb.end())
+            return 60;
+        const auto back = homeworldz::slmesh::parse(homeworldz::mesh::convert_glb(made.glb).sl_mesh);
+        if (!back || back->high.empty() || back->high.front().texcoords.size() != 4) return 61;
+        for (std::size_t vertex = 0; vertex < 4; ++vertex)
+            if (std::fabs(back->high.front().texcoords[vertex][1] - quad.texcoords[vertex][1]) > 0.001f)
+                return 62;
+    }
 
     // A flat fixture, because the round trip above cannot fail on axes: if
     // both directions rotated by nothing, or by any pair of inverses, the

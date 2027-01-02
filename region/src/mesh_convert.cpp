@@ -14,10 +14,12 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <limits>
 #include <map>
 #include <string>
+#include <string_view>
 
 namespace homeworldz::mesh {
 namespace {
@@ -170,6 +172,16 @@ std::optional<slmesh::Submesh> to_submesh(const Face& face,
         submesh.indices.push_back(static_cast<std::uint16_t>(remap[index]));
     }
     return submesh;
+}
+
+// glTF counts a texture coordinate's V from the top of the picture, and a
+// viewer's mesh from the bottom. Before 0.17 the GLBs this project wrote
+// itself counted it the viewer's way. Those are canonical and never rewritten,
+// so they are known by the version they are stamped with.
+bool counts_v_from_bottom(const cgltf_data* data) {
+    constexpr std::string_view stamp = "meshsmith/0.";
+    const std::string_view written_by = data->asset.generator ? data->asset.generator : "";
+    return written_by.starts_with(stamp) && std::atoi(written_by.data() + stamp.size()) < 17;
 }
 
 void accumulate_declared_bounds(const cgltf_data* data, std::array<float, 3>& low,
@@ -694,6 +706,7 @@ Conversion convert_glb(std::span<const std::byte> glb) {
 
     // Walk every node reachable from the scene, meshes transformed to world
     // space so a multi-part model keeps its arrangement.
+    const bool v_from_bottom = counts_v_from_bottom(data);
     std::vector<const cgltf_node*> pending(scene->nodes, scene->nodes + scene->nodes_count);
     while (!pending.empty()) {
         const auto* node = pending.back();
@@ -753,6 +766,7 @@ Conversion convert_glb(std::span<const std::byte> glb) {
                     std::array<float, 2> texcoord{};
                     if (!cgltf_accessor_read_float(texcoord_accessor, vertex, texcoord.data(), 2))
                         return fail("a texture-coordinate accessor is unreadable");
+                    if (!v_from_bottom) texcoord[1] = 1.0f - texcoord[1];
                     face.texcoords.push_back(texcoord);
                 } else {
                     face.texcoords.push_back({0, 0});
