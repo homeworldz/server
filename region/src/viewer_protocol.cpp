@@ -2368,12 +2368,12 @@ std::optional<RequestObjectPropertiesFamily> decode_request_object_properties_fa
     return result;
 }
 
-std::vector<std::byte> encode_object_properties(std::span<const ObjectProperties> objects) {
-    if (objects.empty() || objects.size() > 255) return {};
-    std::vector<std::byte> output{std::byte{0xff}, std::byte{0x09},
-                                  static_cast<std::byte>(objects.size())};
+std::vector<std::vector<std::byte>> encode_object_properties(std::span<const ObjectProperties> objects) {
+    constexpr std::size_t packet_budget = 1000;
+    std::vector<std::vector<std::byte>> packets;
     Uuid zero{};
     for (const auto& object : objects) {
+        std::vector<std::byte> output;
         append_uuid(output, object.object_id);
         append_uuid(output, object.creator_id);
         append_uuid(output, object.owner_id);
@@ -2400,9 +2400,14 @@ std::vector<std::byte> encode_object_properties(std::span<const ObjectProperties
         if (!append_variable1(output, object.name) || !append_variable1(output, object.description) ||
             !append_variable1(output, object.touch_name) || !append_variable1(output, object.sit_name) ||
             !append_variable1(output, {}))
-            return {};
+            continue;
+        if (packets.empty() || packets.back().size() + output.size() > packet_budget)
+            packets.push_back({std::byte{0xff}, std::byte{0x09}, std::byte{}});
+        auto& packet = packets.back();
+        packet[2] = static_cast<std::byte>(std::to_integer<unsigned>(packet[2]) + 1);
+        packet.insert(packet.end(), output.begin(), output.end());
     }
-    return output;
+    return packets;
 }
 
 std::vector<std::byte> encode_object_properties_family(

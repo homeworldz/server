@@ -20683,8 +20683,7 @@ int main(int argc, char* argv[]) {
                                     homeworldz::viewer::object_physics_properties_event_xml(
                                         physics_properties_of(*entity)));
                             }
-                            auto response = homeworldz::viewer::encode_object_properties(properties);
-                            if (!response.empty()) {
+                            for (auto& response : homeworldz::viewer::encode_object_properties(properties)) {
                                 if (const auto outgoing = circuits.send(
                                         endpoint, std::move(response), true, now, true))
                                     static_cast<void>(send_udp(viewer_server, endpoint, *outgoing));
@@ -21383,8 +21382,7 @@ int main(int argc, char* argv[]) {
                                         properties.push_back(*current);
                                 }
                             }
-                            auto response = homeworldz::viewer::encode_object_properties(properties);
-                            if (!response.empty()) {
+                            for (auto& response : homeworldz::viewer::encode_object_properties(properties)) {
                                 if (const auto outgoing = circuits.send(
                                         endpoint, std::move(response), true, now, true))
                                     static_cast<void>(send_udp(viewer_server, endpoint, *outgoing));
@@ -21433,8 +21431,7 @@ int main(int argc, char* argv[]) {
                                         properties.push_back(*current);
                                 }
                             }
-                            auto response = homeworldz::viewer::encode_object_properties(properties);
-                            if (!response.empty()) {
+                            for (auto& response : homeworldz::viewer::encode_object_properties(properties)) {
                                 if (const auto outgoing = circuits.send(
                                         endpoint, std::move(response), true, now, true))
                                     static_cast<void>(send_udp(viewer_server, endpoint, *outgoing));
@@ -21503,8 +21500,7 @@ int main(int argc, char* argv[]) {
                                         properties.push_back(*current);
                                 }
                             }
-                            auto response = homeworldz::viewer::encode_object_properties(properties);
-                            if (!response.empty()) {
+                            for (auto& response : homeworldz::viewer::encode_object_properties(properties)) {
                                 if (const auto outgoing = circuits.send(
                                         endpoint, std::move(response), true, now, true))
                                     static_cast<void>(send_udp(viewer_server, endpoint, *outgoing));

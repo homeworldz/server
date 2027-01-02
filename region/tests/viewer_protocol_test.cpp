@@ -602,7 +602,9 @@ bool message_codecs() {
     properties.creation_date = 123;
     properties.name = "Primitive";
     const std::array property_list{properties};
-    const auto encoded_properties = encode_object_properties(property_list);
+    const auto properties_packets = encode_object_properties(property_list);
+    if (properties_packets.size() != 1) return false;
+    const auto& encoded_properties = properties_packets.front();
     const auto encoded_family = encode_object_properties_family(0x01020304, properties);
     auto name_request_payload = bytes({0xff, 0xff, 0x00, 0xeb, 0x02});
     name_request_payload.insert(name_request_payload.end(), expected.agent_id.begin(), expected.agent_id.end());
@@ -800,6 +802,35 @@ bool message_codecs() {
            image_transfer[1].size() == 1021 && image_transfer[1][0] == std::byte{10} &&
            image_transfer[1][17] == std::byte{1} && image_transfer[2].size() == 22 &&
            resumed_transfer.size() == 1 && resumed_transfer[0] == image_transfer[2];
+}
+
+// A large selection is answered in several packets that each fit the network,
+// with every object in them once and in order. One whose name cannot be sent
+// costs only itself.
+bool object_properties_split() {
+    std::vector<ObjectProperties> objects(200);
+    for (std::size_t index = 0; index < objects.size(); ++index) {
+        objects[index].object_id[0] = static_cast<std::byte>(index);
+        objects[index].name.assign(index % 60, 'n');
+    }
+    objects[7].name.assign(300, 'n');
+    const auto packets = encode_object_properties(objects);
+    std::size_t next = 0;
+    for (const auto& packet : packets) {
+        if (packet.size() > 1000 || packet[0] != std::byte{0xff} || packet[1] != std::byte{0x09}) return false;
+        std::size_t at = 3;
+        for (auto left = std::to_integer<int>(packet[2]); left > 0; --left, ++next) {
+            if (next == 7) ++next;
+            if (at + 174 > packet.size() || packet[at] != static_cast<std::byte>(next)) return false;
+            at += 174;
+            for (int text = 0; text < 5; ++text) {
+                if (at >= packet.size()) return false;
+                at += 1 + std::to_integer<std::size_t>(packet[at]);
+            }
+        }
+        if (at != packet.size()) return false;
+    }
+    return next == objects.size() && encode_object_properties({}).empty();
 }
 
 bool teleport_codecs() {
@@ -2260,6 +2291,7 @@ int main() {
     if (!parcel_codecs()) return 25;
     if (!estate_codecs()) return 26;
     if (!message_codecs()) return 2;
+    if (!object_properties_split()) return 59;
     if (!teleport_codecs()) return 18;
     if (!map_codecs()) return 17;
     if (!reliability()) return 3;

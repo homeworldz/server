@@ -1392,7 +1392,8 @@ std::optional<ObjectImage> decode_object_image(std::span<const std::byte> payloa
 std::optional<ObjectFlagUpdate> decode_object_flag_update(std::span<const std::byte> payload);
 std::optional<RequestObjectPropertiesFamily> decode_request_object_properties_family(
     std::span<const std::byte> payload);
-std::vector<std::byte> encode_object_properties(std::span<const ObjectProperties> objects);
+// As many packets as it takes, each small enough to cross the network whole.
+std::vector<std::vector<std::byte>> encode_object_properties(std::span<const ObjectProperties> objects);
 std::vector<std::byte> encode_object_properties_family(
     std::uint32_t request_flags, const ObjectProperties& object);
 std::optional<std::vector<Uuid>> decode_uuid_name_request(std::span<const std::byte> payload);
