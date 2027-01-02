@@ -72,6 +72,13 @@ int main() {
     if (!conversion.ok) return 1;
     if (conversion.faces != 1 || conversion.high_triangles != 2) return 2;
 
+    // The same quad needing an extension the converter cannot read is refused.
+    auto compressed = json;
+    compressed.insert(1, R"("extensionsRequired":["KHR_draco_mesh_compression"],)");
+    const auto refused = homeworldz::mesh::convert_glb(glb(compressed, bin));
+    if (refused.ok || refused.error.find("KHR_draco_mesh_compression") == std::string::npos)
+        return 110;
+
     // The wrapper prim's scale comes from the declared world bounds, in region
     // axes. The source quad lies in glTF's XY plane, so its thin axis is glTF Z,
     // and it is translated +10 along glTF X. Under `(x, y, z)_glTF ->

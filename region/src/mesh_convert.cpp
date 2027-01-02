@@ -366,6 +366,13 @@ Conversion convert_glb(std::span<const std::byte> glb) {
         cgltf_data* data;
         ~Free() { cgltf_free(data); }
     } freer{data};
+    // Draco and the like leave the geometry unreadable here, and it would
+    // convert to an empty shape.
+    for (cgltf_size index = 0; index < data->extensions_required_count; ++index) {
+        const std::string_view name = data->extensions_required[index];
+        if (std::ranges::find(allowed_extensions, name) == std::end(allowed_extensions))
+            return fail("required extension " + std::string(name) + " is not accepted");
+    }
     if (cgltf_load_buffers(&options, data, nullptr) != cgltf_result_success)
         return fail("the GLB's embedded buffers do not load");
 
